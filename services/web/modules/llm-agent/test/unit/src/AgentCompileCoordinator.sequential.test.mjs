@@ -345,6 +345,24 @@ describe('AgentCompileCoordinator clean build after a failure', function () {
     )
   })
 
+  it('clears aux files after a build that produced a PDF with errors', async function () {
+    const projectId = randomProjectId()
+    CM.promises.compile.mockResolvedValue({
+      status: 'success',
+      outputFiles: [],
+      clsiServerId: 'clsi-3',
+    })
+    await Coordinator.compile(projectId, USER_ID, {})
+    await Coordinator.markErrors(projectId, USER_ID, 'clsi-3')
+    await redis.del(`agent:compile:result:${projectId}`)
+    await Coordinator.compile(projectId, USER_ID, {})
+    expect(CM.promises.deleteAuxFiles).toHaveBeenCalledWith(
+      projectId,
+      USER_ID,
+      'clsi-3'
+    )
+  })
+
   it('clears the shared build when per-user compiles are disabled', async function () {
     const Settings = (await import('@overleaf/settings')).default
     const before = Settings.disablePerUserCompiles

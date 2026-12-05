@@ -144,7 +144,7 @@ async function cleanIfDirty(projectId, userId) {
 
 async function markDirty(projectId, userId, result) {
   try {
-    if (result.status === 'failure') {
+    if (result.status === 'failure' || result.hasErrors) {
       await rclient.set(
         dirtyKey(projectId, userId),
         result.clsiServerId ?? '',
@@ -194,4 +194,14 @@ async function compile(projectId, userId, options = {}) {
   return await waitForResult(projectId)
 }
 
-export default { compile }
+// A build that produced a PDF can still report errors, and leave the same
+// stale latexmk state as a failed one: the caller parses the logs and marks it.
+async function markErrors(projectId, userId, clsiServerId) {
+  await markDirty(projectId, userId, {
+    status: 'success',
+    hasErrors: true,
+    clsiServerId,
+  })
+}
+
+export default { compile, markErrors }

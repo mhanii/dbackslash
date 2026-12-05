@@ -36,7 +36,7 @@ export default CommandRunner = {
       arg.toString().replace('$COMPILE_DIR', directory)
     )
     logger.debug({ projectId, command, directory }, 'running command')
-    logger.warn('timeouts and sandboxing are not enabled with CommandRunner')
+    logger.warn('sandboxing is not enabled with CommandRunner')
 
     // merge environment settings
     const env = {}
@@ -60,7 +60,22 @@ export default CommandRunner = {
     let stdout = ''
     proc.stdout.setEncoding('utf8').on('data', data => (stdout += data))
 
+    // Without it, a document that makes TeX loop runs forever (DockerRunner
+    // enforces the same timeout through its container).
+    let timedOut = false
+    const timer = timeout
+      ? setTimeout(() => {
+          timedOut = true
+          try {
+            process.kill(-proc.pid, 'SIGKILL')
+          } catch (err) {
+            logger.warn({ err, projectId }, 'could not kill timed out command')
+          }
+        }, timeout)
+      : null
+
     proc.on('error', function (err) {
+      clearTimeout(timer)
       logger.err(
         { err, projectId, command, directory },
         'error running command'
@@ -70,8 +85,13 @@ export default CommandRunner = {
 
     proc.on('close', function (code, signal) {
       let err
+      clearTimeout(timer)
       logger.debug({ code, signal, projectId }, 'command exited')
-      if (signal === 'SIGTERM') {
+      if (timedOut) {
+        err = new Error('container timed out')
+        err.timedout = true
+        return callback(err)
+      } else if (signal === 'SIGTERM') {
         // signal from kill method below
         err = new Error('terminated')
         err.terminated = true

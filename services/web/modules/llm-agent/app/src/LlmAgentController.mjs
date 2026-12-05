@@ -1161,6 +1161,14 @@ async function internalCompile(req, res) {
     { stoppedOnFirstError: status === 'stopped-on-first-error' }
   )
 
+  if (status === 'success' && errors.length > 0) {
+    await AgentCompileCoordinator.markErrors(
+      projectId,
+      userId,
+      result.clsiServerId
+    )
+  }
+
   let pageCount = null
   if (status === 'success') {
     try {
