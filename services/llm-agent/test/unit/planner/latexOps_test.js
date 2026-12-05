@@ -4,6 +4,7 @@ import {
   createBibliography,
   insertBibEntry,
   insertClassOption,
+  optionClashFix,
   insertPackage,
   missingPackages,
   packageAvailable,
@@ -94,5 +95,13 @@ describe('planner/latexOps', function () {
     expect(apply(doc, insertClassOption(doc, 'twoside'))).to.match(/^\\documentclass\[12pt,twoside\]\{report\}/)
     expect(apply('\\documentclass{article}', insertClassOption('\\documentclass{article}', 'twoside'))).to.equal('\\documentclass[twoside]{article}')
     expect(insertClassOption('\\documentclass[twoside]{book}', 'twoside')).to.equal(null)
+  })
+
+  it('fixes an option clash by passing the options before \\documentclass', function () {
+    const doc = '\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage[table]{xcolor}\n\\begin{document}\n\\end{document}'
+    const fixed = apply(doc, optionClashFix(doc, 'xcolor'))
+    expect(fixed.startsWith('\\PassOptionsToPackage{table}{xcolor}\n\\documentclass')).to.equal(true)
+    expect(optionClashFix(fixed, 'xcolor')).to.equal(null)
+    expect(optionClashFix(doc, 'tikz')).to.equal(null)
   })
 })

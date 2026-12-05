@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { countColumns, countRows, runChecks } from '../../../app/js/requirements/checkers.js'
+import { countColumns, countRows, runChecks, toRegExp } from '../../../app/js/requirements/checkers.js'
 import { leaves, RequirementTreeSchema } from '../../../app/js/requirements/schema.js'
 
 const MAIN = String.raw`\documentclass{article}
@@ -130,5 +130,13 @@ describe('requirements/checkers', function () {
     expect(r.map(x => x.pass)).to.deep.equal([true, false, true, true, false])
     const one = await runChecks([leaf('vacuous', 'pdf_text_on_page', { text: 'X', parity: 'even' })], env({ pdf: async () => ({ fonts: {}, fontNames: [], pages: [{ number: 1, height: 1, width: 1, spans: [] }] }) }))
     expect(one[0]).to.include({ pass: true, evidence: 'the PDF has no even page' })
+  })
+
+  it('reads PCRE inline flags, starred column specs and packages loaded by other packages', async function () {
+    expect(toRegExp('(?i)average').test('AVERAGE')).to.equal(true)
+    expect(countColumns('|>{\\raggedright}p{2cm}|*{9}{>{\\centering}p{\\dimexpr (\\linewidth-2cm)/9}|}')).to.equal(10)
+    const files = { 'main.tex': MAIN.replace('\\begin{document}', '\\usepackage{subcaption}\n\\begin{document}') }
+    const r = await runChecks([leaf('caption', 'package_loaded', { name: 'caption' }), leaf('re', 'source_regex', { pattern: '(?i)DOCUMENTCLASS' })], env({ files }))
+    expect(r.map(x => x.pass)).to.deep.equal([true, true])
   })
 })

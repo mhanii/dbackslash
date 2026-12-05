@@ -31,6 +31,7 @@ export const PLANNER_MODES = {
   req: { scope: false, requirements: true },
   orders: { scope: true, requirements: true, strategy: STRATEGIES.orders },
   htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
+  mix: { scope: true, requirements: true, strategy: STRATEGIES.mix },
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i

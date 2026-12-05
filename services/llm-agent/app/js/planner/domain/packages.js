@@ -116,7 +116,7 @@ export const REQUIREMENTS = [
     envs: ['lstlisting'],
   },
   { pkg: 'algpseudocode', envs: ['algorithmic'] },
-  { pkg: 'algorithm', envs: ['algorithm'] },
+  { pkg: 'algorithm', envs: ['algorithm'], providers: ['algorithm2e'] },
   { pkg: 'multicol', envs: ['multicols', 'multicols*'] },
   { pkg: 'wrapfig', envs: ['wrapfigure', 'wraptable'] },
   { pkg: 'pdflscape', envs: ['landscape'] },

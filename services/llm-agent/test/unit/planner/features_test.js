@@ -55,4 +55,20 @@ describe('planner/features', function () {
     for (const env of ['equation', 'align*', 'alignat', 'flalign*', 'gather', 'multline']) expect(display.test(`\\begin{${env}}`), env).to.equal(true)
     expect(featuresPrompt()).to.include('type ("itemize"')
   })
+
+  it('derives the slots behind the low TeXpert scores', function () {
+    const o = order([
+      { kind: 'table', computed: true, valueColors: true },
+      { kind: 'page-style', oddEven: true, timestamp: true, alternatingBackground: true },
+      { kind: 'links', clickable: true },
+    ])
+    const p = plan()
+    applyFeatures(p, [o])
+    expect(p.tasks.map(t => t.join(' '))).to.include.members(['use-package xfp', 'use-package datetime2', 'use-package hyperref', 'use-package fancyhdr', 'use-class-option twoside'])
+    expect(p.packageOptions).to.deep.include({ xcolor: 'table' })
+    const computed = new RegExp(o.checks.find(c => c.text === 'a value computed in LaTeX').params.pattern)
+    expect(computed.test('\\fpeval{(1+2)/2}')).to.equal(true)
+    expect(p.checks.map(c => c.kind)).to.include.members(['package_loaded', 'source_regex'])
+    expect(o.hints.join(' ')).to.include('\\DTMnow').and.include('shipout/background')
+  })
 })

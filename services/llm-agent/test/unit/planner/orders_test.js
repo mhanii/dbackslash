@@ -146,7 +146,7 @@ describe('planner/orders', function () {
     expect(generate.calls).to.have.lengthOf(2)
   })
 
-  it('orders strategy: writes orders literally, no code-side packages or symbolic repair', async function () {
+  it('orders strategy: writes orders literally, guesses no packages from the text', async function () {
     const state = fakeDocUpdater(DOC)
     const steps = []
     const generate = fakeGenerate(
@@ -196,7 +196,8 @@ describe('planner/orders', function () {
     expect(state.doc).to.include('% repaired')
   })
 
-  it('fixes a missing package named by a compile error in code (symbolic repair)', async function () {
+  for (const planner of ['htn', 'orders', 'mix'])
+  it(`${planner}: fixes a missing package named by a compile error in code (symbolic repair)`, async function () {
     // a pre-existing \midrule outside any order breaks the build
     const state = fakeDocUpdater(DOC.replace('Bye.', 'Bye. \\midrule'))
     const steps = []
@@ -207,7 +208,7 @@ describe('planner/orders', function () {
     const ctx = makeCtx()
     ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
     const p = await preparePlan({
-      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner }),
       input: /** @type {any} */ ({ userMessage: 'revise intro' }),
       ctx,
       model: null,
@@ -230,6 +231,52 @@ describe('planner/orders', function () {
     expect(generate.calls).to.have.lengthOf(2) // plan + fill, no repair call
     expect(state.doc).to.include('\\usepackage{booktabs}')
     expect(steps).to.include('planner.symbolic-repair')
+  })
+
+  it('passes clashing package options before \\documentclass (symbolic repair)', async function () {
+    const state = fakeDocUpdater(DOC.replace('\\begin{document}', '\\usepackage{tikz}\n\\usepackage[table]{xcolor}\n\\begin{document}'))
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'x', checks: [] }] }),
+      '<region id="w1">\nIntro text, revised.\n</region>'
+    )
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    const p = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'orders' }),
+      input: /** @type {any} */ ({ userMessage: 'revise intro' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => {
+        const broken = !state.doc.includes('\\PassOptionsToPackage{table}{xcolor}')
+        return {
+          files: { 'main.tex': state.doc },
+          mainPath: 'main.tex',
+          compile: async () => ({ success: !broken, errors: broken ? [{ file: './main.tex', line: 3, message: 'LaTeX Error: Option clash for package xcolor.' }] : [], warnings: [] }),
+          pdf: async () => null,
+        }
+      },
+    })
+    const out = await p.execute()
+    expect(out.symbolic).to.equal(1)
+    expect(generate.calls).to.have.lengthOf(2) // no LLM repair
+    expect(state.doc.startsWith('\\PassOptionsToPackage{table}{xcolor}\n\\documentclass{article}')).to.equal(true)
+  })
+
+  it('mix: keeps the htn domain steps but guesses no packages from the executor text', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:2', intent: 'a rule', checks: [] }], tasks: [['use-package', 'amsmath'], ['edit', 'w1']] }),
+      '<region id="w1">\nWe use a filter. \\toprule\n</region>'
+    )
+    const p = await plan(state, generate, steps, 'mix')
+    await p.execute()
+    expect(state.doc).to.include('\\usepackage{amsmath}') // planned package: deterministic
+    expect(state.doc).not.to.include('{booktabs}') // not guessed from \toprule
+    expect(generate.calls[0].system).to.include('reports it missing')
   })
 
   it('creates new files and deletes files without an agent', async function () {

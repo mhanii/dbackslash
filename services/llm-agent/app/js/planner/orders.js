@@ -25,7 +25,7 @@ import {
   createBibliography,
   errorSnippets,
   insertBibEntry,
-  insertClassOption,
+  insertClassOption, optionClashFix,
   insertPackage,
   missingPackages,
   strayPackageLines,
@@ -98,7 +98,7 @@ export const REGION_KINDS = new Set([
  * @param {import('./strategies.js').Strategy} strategy
  */
 export function ordersSystem(strategy) {
-  const extra = strategy.symbolicRepair ? ', "bibEntries": {}, "packageOptions": {}' : ''
+  const extra = strategy.taskNetwork ? ', "bibEntries": {}, "packageOptions": {}' : ''
   return `You are the planner of a LaTeX editing system. You read the user's request and the whole project and decide exactly what will change. You write (1) WORK ORDERS, one per region whose text must be written, and (2) TASKS, the ordered steps of the change. An executor then writes every order's region in one pass, seeing only the read-only project, the user request and your orders. Code does the rest (${strategy.prompt.code}).
 
 Orders ("orders"):
@@ -839,6 +839,12 @@ export async function executePlan(p) {
         if (strayPackageLines(f.content).length) fixes.push(...(await ensureDependencies(f.path, '')))
       }
       if (snippets) fixes.push(...(await ensureDependencies(rootPath() ?? env.mainPath, snippets)))
+      // "Option clash for package xcolor": pass the options before \documentclass
+      const root = rootPath()
+      for (const name of new Set(errors.map(e => /Option clash for package ([\w-]+)/.exec(String(e.message))?.[1]).filter(Boolean))) {
+        const edit = root ? optionClashFix((await live(root)) ?? '', String(name)) : null
+        if (edit && (await applyEdit(root, edit)) === 'ok') fixes.push(`${name}: options passed before \\documentclass`)
+      }
       if (fixes.length) {
         symbolic++
         await charge('planner.symbolic-repair', free, { round: symbolic, errors: errors.map(e => `${normPath(e.file)}:${e.line} ${String(e.message).split('\n')[0]}`), fixes })
@@ -876,7 +882,7 @@ export async function executePlan(p) {
     allExtras.push(...extras)
     const { failures: rerr, failed: rfailed } = await applyWrites(ctx, scope, rwrites, files)
     for (const w of rwrites) if (w.order && !rfailed.has(w.order.id)) unwritten.delete(w.order.id)
-    if (strategy.symbolicRepair) for (const w of rwrites) if (w.order) await ensureDependencies(w.order.path, w.order.region.text)
+    if (strategy.proactiveDeps) for (const w of rwrites) if (w.order) await ensureDependencies(w.order.path, w.order.region.text)
     await charge('planner.repair', repair, {
       round: repairs,
       targets: targets.map(o => o.id),

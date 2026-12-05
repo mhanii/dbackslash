@@ -2,6 +2,7 @@
 
 import { listAnchors, resolveAnchor } from '../latex/structure.js'
 import { analyzePdf } from '../pdf/facts.js'
+import { packageAvailable } from '../planner/latexOps.js'
 
 /**
  * Symbolic checkers for requirement leaves. Each takes the leaf's params and
@@ -56,12 +57,32 @@ function allSource(env) {
   return Object.values(env.files).join('\n')
 }
 
+/**
+ * A RegExp from a planner-written pattern. Leading inline flags such as
+ * "(?i)" (PCRE syntax, invalid in JavaScript) become RegExp flags.
+ * @param {unknown} pattern
+ * @param {unknown} flags
+ * @param {string} [extra] flags always added
+ */
+export function toRegExp(pattern, flags, extra = '') {
+  let src = String(pattern ?? '')
+  let f = String(flags ?? '')
+  const inline = /^\(\?([ims]+)\)/.exec(src)
+  if (inline) {
+    src = src.slice(inline[0].length)
+    f += inline[1]
+  }
+  f = [...new Set((f + extra).replace(/[^dgimsuy]/g, ''))].join('')
+  return new RegExp(src, f)
+}
+
 /** @param {string} spec */
 export function countColumns(spec) {
   const cleaned = spec
     .replace(/[@!<>]\{[^{}]*\}/g, '')
-    .replace(/\*\{(\d+)\}\{([^{}]*)\}/g, (_, n, inner) => inner.repeat(Number(n)))
+    // widths first: *{9}{p{\dimexpr ...}} only expands once its inside is flat
     .replace(/[pmbw]\{[^{}]*\}(\{[^{}]*\})?/g, 'p')
+    .replace(/\*\{(\d+)\}\{([^{}]*)\}/g, (_, n, inner) => inner.repeat(Number(n)))
     .replace(/\{[^{}]*\}/g, '')
   return (cleaned.match(/[lcrpXSL]/g) ?? []).length
 }
@@ -105,7 +126,7 @@ export const CHECKERS = {
     if (text == null) return { pass: false, evidence: `${where} not found` }
     let re
     try {
-      re = new RegExp(String(params.pattern), params.flags ?? '')
+      re = toRegExp(params.pattern, params.flags)
     } catch {
       return { pass: false, evidence: `invalid pattern ${params.pattern}` }
     }
@@ -118,8 +139,13 @@ export const CHECKERS = {
     const re = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g
     const loaded = []
     for (const m of allSource(env).matchAll(re)) loaded.push(...m[1].split(',').map(s => s.trim()))
-    const pass = loaded.includes(name)
-    return { pass, evidence: pass ? `${name} loaded` : `${name} not loaded (loaded: ${loaded.join(', ') || 'none'})` }
+    // also loaded by the class or another package (caption by subcaption)
+    const implied = !loaded.includes(name) && Object.values(env.files).some(c => /\\documentclass/.test(c) && packageAvailable(c, name))
+    const pass = loaded.includes(name) || implied
+    return {
+      pass,
+      evidence: implied ? `${name} loaded by another package` : pass ? `${name} loaded` : `${name} not loaded (loaded: ${loaded.join(', ') || 'none'})`,
+    }
   },
 
   async env_count(params, env) {
@@ -168,7 +194,7 @@ export const CHECKERS = {
     if (text == null) return { pass: false, evidence: `${where} not found` }
     let re
     try {
-      re = new RegExp(String(params.pattern ?? ''), `${String(params.flags ?? '').replace('g', '')}g`)
+      re = toRegExp(params.pattern, String(params.flags ?? '').replace('g', ''), 'g')
     } catch (err) {
       return { pass: false, evidence: `invalid pattern: ${err.message}` }
     }

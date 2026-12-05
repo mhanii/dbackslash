@@ -122,6 +122,30 @@ export function packageAvailable(content, name, options = '') {
 }
 
 /**
+ * Edit for "Option clash for package `name`": the package was loaded before
+ * (by another package, or by an earlier \\usepackage) without options a
+ * later \\usepackage asks for. Passing every requested option before
+ * \\documentclass gives the first load all of them. Null when no explicit
+ * load asks for options, or they are all passed already.
+ *
+ * @param {string} content
+ * @param {string} name
+ * @returns {Edit|null}
+ */
+export function optionClashFix(content, name) {
+  const asked = [...new Set(loadedPackages(content).filter(p => p.name === name).flatMap(p => p.options))]
+  const passed = passedOptions(content, name)
+  const missing = asked.filter(o => !passed.includes(o))
+  const docclass = CLASS_RE.exec(maskComments(content))
+  if (!missing.length || !docclass) return null
+  return {
+    pos: docclass.index,
+    oldText: '\\documentclass',
+    newText: `\\PassOptionsToPackage{${missing.join(',')}}{${name}}\n\\documentclass`,
+  }
+}
+
+/**
  * Edit that makes `name` (with `options`) available in the root file.
  *
  * @param {string} content

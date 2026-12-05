@@ -299,6 +299,14 @@ export const AGENT_REGISTRY = {
     planner: 'htn',
   },
 
+  'bench-mix': {
+    ...PLANNED_BENCH,
+    name: 'bench-mix',
+    description:
+      'Benchmark mix: the HTN domain (see `htn`) without guessing packages from the executor text; only packages a failed compile reports missing are added.',
+    planner: 'mix',
+  },
+
   'bench-req': {
     name: 'bench-req',
     description:

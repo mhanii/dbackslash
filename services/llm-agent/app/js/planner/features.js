@@ -52,7 +52,7 @@ const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hi
 export const FEATURES = {
   table: {
     slots:
-      'rows (data rows, header not counted), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), caption (true), label',
+      'rows (the row count as the request states it, header row included if the request counts it), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true when the request asks to calculate a value: average, sum, total), valueColors (true when a cell colour depends on its value), caption (true), label',
     derive(f) {
       const d = empty()
       const rows = int(f.rows)
@@ -84,6 +84,18 @@ export const FEATURES = {
         d.hints.push('booktabs rules: \\toprule, \\midrule, \\bottomrule, no \\hline and no vertical rules')
         d.region.push(has('booktabs rules', String.raw`\\toprule`))
       }
+      if (yes(f.computed)) {
+        d.packages.push(['xfp', ''])
+        d.hints.push('a calculated value (average, sum) is computed by LaTeX from the cell values with \\fpeval{...} (xfp), never a number worked out by hand')
+        d.region.push(has('a value computed in LaTeX', String.raw`\\fpeval|\\inteval|\\pgfmathparse|\\FPeval|\\numexpr`))
+      }
+      if (yes(f.valueColors)) {
+        d.packages.push(['xcolor', 'table'])
+        d.hints.push(
+          'value-dependent cell colours: one macro that picks the colour from its argument with thresholds (\\ifdim #1pt<30pt \\cellcolor{..}\\else ...\\fi) and prints the value, used in every value cell'
+        )
+        d.region.push(has('cells coloured by value', String.raw`\\cellcolor`))
+      }
       if (h === 'none') d.region.push(lacks('no horizontal rules', HRULES))
       if (h === 'all') d.region.push(has('horizontal rules', String.raw`\\hline`))
       captioned(f, d)
@@ -99,7 +111,7 @@ export const FEATURES = {
       if (images) {
         d.packages.push(['graphicx', ''])
         d.hints.push(
-          'every image is a real \\includegraphics; when the project has no image file for it use example-image-a, example-image-b, example-image-c (shipped with TeX Live), never a box, rule or drawing as a stand-in'
+          'every image is a real \\includegraphics; when the project has no image file for it use example-image-a, example-image-b, example-image-c (shipped with TeX Live), never a box, rule or drawing as a stand-in, and never the draft option'
         )
         d.region.push(atLeast(`${images} image(s)`, String.raw`\\includegraphics`, images))
       }
@@ -107,7 +119,9 @@ export const FEATURES = {
       if (layout && layout !== 'single') {
         if (yes(f.subCaptions)) {
           d.packages.push(['subcaption', ''])
-          d.hints.push('images with their own captions are subfigure environments (subcaption), each with \\includegraphics and \\caption, inside one figure')
+          d.hints.push(
+            'images with their own captions are subfigure environments (subcaption), each with \\includegraphics and a \\caption holding all the caption text the request gives for that image (title and description), inside one figure'
+          )
           d.region.push(has('sub-figures with captions', String.raw`\\begin\{subfigure\}|\\subcaptionbox`))
         } else d.hints.push('images side by side in one figure: minipages or \\includegraphics separated by \\hfill, widths summing below \\linewidth')
       }
@@ -118,7 +132,7 @@ export const FEATURES = {
 
   'page-style': {
     slots:
-      'header, footer (same on every page), oddHeader, evenHeader, oddFooter, evenFooter: the text as it must read in the PDF, only when the request gives it literally (leave out text LaTeX generates, such as section names or page numbers)',
+      'header, footer (same on every page), oddHeader, evenHeader, oddFooter, evenFooter: the text as it must read in the PDF, only when the request gives it literally (leave out text LaTeX generates, such as section names or page numbers); oddEven (true when odd and even pages differ in any way), timestamp (true when a date and time is shown), alternatingBackground (true when odd and even pages have different background colours)',
     derive(f) {
       const d = empty()
       const parts = {
@@ -130,11 +144,25 @@ export const FEATURES = {
         evenFooter: ['even', 'foot'],
       }
       const given = Object.entries(parts).filter(([k]) => text(f[k]))
-      if (!given.length) return d
+      if (yes(f.timestamp)) {
+        d.packages.push(['datetime2', ''])
+        d.hints.push('a timestamp is the date and the time: \\DTMnow (datetime2), not \\today alone')
+        d.project.push(has('a time is shown', String.raw`\\DTMnow|\\DTMcurrenttime|\\currenttime|\\xxivtime`))
+      }
+      if (yes(f.alternatingBackground)) {
+        d.hints.push(
+          'odd/even page backgrounds: \\AddToHook{shipout/background}{\\put(0,0){\\makebox(0,0)[lb]{\\color{...}\\rule{\\paperwidth}{\\paperheight}}}} choosing the colour with \\ifodd\\value{page}, and a text colour that stays readable on each (a positive-height rule from the bottom-left corner)'
+        )
+        d.packages.push(['xcolor', ''])
+      }
+      const oddEven = yes(f.oddEven) || given.some(([, [parity]]) => parity)
+      if (!given.length && !oddEven && !yes(f.timestamp)) return d
       d.packages.push(['fancyhdr', ''])
-      d.hints.push('headers and footers with fancyhdr: \\pagestyle{fancy}, \\fancyhf{}, then \\fancyhead[..]{..} / \\fancyfoot[..]{..} with positions L, C, R')
+      d.hints.push(
+        'headers and footers with fancyhdr: \\pagestyle{fancy}, \\fancyhf{}, then \\fancyhead[..]{..} / \\fancyfoot[..]{..} with positions L, C, R; the current section title is \\leftmark (set by \\section through \\sectionmark)'
+      )
       d.project.push(has('fancyhdr page style', String.raw`\\pagestyle\{fancy\}`))
-      if (given.some(([, [parity]]) => parity)) {
+      if (oddEven) {
         d.classOptions.push('twoside')
         d.hints.push('different odd/even pages use the selectors O and E (\\fancyhead[LE,RO]{..}); code adds the twoside class option they need')
       }
@@ -178,6 +206,18 @@ export const FEATURES = {
         d.packages.push(['xcolor', ''])
         d.hints.push('coloured text with xcolor: \\textcolor{name}{..}, \\definecolor for custom colours')
       }
+      return d
+    },
+  },
+
+  links: {
+    slots: 'clickable (true when references, citations or URLs must be clickable or "linked")',
+    derive(f) {
+      const d = empty()
+      if (!yes(f.clickable)) return d
+      d.packages.push(['hyperref', ''])
+      d.hints.push('clickable references, citations and URLs come from hyperref (loaded last); \\ref, \\cite and \\url become links on their own')
+      d.project.push({ text: 'hyperref is loaded', kind: 'package_loaded', params: { name: 'hyperref' } })
       return d
     },
   },

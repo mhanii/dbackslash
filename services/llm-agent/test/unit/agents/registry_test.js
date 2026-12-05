@@ -15,6 +15,7 @@ describe('agents/registry', function () {
         'bench-base',
         'bench-cot',
         'bench-htn',
+        'bench-mix',
         'bench-multi',
         'bench-orders',
         'bench-rag',
