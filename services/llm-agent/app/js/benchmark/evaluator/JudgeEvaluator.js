@@ -111,11 +111,16 @@ export class JudgeEvaluator {
  * multi-file projects are flattened so the judge compares a complete document
  * against the (single-file) reference solution.
  */
-function pickEntrypointContent(output) {
+export function pickEntrypointContent(output) {
   if (!output || !Array.isArray(output.files) || output.files.length === 0) return ''
   const root = output.entrypoint ?? 'main.tex'
   const file = output.files.find(f => f.path === root) ?? output.files[0]
-  return flattenInputs(file.content ?? '', output.files, new Set([file.path]))
+  const main = flattenInputs(file.content ?? '', output.files, new Set([file.path]))
+  // Bibliography databases are part of the document (\bibliography{refs}
+  // prints them) but not inlined by \input: show them after the source, so
+  // a bibliography kept in a .bib file is not judged as missing.
+  const bibs = output.files.filter(f => /\.bib$/i.test(f.path))
+  return [main, ...bibs.map(f => `%%% ---- project file ${f.path} (bibliography database) ----\n${f.content ?? ''}`)].join('\n\n')
 }
 
 /**

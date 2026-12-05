@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import {
   JudgeEvaluator,
   parseJudgeResponse,
+  pickEntrypointContent,
 } from '../../../app/js/benchmark/evaluator/JudgeEvaluator.js'
 
 class FakeProvider {
@@ -135,5 +136,17 @@ describe('JudgeEvaluator', function () {
     expect(judged).to.include('\\include{sections/missing}')
     // cycle back to main.tex is not re-inlined
     expect(judged).to.include('\\input{main}')
+  })
+
+  it('shows bibliography databases after the flattened source', function () {
+    const text = pickEntrypointContent({
+      entrypoint: 'main.tex',
+      files: [
+        { path: 'main.tex', content: '\\input{a}\\bibliography{refs}' },
+        { path: 'a.tex', content: 'A' },
+        { path: 'refs.bib', content: '@article{k, title={T}}' },
+      ],
+    })
+    expect(text).to.equal('A\\bibliography{refs}\n\n%%% ---- project file refs.bib (bibliography database) ----\n@article{k, title={T}}')
   })
 })
