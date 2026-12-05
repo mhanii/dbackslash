@@ -1,4 +1,5 @@
 // @ts-check
+import fs from 'node:fs'
 import { expect } from 'chai'
 import { analyzePdf, factsForPage } from '../../../app/js/pdf/facts.js'
 
@@ -49,29 +50,37 @@ describe('pdf/facts', function () {
   /** @param {string} type */
   const ofType = type => facts.issues.filter(i => i.type === type)
 
-  it('derives the body font size and pages', function () {
+  it('derives the body font size and pages; no page-level facts without SyncTeX', function () {
     expect(facts.bodyFontSize).to.equal(13)
     expect(facts.pageCount).to.equal(3)
-    expect(facts.pages[0].headings).to.deep.equal(['1 Introduction', '2 Methods'])
+    expect(facts.exactPages).to.equal(false)
+    expect(facts.issues.map(i => i.type)).not.to.include.members(['stranded_heading', 'lines_before_heading', 'float_after_reference', 'empty_page'])
   })
 
-  it('flags text and images past the text area', function () {
-    expect(ofType('overflow').map(i => i.page)).to.deep.equal([1])
-    expect(ofType('image_overflow')).to.have.lengthOf(1)
+  it('reports overflow exactly: TeX overfull boxes, and content outside the page', function () {
+    // the 690-wide line ends at x=790, inside the 800-wide page: only TeX's report counts
+    expect(ofType('overflow').map(i => i.detail)).to.deep.equal(['Overfull \\hbox (12.5pt too wide) in paragraph at lines 10--12 (main.tex:10)'])
+    expect(ofType('image_overflow').map(i => i.page)).to.deep.equal([1]) // 100 + 720 > 800
   })
 
-  it('flags a heading stranded at the bottom of a page', function () {
-    expect(ofType('stranded_heading')[0].detail).to.include('2 Methods')
+  it('counts every overfull box TeX reports, \\vbox too, and invents no threshold', function () {
+    const f = analyzePdf(pdf(), {
+      typesetting: [
+        { message: 'Overfull \\hbox (0.4pt too wide) in paragraph at lines 3--4' },
+        { message: 'Overfull \\vbox (6.0pt too high) has occurred while \\output is active' },
+        { message: 'Underfull \\hbox (badness 10000) in paragraph at lines 5--6' },
+      ],
+    })
+    expect(f.issues.filter(i => i.type === 'overflow').map(i => i.detail)).to.deep.equal([
+      'Overfull \\hbox (0.4pt too wide) in paragraph at lines 3--4',
+      'Overfull \\vbox (6.0pt too high) has occurred while \\output is active',
+    ])
   })
 
-  it('counts paragraph lines carried over before a heading', function () {
-    expect(ofType('lines_before_heading')[0]).to.include({ page: 2 })
-    expect(ofType('lines_before_heading')[0].detail).to.include('1 line(s)')
-  })
-
-  it('flags a float placed after its first reference', function () {
-    expect(facts.floats).to.deep.include({ float: 'figure 1', captionPage: 2, firstRefPage: 1 })
-    expect(ofType('float_after_reference')).to.have.lengthOf(1)
+  it('flags text that runs off the paper', function () {
+    const p = pdf()
+    p.pages[0].spans.push({ top: 620, left: 100, width: 750, height: 13, font: '0', text: 'off the paper' })
+    expect(analyzePdf(p).issues.filter(i => i.type === 'overflow').map(i => i.page)).to.deep.equal([1])
   })
 
   it('reads overfull boxes, missing files and undefined refs from the log', function () {
@@ -80,10 +89,51 @@ describe('pdf/facts', function () {
     expect(ofType('undefined_reference')).to.have.lengthOf(1)
   })
 
-  it('flags empty pages and filters by page', function () {
-    expect(ofType('empty_page').map(i => i.page)).to.deep.equal([3])
+  it('filters by page', function () {
     const p2 = factsForPage(facts, 2)
     expect(p2.page?.firstLine).to.equal('carried over line one')
     expect(p2.issues.every(i => i.page === 2 || i.page == null)).to.equal(true)
+  })
+})
+
+// Real pdflatex output (pdftohtml layout + SyncTeX) of small documents, see
+// the .tex inside each fixture; every expectation was checked on the PDF.
+const fixture = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))
+const run = name => {
+  const f = fixture(name)
+  return analyzePdf(f.pdf, {}, { 'main.tex': f.tex })
+}
+const issues = (facts, type) => facts.issues.filter(i => i.type === type).map(i => i.page)
+
+describe('pdf/facts on real builds (SyncTeX)', function () {
+  it('places headings and finds a stranded heading, carried-over lines and an empty page', function () {
+    const f = run('page-breaks')
+    expect(f.exactPages).to.equal(true)
+    expect(f.pages.map(p => p.headings)).to.deep.equal([['Stranded'], [], ['Carried'], []])
+    expect(issues(f, 'stranded_heading')).to.deep.equal([1]) // \section then \clearpage
+    expect(issues(f, 'lines_before_heading')).to.deep.equal([3]) // one line of the page-2 paragraph
+    expect(issues(f, 'empty_page')).to.deep.equal([4]) // \mbox{} only
+    expect(f.floats).to.deep.equal([{ float: 'tab:t', page: 2, firstRefPage: 2 }])
+    expect(issues(f, 'float_after_reference')).to.deep.equal([])
+  })
+
+  it('flags a float placed after its first reference; a header box is not a carried-over line', function () {
+    const f = run('float-late')
+    expect(f.floats).to.deep.equal([{ float: 'fig:late', page: 4, firstRefPage: 1 }])
+    expect(issues(f, 'float_after_reference')).to.deep.equal([4])
+    expect(issues(f, 'lines_before_heading')).to.deep.equal([]) // page 2's empty header links to body line 10
+    expect(issues(f, 'empty_page')).to.deep.equal([5])
+  })
+
+  it('counts images, pictures, rules and math as content; a strut or empty box is not', function () {
+    // pages: image, tikzpicture, rule, \mbox{}\strut, math
+    expect(issues(run('empty-kinds'), 'empty_page')).to.deep.equal([4])
+  })
+
+  it('finds the text block under hyperref wrapping boxes', function () {
+    const f = run('hyperref')
+    expect(f.pages.map(p => p.headings)).to.deep.equal([['Only']])
+    expect(f.floats).to.deep.equal([{ float: 'tab:x', page: 1, firstRefPage: 1 }])
+    expect(f.issues).to.deep.equal([])
   })
 })

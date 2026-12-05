@@ -148,7 +148,8 @@ export const CHECKERS = {
 
   async refs_resolved(params, env) {
     const c = await env.compile()
-    const undef = (c.warnings ?? []).filter(w => /undefined/i.test(w.message ?? ''))
+    // only reference/citation warnings ("Font shape ... undefined" is not one)
+    const undef = (c.warnings ?? []).filter(w => /(Reference|Citation) [`'][^']*' (on page \d+ )?undefined|There were undefined references/i.test(w.message ?? ''))
     return { pass: undef.length === 0, evidence: undef.length ? undef.slice(0, 3).map(w => w.message).join(' | ') : 'all references and citations resolved' }
   },
 
@@ -202,7 +203,7 @@ export const CHECKERS = {
   async pdf_no_issue(params, env) {
     const pdf = await env.pdf()
     if (!pdf) return { pass: false, evidence: 'no PDF' }
-    const facts = analyzePdf(pdf, await env.compile())
+    const facts = analyzePdf(pdf, await env.compile(), env.files)
     const hits = facts.issues.filter(
       i => i.type === params.issue && (params.page == null || i.page == null || i.page === params.page)
     )

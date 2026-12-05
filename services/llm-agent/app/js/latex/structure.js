@@ -59,7 +59,7 @@ export function maskComments(content) {
  * @param {string} s
  * @param {number} open
  */
-function matchBrace(s, open) {
+export function matchBrace(s, open) {
   let depth = 0
   for (let i = open; i < s.length; i++) {
     const c = s[i]

@@ -960,8 +960,8 @@ async function getOutputLog(projectId, userId) {
 /**
  * Text layout of the last compiled PDF, for symbolic requirement checks in the
  * llm-agent (doc/htn-llm-research.md): per-page text spans with their font and
- * position (pdftohtml -xml), plus the font names pdffonts reports. Returns null
- * when there is no PDF.
+ * position (pdftohtml -xml), the font names pdffonts reports, and the build's
+ * SyncTeX file (gzip, base64). Returns null when there is no PDF.
  */
 async function getPdfText(projectId, userId) {
   const pdfPath = await findPdfPath(projectId, userId)
@@ -990,7 +990,16 @@ async function getPdfText(projectId, userId) {
     } catch {
       // font list is best-effort
     }
-    return { ...parsePdfXml(xml), fontNames }
+    // SyncTeX maps every typeset box to its page and source line: the exact
+    // source of page-level facts (which page a heading or float lands on).
+    let synctex = null
+    try {
+      const gz = await fsPromises.readFile(Path.join(Path.dirname(pdfPath), 'output.synctex.gz'))
+      synctex = gz.toString('base64')
+    } catch {
+      // no SyncTeX for this build; page-level facts are then not reported
+    }
+    return { ...parsePdfXml(xml), fontNames, synctex }
   } finally {
     await fsPromises.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }

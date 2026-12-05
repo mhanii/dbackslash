@@ -1,16 +1,28 @@
 // @ts-check
+import { decodeSynctex, pagesOfLines } from './synctex.js'
+import { sourceStructure } from './source.js'
 
 /**
- * Deterministic facts about a compiled PDF (pdf_facts tool, requirement
- * checks). Input: the layout from CLSI pdf-text (positioned text spans with
- * fonts, image boxes) and the parsed compile log. No LLM and no rendering:
- * every fact is computed from positions, font sizes and log entries, so the
- * same PDF always gives the same answer.
+ * Exact facts about a compiled PDF (pdf_facts tool, requirement checks).
+ * Every fact comes from a source that states it, never from how the page
+ * looks:
+ *   - PDF geometry (CLSI pdf-text, pdftohtml): text, fonts, images, and
+ *     whether anything lies outside the paper;
+ *   - the compile log: what TeX itself reports (overfull boxes, missing
+ *     files, undefined references);
+ *   - SyncTeX (in pdf-text) + the source: which page each heading, float,
+ *     reference and overfull box landed on, and which typeset rows a page
+ *     holds. A SyncTeX row is a line box TeX stacked in a vertical list; all
+ *     rows of a paragraph link to the same source line.
+ * A page-level issue is reported only when it provably holds: if a source
+ * line spans pages and the answer depends on where in it a construct sits,
+ * nothing is claimed. Without SyncTeX the page-level facts are omitted
+ * (exactPages: false), not estimated.
  *
  * @typedef {{top: number, left: number, width: number, height: number, font: string, text: string}} Span
  * @typedef {{top: number, left: number, width: number, height: number}} Box
  * @typedef {{number: number, height: number, width: number, spans: Span[], images?: Box[]}} Page
- * @typedef {{fonts: Record<string, {family: string, size: number}>, pages: Page[], fontNames: string[]}} PdfText
+ * @typedef {{fonts: Record<string, {family: string, size: number}>, pages: Page[], fontNames: string[], synctex?: string|null}} PdfText
  * @typedef {{success?: boolean, errors?: Array<{message: string, line?: any, file?: string}>, warnings?: Array<{message: string}>, typesetting?: Array<{message: string, line?: any, file?: string}>, pageCount?: number|null}} CompileLog
  *
  * @typedef {Object} Issue
@@ -21,12 +33,6 @@
 
 /** pdftohtml keeps the 6-letter subset tag of embedded fonts (ABCDEF+CMR10). */
 const family = f => (f?.family ?? '').replace(/^[A-Z]{6}\+/, '')
-
-const CAPTION_RE = /^(Figure|Fig\.|Table|Figura|Tabla|Cuadro)\s*~?(\d+(?:\.\d+)?)\s*[:.]/i
-const REF_RE = /\b(Figure|Fig\.|Table|Figura|Tabla|Cuadro)\s*~?(\d+(?:\.\d+)?)\b/gi
-
-/** @param {string} kind */
-const floatKind = kind => (/^(tab|cuadro)/i.test(kind) ? 'table' : 'figure')
 
 /**
  * Group a page's spans into text lines (same baseline within 3 units).
@@ -52,18 +58,24 @@ function toLines(spans) {
   return lines
 }
 
-/** @param {number[]} xs @param {number} q */
-function quantile(xs, q) {
-  if (xs.length === 0) return 0
-  const s = [...xs].sort((a, b) => a - b)
-  return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * (s.length - 1))))]
+/**
+ * An Overfull \hbox (too wide) or \vbox (too high) report: its size in pt.
+ * @param {string|undefined} msg
+ */
+const overfull = msg => Number(/Overfull \\[hv]box \(([\d.]+)pt too (?:wide|high)\)/.exec(msg ?? '')?.[1] ?? 0)
+
+/** Source lines an overfull report names: "at lines 10--12", "at line 45". */
+const reportLines = msg => {
+  const m = /at lines? (\d+)(?:--(\d+))?/.exec(msg ?? '')
+  return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null
 }
 
 /**
  * @param {PdfText} pdf
  * @param {CompileLog} [log]
+ * @param {Record<string, string>} [files]  project text files, for the page-level facts
  */
-export function analyzePdf(pdf, log = {}) {
+export function analyzePdf(pdf, log = {}, files = {}) {
   const fontSize = id => pdf.fonts[id]?.size ?? 0
 
   // Body font size: the size carrying the most characters.
@@ -75,133 +87,140 @@ export function analyzePdf(pdf, log = {}) {
       charsBySize[z] = (charsBySize[z] ?? 0) + s.text.length
     }
   }
-  const bodySize = Number(
-    Object.entries(charsBySize).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
-  )
-
-  // Text area from body-size lines across the document (robust quantiles),
-  // so a single line in the margin stands out against it.
-  const lefts = []
-  const rights = []
-  for (const p of pdf.pages) {
-    for (const s of p.spans) {
-      if (fontSize(s.font) !== bodySize) continue
-      lefts.push(s.left)
-      rights.push(s.left + s.width)
-    }
-  }
-  const textLeft = quantile(lefts, 0.05)
-  const textRight = quantile(rights, 0.95)
+  const bodySize = Number(Object.entries(charsBySize).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0)
 
   /** @type {Issue[]} */
   const issues = []
-  const pages = []
-  /** @type {Record<string, {kind: string, number: string, captionPage: number|null, firstRefPage: number|null}>} */
-  const floats = {}
 
+  // ── PDF geometry ──
   for (const p of pdf.pages) {
-    const lines = toLines(p.spans)
-    for (const l of lines) l.size = Math.max(...l.spans.map(s => fontSize(s.font)))
-    const isHeading = l =>
-      l.size >= bodySize * 1.15 && l.text.trim().length > 0 && l.text.length <= 120
-    const headings = lines.filter(isHeading)
-
-    // Text running past the text area / page edge.
-    for (const l of lines) {
-      if (l.right > p.width - 2 || l.right > textRight + 15) {
-        issues.push({
-          type: 'overflow',
-          page: p.number,
-          detail: `line "${l.text.slice(0, 50)}" ends ${Math.round(l.right - textRight)} units right of the text area`,
-        })
+    for (const s of p.spans) {
+      if (s.left < 0 || s.left + s.width > p.width) {
+        issues.push({ type: 'overflow', page: p.number, detail: `text "${s.text.slice(0, 50)}" spans x=${s.left}..${s.left + s.width}, outside the ${p.width}-wide page` })
       }
     }
     for (const img of p.images ?? []) {
       if (img.left < 0 || img.top < 0 || img.left + img.width > p.width || img.top + img.height > p.height) {
-        issues.push({ type: 'image_overflow', page: p.number, detail: `image at (${img.left},${img.top}) ${img.width}×${img.height} extends beyond the page` })
-      } else if (img.left + img.width > textRight + 15) {
-        issues.push({ type: 'image_overflow', page: p.number, detail: `image ${img.width} wide extends ${Math.round(img.left + img.width - textRight)} units past the right edge of the text area` })
+        issues.push({ type: 'image_overflow', page: p.number, detail: `image at (${img.left},${img.top}) ${img.width}×${img.height} extends beyond the ${p.width}×${p.height} page` })
       }
-    }
-
-    // Headings stranded at the bottom, and lines of a paragraph carried over
-    // to the top of a page right before a heading.
-    for (const h of headings) {
-      const after = lines.filter(l => l.top > h.top && !isHeading(l))
-      if (h.top / p.height > 0.8 && after.length < 2) {
-        issues.push({ type: 'stranded_heading', page: p.number, detail: `heading "${h.text.slice(0, 50)}" sits at the bottom of the page with ${after.length} line(s) after it` })
-      }
-    }
-    const firstHeadingIdx = lines.findIndex(isHeading)
-    if (p.number > 1 && firstHeadingIdx > 0 && firstHeadingIdx <= 2) {
-      issues.push({ type: 'lines_before_heading', page: p.number, detail: `page starts with ${firstHeadingIdx} line(s) of the previous paragraph before heading "${lines[firstHeadingIdx].text.slice(0, 50)}"` })
-    }
-
-    // Float captions and references.
-    for (const l of lines) {
-      const cap = CAPTION_RE.exec(l.text.trim())
-      if (cap) {
-        const key = `${floatKind(cap[1])} ${cap[2]}`
-        floats[key] ??= { kind: floatKind(cap[1]), number: cap[2], captionPage: null, firstRefPage: null }
-        floats[key].captionPage ??= p.number
-        continue
-      }
-      for (const m of l.text.matchAll(REF_RE)) {
-        const key = `${floatKind(m[1])} ${m[2]}`
-        floats[key] ??= { kind: floatKind(m[1]), number: m[2], captionPage: null, firstRefPage: null }
-        floats[key].firstRefPage ??= p.number
-      }
-    }
-
-    const nonEmpty = lines.filter(l => l.text.trim()).length
-    if (nonEmpty === 0 && (p.images ?? []).length === 0) {
-      issues.push({ type: 'empty_page', page: p.number, detail: 'page has no text and no images' })
-    }
-    pages.push({
-      page: p.number,
-      lines: nonEmpty,
-      headings: headings.map(h => h.text.trim().slice(0, 80)),
-      images: (p.images ?? []).length,
-      fonts: [...new Set(p.spans.map(s => family(pdf.fonts[s.font])).filter(Boolean))],
-      firstLine: lines[0]?.text.trim().slice(0, 80) ?? '',
-      lastLine: lines.at(-1)?.text.trim().slice(0, 80) ?? '',
-    })
-  }
-
-  for (const [key, f] of Object.entries(floats)) {
-    if (f.captionPage != null && f.firstRefPage != null && f.captionPage > f.firstRefPage) {
-      issues.push({ type: 'float_after_reference', page: f.captionPage, detail: `${key} is on page ${f.captionPage} but first referenced on page ${f.firstRefPage}` })
     }
   }
 
+  // ── SyncTeX + source ──
+  const sync = decodeSynctex(pdf.synctex)
+  const src = sourceStructure(files)
+  const exactPages = !!sync && !!src.root
+  /** @type {Record<number, string[]>} heading titles per page */
+  const headingsOn = {}
+  /** @type {Array<{float: string, page: number|null, firstRefPage: number|null}>} */
+  const floats = []
+  if (sync && src.root) {
+    const pagesOf = (file, from, to) => pagesOfLines(sync, file, from, to)
+    const bodyRows = page => sync.filter(r => r.page === page && r.row).sort((a, b) => a.v - b.v)
+    const lastPage = pdf.pages.length
+
+    for (const h of src.headings) {
+      const pages = pagesOf(h.file, h.from, h.to)
+      if (pages.length !== 1) continue // not typeset, or ambiguous
+      const page = pages[0]
+      ;(headingsOn[page] ??= []).push(h.title)
+      const own = sync.filter(r => r.inBlock && r.page === page && r.file === h.file && r.line >= h.from && r.line <= h.to)
+      const top = Math.min(...own.map(r => r.v))
+      const bottom = Math.max(...own.map(r => r.v))
+      const rows = bodyRows(page)
+      const inHeading = r => r.file === h.file && r.line >= h.from && r.line <= h.to
+      // stranded: nothing is typeset after the heading on its page (no text
+      // row, no float, picture or rule), while content follows on a later page
+      const after = sync.filter(r => r.page === page && (r.row || r.ink) && r.v > bottom && !inHeading(r))
+      const later = sync.some(r => r.page > page && r.ink)
+      if (after.length === 0 && later) {
+        issues.push({ type: 'stranded_heading', page, detail: `heading "${h.title.slice(0, 60)}" (${h.file}:${h.from}) is the last content on page ${page}; its section starts on page ${page + 1}` })
+      }
+      // lines carried over: the page opens with 1-2 rows of a paragraph that
+      // began on the previous page, then this heading
+      const before = rows.filter(r => r.v < top && !inHeading(r))
+      if (page > 1 && before.length > 0 && before.length <= 2) {
+        const keys = new Set(before.map(r => `${r.file}:${r.line}`))
+        const [key] = keys
+        const continued = keys.size === 1 && sync.some(r => r.page === page - 1 && r.row && `${r.file}:${r.line}` === key)
+        if (continued && new Set(before.map(r => r.v)).size === before.length) {
+          issues.push({ type: 'lines_before_heading', page, detail: `page ${page} opens with ${before.length} line(s) of a paragraph from page ${page - 1} (${key}) before heading "${h.title.slice(0, 60)}"` })
+        }
+      }
+    }
+
+    for (const f of src.floats) {
+      const pages = pagesOf(f.file, f.from, f.to)
+      const page = pages.length === 1 ? pages[0] : null
+      const refs = src.refs.filter(r => f.labels.includes(r.label) && !(r.file === f.file && r.from >= f.from && r.from <= f.to))
+      const spans = refs.map(r => pagesOf(r.file, r.from, r.to)).filter(p => p.length)
+      // the first reference is on a page in [lo, hi]; exact when lo === hi
+      const lo = spans.length ? Math.min(...spans.map(p => p[0])) : null
+      const hi = spans.length ? Math.min(...spans.map(p => p.at(-1))) : null
+      const name = f.labels[0] ?? `${f.env} at ${f.file}:${f.from}`
+      floats.push({ float: name, page, firstRefPage: lo != null && lo === hi ? lo : null })
+      if (page != null && hi != null && page > hi) {
+        issues.push({ type: 'float_after_reference', page, detail: `${name} is on page ${page} but first referenced on page ${lo === hi ? lo : `${lo}-${hi}`}` })
+      }
+    }
+
+    for (let page = 1; page <= lastPage; page++) {
+      if (!sync.some(r => r.page === page && r.ink)) {
+        issues.push({ type: 'empty_page', page, detail: `nothing is typeset in the text block of page ${page} (at most a header, footer or page number)` })
+      }
+    }
+  }
+
+  // ── Compile log: what TeX reports ──
+  // Every box whose content sticks out (beyond \hfuzz/\vfuzz, 0.1pt by
+  // default), with the exact amount and source lines; its page via SyncTeX.
+  const norm = f => (f ?? '').replace(/^\.\//, '') || src.root
   for (const t of log.typesetting ?? []) {
-    const m = /Overfull \\hbox \(([\d.]+)pt too wide\)/.exec(t.message ?? '')
-    if (m && Number(m[1]) >= 1) {
-      issues.push({ type: 'overfull_box', page: null, detail: `${t.message.split('\n')[0]}${t.line ? ` (${t.file ?? ''}:${t.line})` : ''}` })
-    }
+    if (!overfull(t.message)) continue
+    const lines = reportLines(t.message) ?? (t.line ? [Number(t.line), Number(t.line)] : null)
+    const file = norm(t.file)
+    const pages = sync && lines && file ? pagesOfLines(sync, file, lines[0], lines[1]) : []
+    const page = pages.length === 1 ? pages[0] : null
+    const detail = `${t.message.split('\n')[0]}${t.line ? ` (${t.file ?? ''}:${t.line})` : ''}${page ? ` on page ${page}` : ''}`
+    issues.push({ type: 'overfull_box', page, detail })
+    issues.push({ type: 'overflow', page, detail })
   }
   for (const e of [...(log.errors ?? []), ...(log.warnings ?? [])]) {
     const msg = e.message ?? ''
     if (/File [`'][^']+' not found|cannot find image|Missing file/i.test(msg)) {
       issues.push({ type: 'missing_file', page: null, detail: msg.split('\n')[0] })
-    } else if (/(Reference|Citation) .* undefined/i.test(msg)) {
+    } else if (/(Reference|Citation) [`'][^']*' (on page \d+ )?undefined/i.test(msg)) {
       issues.push({ type: 'undefined_reference', page: null, detail: msg.split('\n')[0] })
     }
   }
+
+  const pages = pdf.pages.map(p => {
+    const lines = toLines(p.spans).filter(l => l.text.trim())
+    return {
+      page: p.number,
+      lines: lines.length,
+      headings: headingsOn[p.number] ?? [],
+      images: (p.images ?? []).length,
+      fonts: [...new Set(p.spans.map(s => family(pdf.fonts[s.font])).filter(Boolean))],
+      firstLine: lines[0]?.text.trim().slice(0, 80) ?? '',
+      lastLine: lines.at(-1)?.text.trim().slice(0, 80) ?? '',
+    }
+  })
 
   return {
     pageCount: pdf.pages.length,
     bodyFontSize: bodySize,
     fonts: [...new Set(Object.values(pdf.fonts).map(family))],
-    floats: Object.entries(floats).map(([key, f]) => ({ float: key, captionPage: f.captionPage, firstRefPage: f.firstRefPage })),
+    exactPages,
+    floats,
     pages,
     issues,
   }
 }
 
 /**
- * Restrict an analysis to one page (issues without a page are kept: the log
- * does not say where an overfull box landed).
+ * Restrict an analysis to one page (issues without a page are kept: their
+ * page is unknown, e.g. a missing file).
  *
  * @param {ReturnType<typeof analyzePdf>} facts
  * @param {number} page
@@ -210,7 +229,7 @@ export function factsForPage(facts, page) {
   return {
     pageCount: facts.pageCount,
     page: facts.pages.find(p => p.page === page) ?? null,
-    floats: facts.floats.filter(f => f.captionPage === page || f.firstRefPage === page),
+    floats: facts.floats.filter(f => f.page === page || f.firstRefPage === page),
     issues: facts.issues.filter(i => i.page === page || i.page == null),
   }
 }
