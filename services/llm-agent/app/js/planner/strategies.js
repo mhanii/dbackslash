@@ -112,25 +112,3 @@ Every order is written by the executor; no other tasks exist.`,
     features: true,
   },
 }
-
-// mix: the htn domain (task network, features, deterministic packages,
-// bibliography, class options, file operations) without guessing packages
-// from the executor's text: the plan names them, and only packages a failed
-// compile reports missing are added (the symbolic repair). The guessing step
-// broke 3 TFG turns by loading a package that conflicted with one in use.
-STRATEGIES.mix = {
-  ...STRATEGIES.htn,
-  name: 'mix',
-  prompt: {
-    ...STRATEGIES.htn.prompt,
-    tasks: STRATEGIES.htn.prompt.tasks.replace(
-      "Packages the executor's new text needs are also added automatically.",
-      'List every package the new text needs; one is added automatically only when the compile reports it missing.'
-    ),
-  },
-  expand: p => {
-    const out = STRATEGIES.htn.expand(p)
-    return out.ok ? { ok: true, primitives: out.primitives.filter(x => x.name !== 'ensure-dependencies') } : out
-  },
-  proactiveDeps: false,
-}

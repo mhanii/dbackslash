@@ -25,6 +25,7 @@ import { docUpdaterUrl, resolveFile } from './utils.js'
  * @property {string} reason
  * @property {boolean} approved
  * @property {string} [note]
+ * @property {boolean} [pending]        async requests (agenda runs) not decided yet
  *
  * @typedef {Object} Scope
  * @property {Region[]} regions
@@ -33,6 +34,7 @@ import { docUpdaterUrl, resolveFile } from './utils.js'
  * @property {ScopeLogEntry[]} log      request_scope history (scope-creep metric)
  * @property {number} outOfScopeRejections
  * @property {(req: {path: string, anchor: string, reason: string}) => Promise<{approved: boolean, note?: string}>} [arbiter]
+ * @property {boolean} [async]          request_scope returns at once; the decision lands in the log
  */
 
 /** @returns {Scope} */
@@ -140,6 +142,53 @@ export function locateEdit(scope, path, content, oldText) {
   if (allowed.length === 0) return { ok: false, reason: 'out_of_scope' }
   if (allowed.length > 1) return { ok: false, reason: 'ambiguous' }
   return { ok: true, pos: allowed[0] }
+}
+
+/**
+ * An edit whose oldText quotes unchanged text outside a region (e.g.
+ * "\\begin{document}\\n\\end{document}" to fill an empty body) is in scope
+ * when everything outside one region is left as it was. The whitespace next
+ * to a region counts as part of it (a blank line before or after a
+ * paragraph), and the region grows to cover what the edit wrote there.
+ * Returns the minimal edit, or null.
+ *
+ * @param {Scope} scope
+ * @param {string} path
+ * @param {string} content
+ * @param {string} oldText  occurs exactly once in content
+ * @param {string} newText
+ * @returns {{pos: number, oldText: string, newText: string, region: Region, from: number, to: number} | null}
+ */
+export function narrowEdit(scope, path, content, oldText, newText) {
+  const at = content.indexOf(oldText)
+  if (!oldText || at === -1 || content.indexOf(oldText, at + 1) !== -1) return null
+  const after = content.slice(0, at) + newText + content.slice(at + oldText.length)
+  for (const r of scope.regions.filter(x => x.path === path)) {
+    let from = r.from
+    let to = r.to
+    while (from > 0 && /\s/.test(content[from - 1])) from--
+    while (to < content.length && /\s/.test(content[to])) to++
+    const pre = content.slice(0, from)
+    const post = content.slice(to)
+    if (after.length < pre.length + post.length || !after.startsWith(pre) || !after.endsWith(post)) continue
+    const was = content.slice(from, to)
+    const now = after.slice(from, after.length - post.length)
+    let p = 0
+    while (p < was.length && p < now.length && was[p] === now[p]) p++
+    let s = 0
+    while (s < was.length - p && s < now.length - p && was[was.length - 1 - s] === now[now.length - 1 - s]) s++
+    // a pure insertion carries one character of the region as its anchor
+    if (p + s === was.length) {
+      if (s > 0) s--
+      else if (p > 0) p--
+      else return null
+    }
+    const pos = from + p
+    const old = was.slice(p, was.length - s)
+    // the region covers the edit (with what it rewrote around it)
+    return { pos, oldText: old, newText: now.slice(p, now.length - s), region: r, from: Math.min(r.from, pos), to: Math.max(r.to, pos + old.length) }
+  }
+  return null
 }
 
 /**

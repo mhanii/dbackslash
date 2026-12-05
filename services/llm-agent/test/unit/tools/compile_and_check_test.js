@@ -43,6 +43,12 @@ describe('compileAndCheck', function () {
     expect(result).to.deep.equal(failure)
   })
 
+  it('explains a failure without errors (no pages of output)', async function () {
+    stubFetch(async () => fakeResponse(200, { success: false, status: 'failure', errors: [], warnings: [], typesetting: [], pageCount: null }))
+    const result = await compileAndCheck({}, makeCtx())
+    expect(result.hint).to.include('no PDF').and.include('empty body')
+  })
+
   it('returns {success: false, status: "too-recently-compiled"} without throwing', async function () {
     stubFetch(async () =>
       fakeResponse(200, {

@@ -197,7 +197,7 @@ describe('planner/orders', function () {
     expect(state.doc).to.include('% repaired')
   })
 
-  for (const planner of ['htn', 'orders', 'mix'])
+  for (const planner of ['htn', 'orders'])
   it(`${planner}: fixes a missing package named by a compile error in code (symbolic repair)`, async function () {
     // a pre-existing \midrule outside any order breaks the build
     const state = fakeDocUpdater(DOC.replace('Bye.', 'Bye. \\midrule'))
@@ -264,20 +264,6 @@ describe('planner/orders', function () {
     expect(out.symbolic).to.equal(1)
     expect(generate.calls).to.have.lengthOf(2) // no LLM repair
     expect(state.doc.startsWith('\\PassOptionsToPackage{table}{xcolor}\n\\documentclass{article}')).to.equal(true)
-  })
-
-  it('mix: keeps the htn domain steps but guesses no packages from the executor text', async function () {
-    const state = fakeDocUpdater(DOC)
-    const steps = []
-    const generate = fakeGenerate(
-      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:2', intent: 'a rule', checks: [] }], tasks: [['use-package', 'amsmath'], ['edit', 'w1']] }),
-      '<region id="w1">\nWe use a filter. \\toprule\n</region>'
-    )
-    const p = await plan(state, generate, steps, 'mix')
-    await p.execute()
-    expect(state.doc).to.include('\\usepackage{amsmath}') // planned package: deterministic
-    expect(state.doc).not.to.include('{booktabs}') // not guessed from \toprule
-    expect(generate.calls[0].system).to.include('reports it missing')
   })
 
   it('creates new files and deletes files without an agent', async function () {

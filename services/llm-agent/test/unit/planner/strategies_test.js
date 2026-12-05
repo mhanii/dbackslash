@@ -14,11 +14,10 @@ describe('planner/strategies', function () {
     })
   })
 
-  it('only htn guesses packages from the text; orders and mix repair what the compile reports', function () {
+  it('only htn guesses packages from the text; orders repairs what the compile reports', function () {
     expect(Object.fromEntries(Object.values(STRATEGIES).map(s => [s.name, [s.symbolicRepair, s.proactiveDeps, s.taskNetwork]]))).to.deep.equal({
       orders: [true, false, false],
       htn: [true, true, true],
-      mix: [true, false, true],
     })
   })
 })

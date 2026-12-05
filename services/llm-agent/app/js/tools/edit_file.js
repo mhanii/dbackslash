@@ -9,6 +9,7 @@ import {
   applyEditToRegions,
   fetchDocContent,
   locateEdit,
+  narrowEdit,
   outOfScopeMessage,
   syncRegions,
   withEditLock,
@@ -45,6 +46,13 @@ export async function editFile({ path, oldText, newText }, ctx) {
     const content = await fetchDocContent(ctx, file.docId)
     if (content == null) return `Edit failed: could not read ${path}.`
     syncRegions(scope, path, content)
+    // an empty file in scope: its first text goes in at position 0 (the
+    // server accepts an empty old_text only there, and only while empty)
+    if (!oldText && content === '' && scope.regions.some(r => r.path === path)) {
+      const result = await sendEdit(path, file.docId, '', newText, ctx, 0)
+      if (result === 'Change applied.') applyEditToRegions(scope, path, content, 0, '', newText)
+      return result
+    }
     const where = locateEdit(scope, path, content, oldText)
     if (!where.ok) {
       if (where.reason === 'not_found') {
@@ -53,7 +61,14 @@ export async function editFile({ path, oldText, newText }, ctx) {
       if (where.reason === 'ambiguous') {
         return `The target text appears more than once inside your allowed regions of ${path} — provide a longer, unique oldText.`
       }
-      return outOfScopeMessage(scope, path, content)
+      const narrow = narrowEdit(scope, path, content, oldText, newText)
+      if (!narrow) return outOfScopeMessage(scope, path, content)
+      const result = await sendEdit(path, file.docId, narrow.oldText, narrow.newText, ctx, narrow.pos)
+      if (result === 'Change applied.') {
+        Object.assign(narrow.region, { from: narrow.from, to: narrow.to, text: content.slice(narrow.from, narrow.to) })
+        applyEditToRegions(scope, path, content, narrow.pos, narrow.oldText, narrow.newText)
+      }
+      return result
     }
     const result = await sendEdit(path, file.docId, oldText, newText, ctx, where.pos)
     if (result === 'Change applied.') {

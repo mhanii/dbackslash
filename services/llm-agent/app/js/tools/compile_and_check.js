@@ -17,7 +17,8 @@ import { webUrl, basicAuth } from './utils.js'
  *   errors: LogEntry[],
  *   warnings: LogEntry[],
  *   typesetting: LogEntry[],
- *   pageCount: number | null
+ *   pageCount: number | null,
+ *   hint?: string
  * }} CompileResult
  */
 
@@ -83,5 +84,10 @@ export async function compileAndCheck({ path } = {}, ctx) {
       pageCount: null,
     }
   }
-  return /** @type {CompileResult} */ (await res.json())
+  const result = /** @type {CompileResult} */ (await res.json())
+  if (!result.success && result.status === 'failure' && !result.errors?.length) {
+    // the log has no error: LaTeX ran but wrote no PDF ("No pages of output")
+    return { ...result, hint: 'No errors, but no PDF either: the document produced no pages (usually an empty body). This is expected until text is written between \\begin{document} and \\end{document}.' }
+  }
+  return result
 }

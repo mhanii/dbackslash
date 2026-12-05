@@ -41,6 +41,7 @@ describe('tools/index buildTools', function () {
       'pdf_facts',
       'list_anchors',
       'request_scope',
+      'mark_done',
       'ask_question',
       'search_docs'
     )

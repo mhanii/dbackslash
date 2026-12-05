@@ -73,6 +73,9 @@ export function toRegExp(pattern, flags, extra = '') {
     f += inline[1]
   }
   f = [...new Set((f + extra).replace(/[^dgimsuy]/g, ''))].join('')
+  // PCRE/Python: a "]" first in a class is literal ([^]]*, []]); in
+  // JavaScript [^] is "any character" and [] matches nothing
+  src = src.replace(/(?<!\\)\[(\^?)\]/g, '[$1\\]')
   return new RegExp(src, f)
 }
 
@@ -207,6 +210,9 @@ export const CHECKERS = {
   async compile_clean(params, env) {
     const c = await env.compile()
     const n = c.errors?.length ?? 0
+    // errorsOnly: a document still being built may have no output yet
+    // (an empty body), which is not an error
+    if (params.errorsOnly && n === 0) return { pass: true, evidence: c.success ? '0 compile error(s)' : '0 compile error(s); no output yet' }
     return { pass: c.success && n === 0, evidence: c.success ? `${n} compile error(s)${n ? `: ${c.errors.slice(0, 2).map(e => e.message).join(' | ')}` : ''}` : 'compile failed' }
   },
 

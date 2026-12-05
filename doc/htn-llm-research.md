@@ -255,8 +255,16 @@ The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when
 |---|---|---|
 | tasks | `rename-file`, `remove-file` only | the domain's compound tasks |
 | expansion | one task → one primitive | HTN decomposition |
-| symbolic repair | no | yes |
+| symbolic repair | yes (packages named by compile errors, option clashes) | yes |
 
 - Under `orders`, the planner must name implied regions as orders (preamble, bibliography).
 - Agents: `orders`/`bench-orders` and `htn`/`bench-htn`.
+
+**htn-agent: the plan as a to-do list (2026-12-06).** Same planner call, features and decomposition as `htn`, but the executor is the agent loop instead of one fill call (`planner/agenda.js`):
+- code runs the file operations only (renames with their reference updates, removals); packages, class options and bibliography entries are left to the agent
+- the to-do list: a `preamble` objective for the plan's packages and class options (folded into the order that owns the preamble, if any), then one objective per order with its intent, construct hints, citations and checks
+- only the current objective's regions may be edited, and only the tools they need are offered; a region an earlier objective changed is re-resolved by its anchor when its objective starts
+- `mark_done` runs the objective's checks plus a compile (errors only before the last objective, since the body may still be empty); failing checks refuse it twice, then it is accepted with the failures recorded
+- `request_scope` returns at once and the arbiter decides in the background; the decision appears in the plan step
+- an edit counts as in scope when the text it effectively changes lies in a region or the whitespace around one (`narrowEdit`): quoting `\begin{document}` to fill an empty body is no longer rejected. In the first smoke runs, about 50 of 58 rejections were of that kind.
 - The e2e scripts default to `--agents default,orders,htn`.

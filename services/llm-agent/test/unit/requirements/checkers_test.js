@@ -134,6 +134,9 @@ describe('requirements/checkers', function () {
 
   it('reads PCRE inline flags, starred column specs and packages loaded by other packages', async function () {
     expect(toRegExp('(?i)average').test('AVERAGE')).to.equal(true)
+    // a "]" first in a class is literal in PCRE (planner-written patterns)
+    expect(toRegExp('\\\\fancy(head|foot)\\[[^]]*(LE|RO)').test('\\fancyhead[LE]{x}')).to.equal(true)
+    expect(toRegExp('\\[]x').test('[]x')).to.equal(true)
     expect(countColumns('|>{\\raggedright}p{2cm}|*{9}{>{\\centering}p{\\dimexpr (\\linewidth-2cm)/9}|}')).to.equal(10)
     const files = { 'main.tex': MAIN.replace('\\begin{document}', '\\usepackage{subcaption}\n\\begin{document}') }
     const r = await runChecks([leaf('caption', 'package_loaded', { name: 'caption' }), leaf('re', 'source_regex', { pattern: '(?i)DOCUMENTCLASS' })], env({ files }))

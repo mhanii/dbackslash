@@ -94,6 +94,7 @@ const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
 const SCOPE_TOOLS = ['list_anchors', 'request_scope']
 const SCOPED_ALLOWED_TOOLS = [...DEFAULT_ALLOWED_TOOLS, ...SCOPE_TOOLS]
 const BENCH_SCOPED_TOOLS = [...BENCH_COMPILE_TOOLS, ...SCOPE_TOOLS]
+const BENCH_AGENDA_TOOLS = [...BENCH_SCOPED_TOOLS, 'mark_done']
 
 const BENCH_MULTI_FILE_TOOLS = [
   'list_files',
@@ -299,12 +300,14 @@ export const AGENT_REGISTRY = {
     planner: 'htn',
   },
 
-  'bench-mix': {
+  'bench-htn-agent': {
     ...PLANNED_BENCH,
-    name: 'bench-mix',
+    name: 'bench-htn-agent',
     description:
-      'Benchmark mix: the HTN domain (see `htn`) without guessing packages from the executor text; only packages a failed compile reports missing are added.',
-    planner: 'mix',
+      'Benchmark HTN agent: the htn plan as a to-do list worked through by the agent loop, one objective at a time, with that objective\'s regions and tools only; mark_done runs its checks. Code runs file operations only.',
+    systemPrompt: withAllowedTools(`${loadPrompt('bench-refine')}\n\n${loadPrompt('agenda')}`, BENCH_AGENDA_TOOLS),
+    allowedTools: BENCH_AGENDA_TOOLS,
+    planner: 'htn-agent',
   },
 
   'bench-req': {

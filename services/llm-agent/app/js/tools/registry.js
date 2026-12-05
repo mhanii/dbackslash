@@ -23,6 +23,7 @@ import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js
 import { requestScope } from './request_scope.js'
 import { listAnchorsTool } from './scope.js'
 import { pdfFacts } from './pdf_facts.js'
+import { markDone } from './mark_done.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -322,6 +323,15 @@ export const TOOL_REGISTRY = {
       reason: z.string().describe('One sentence: why the task needs this region'),
     }),
     execute: requestScope,
+  },
+
+  mark_done: {
+    description: loadPrompt('mark_done'),
+    usagePrompt: 'Finish the current to-do objective (its checks and a compile run first).',
+    inputSchema: z.object({
+      id: z.string().describe('Id of the current objective, from the plan step'),
+    }),
+    execute: markDone,
   },
 }
 

@@ -17,6 +17,25 @@ import { describeRegions, fetchDocContent, grantRegion } from './scope.js'
 export async function requestScope({ path, anchor, reason }, ctx) {
   const scope = ctx.scope
   if (!scope) return 'This run is not scoped; no request needed.'
+  if (scope.async && scope.arbiter) {
+    // agenda runs: the planner decides in the background, the agent keeps
+    // working, and the decision appears in its plan step (entry.pending)
+    const entry = { path, anchor, reason, approved: false, pending: true }
+    scope.log.push(entry)
+    scope
+      .arbiter({ path, anchor, reason })
+      .then(async decision => {
+        if (decision.approved) {
+          const result = await grant(scope, path, anchor, ctx)
+          Object.assign(entry, { approved: !result.startsWith('Approved, but'), note: result.startsWith('Approved, but') ? result : decision.note })
+        } else Object.assign(entry, { approved: false, note: decision.note })
+      })
+      .catch(err => Object.assign(entry, { approved: false, note: `planner error: ${err.message}` }))
+      .finally(() => {
+        entry.pending = false
+      })
+    return 'Sent to the planner. Keep working on what you can do now; the decision will appear in the plan step.'
+  }
   const decision = scope.arbiter
     ? await scope.arbiter({ path, anchor, reason }).catch(err => ({
         approved: false,
@@ -27,6 +46,17 @@ export async function requestScope({ path, anchor, reason }, ctx) {
   if (!decision.approved) {
     return `Request denied${decision.note ? `: ${decision.note}` : ''}. Stay within:\n${describeRegions(scope)}`
   }
+  return grant(scope, path, anchor, ctx)
+}
+
+/**
+ * Widen `scope` with an approved region.
+ * @param {import('./scope.js').Scope} scope
+ * @param {string} path
+ * @param {string} anchor
+ * @param {import('../types.js').RunContext} ctx
+ */
+async function grant(scope, path, anchor, ctx) {
   if (anchor === 'new') {
     if (!scope.newFiles.includes(path)) scope.newFiles.push(path)
     return `Approved: you may create ${path}.`

@@ -10,6 +10,7 @@ import { runChecks } from '../requirements/checkers.js'
 import { buildCheckEnv } from '../requirements/env.js'
 import { bindOrders, executePlan, planOrders } from './orders.js'
 import { STRATEGIES } from './strategies.js'
+import { prepareAgendaRun } from './agenda.js'
 
 /**
  * Glue between the planner and the agent loop (AgentManager.run), see
@@ -31,7 +32,8 @@ export const PLANNER_MODES = {
   req: { scope: false, requirements: true },
   orders: { scope: true, requirements: true, strategy: STRATEGIES.orders },
   htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
-  mix: { scope: true, requirements: true, strategy: STRATEGIES.mix },
+  // the htn plan worked through by the agent loop (planner/agenda.js)
+  'htn-agent': { scope: true, requirements: true, strategy: STRATEGIES.htn, agenda: true },
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
@@ -125,7 +127,10 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
   /** @type {string[]} */
   const unknown = []
 
-  if ('strategy' in mode) {
+  if ('agenda' in mode) {
+    const agenda = await prepareAgenda({ strategy: mode.strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files, allowed })
+    if (agenda) return agenda
+  } else if ('strategy' in mode) {
     const direct = await prepareDirect({ strategy: mode.strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files })
     if (direct) return direct
   }
@@ -290,7 +295,11 @@ export function requestInConversation(input, maxMessages = 6, maxChars = 1500) {
  * Returns null (caller falls back) when the plan needs new files, names no
  * region, or cannot be parsed.
  */
-async function prepareDirect({ strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
+/**
+ * Plan with a strategy: the planner call, binding, features and expansion,
+ * with one correction round. Null when no executable plan came out.
+ */
+async function planWithStrategy({ strategy, input, ctx, model, temperature, signal, charge, generate, files }) {
   const request = requestInConversation(input)
   const selection = input.selection
     ? {
@@ -328,14 +337,19 @@ async function prepareDirect({ strategy, input, ctx, model, temperature, signal,
     if (problems.length === 0) break
     feedback = `Your previous plan was rejected: ${problems.join('; ')}. Send the corrected plan.`
   }
-  if (!expansion?.ok) return null
+  if (!expansion?.ok || expansion.primitives.length === 0) return null
+  return { request, plan, bound, primitives: expansion.primitives }
+}
+
+async function prepareDirect({ strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
+  const planned = await planWithStrategy({ strategy, input, ctx, model, temperature, signal, charge, generate, files })
+  if (!planned) return null
+  const { request, plan, bound, primitives } = planned
   const { scope, orders, unknown } = bound
-  if (expansion.primitives.length === 0) return null
   ctx.scope = scope
   const projectChecks = plan.checks.some(c => c.kind === 'compile_clean')
     ? plan.checks
     : [...plan.checks, { kind: 'compile_clean', params: {}, text: 'compiles without errors' }]
-  const primitives = expansion.primitives
   let outcome = null
   return {
     grant: () => [],
@@ -364,4 +378,19 @@ async function prepareDirect({ strategy, input, ctx, model, temperature, signal,
       deterministic: outcome?.ops ?? [],
     }),
   }
+}
+
+/**
+ * htn-agent: plan like htn, then hand the to-do list to the agent loop.
+ */
+async function prepareAgenda({ strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files, allowed }) {
+  const planned = await planWithStrategy({ strategy, input, ctx, model, temperature, signal, charge, generate, files })
+  if (!planned) return null
+  const { request, plan, bound, primitives } = planned
+  const arbiter = scope => async ask => {
+    const res = await arbitrateScope({ model, request, granted: describeRegions(scope), ask, temperature, abortSignal: signal, generate })
+    await charge('planner.arbitrate', res, { ask, decision: res.value })
+    return res.value
+  }
+  return prepareAgendaRun({ ctx, request, allowed, plan, orders: bound.orders, primitives, files, arbiter, charge, checkEnv })
 }

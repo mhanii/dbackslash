@@ -25,6 +25,7 @@ const EXPECTED_TOOLS = [
   'pdf_facts',
   'list_anchors',
   'request_scope',
+  'mark_done',
 ]
 
 describe('tools/registry', function () {
