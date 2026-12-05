@@ -138,3 +138,32 @@ The 337 checkable requirements split into 146 source, 100 compile-log and 91 PDF
 - These are LLM labels, not human-validated. Spot checks of 10 looked right.
 - "Compiles" is counted as a requirement almost everywhere.
 - Small sample (18 users' conversations, much of it Beamer slides).
+
+### Phase B: plan-scoped tools, practical edits (2026-12-05)
+
+**Setup:**
+- Script: `scripts/e2e-scoped-edits.mjs`.
+- A seeded 4-section paper with a table, a quotation and a bibliography.
+- Four edit requests, each with gold regions:
+  - two non-contiguous paragraphs
+  - booktabs (table + implied preamble)
+  - a typo that also occurs in a quotation that must stay
+  - a citation + a new bibitem
+- deepseek-v4-flash, t=0, 3 repetitions, `default` vs `scoped`.
+
+| agent | runs | no collateral edits | all hard checks | mean input tokens | mean LLM steps |
+|---|---|---|---|---|---|
+| default | 12 | 12 | 12 | 29.9k | 5.7 |
+| scoped | 12 | 12 | 12 | 27.6k | 4.6 |
+
+**Reading:**
+- On these requests the unscoped agent already edits surgically, so scoping shows no safety difference.
+- Scoping saves about 8% input tokens and one LLM step on average, net of the planner call. Wall-clock latency is the same (about 9.5 s).
+- No `request_scope` call was needed: the scoper found the implied preamble/bibliography regions itself.
+- These scenarios are too easy to separate the arms. Harder cases still to add:
+  - long documents
+  - vague region references ("the part about X")
+  - requests that tempt a whole-section rewrite
+  - weaker models
+
+**Side fix with its own effect:** document-updater no longer edits the first of several identical matches silently (409 `AMBIGUOUS_OLD_TEXT`). This protects the unscoped agent too, e.g. in the typo scenario.

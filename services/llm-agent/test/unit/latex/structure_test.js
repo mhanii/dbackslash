@@ -79,6 +79,12 @@ describe('latex/structure', function () {
     expect(resolveAnchor(beamer, 'env:frame:1')?.title).to.equal('Datasets')
   })
 
+  it('does not count lone command lines as paragraphs', function () {
+    const doc = '\\begin{document}\n\\maketitle\n\nText.\n\\newpage\n\\bibliography{refs}\n\\end{document}'
+    const pars = listAnchors(doc).filter(a => a.kind === 'paragraph')
+    expect(pars.map(a => doc.slice(a.from, a.to))).to.deep.equal(['Text.'])
+  })
+
   it('treats a file without \\begin{document} as all body', function () {
     const ids = listAnchors('Para one.\n\nPara two.').map(a => a.id)
     expect(ids).to.deep.equal(['file', 'par:1', 'par:2'])

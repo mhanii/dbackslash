@@ -68,7 +68,8 @@ export class AgentPipeline extends Pipeline {
     const { projectId } = await webPost('/internal/agent/create-project', {
       userId: this.userId,
       projectName,
-      docLines: SEED_DOC_LINES,
+      // Edit scenarios (scripts/e2e-scoped-edits.mjs) seed a real document.
+      docLines: input.metadata?.seedDocLines ?? SEED_DOC_LINES,
     })
 
     const context = await webGet(

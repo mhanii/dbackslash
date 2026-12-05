@@ -14,7 +14,7 @@
  *   env:<name>:<k>       k-th \begin{name}…\end{name} (any depth; not document)
  *   par:<k>              k-th text paragraph: a run of non-blank lines in the
  *                        body that is outside any environment and is not a
- *                        heading line
+ *                        heading line or a lone command line (\maketitle)
  *
  * A deliberately small hand parser (no full LaTeX grammar): comments are
  * masked, environments are matched with a stack, headings take their first
@@ -222,7 +222,10 @@ export function listAnchors(content) {
     const firstNonSpace = pos + (line.length - line.trimStart().length)
     const isHeading = heads.some(h => h.from === firstNonSpace)
     const env = envs.find(e => e.from <= firstNonSpace && firstNonSpace < e.to)
-    if (trimmed === '' || isHeading) {
+    // A line that is one standalone command (\maketitle, \newpage,
+    // \bibliography{refs}) is layout, not a paragraph.
+    const isCommandLine = /^\\[a-zA-Z@]+\*?(\[[^\]]*\])?(\{[^{}]*\})*$/.test(trimmed)
+    if (trimmed === '' || isHeading || isCommandLine) {
       flush()
     } else if (env) {
       flush()
