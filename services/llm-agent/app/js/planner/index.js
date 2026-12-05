@@ -7,7 +7,8 @@ import { leaves } from '../requirements/schema.js'
 import { resolveConflicts } from '../requirements/conflicts.js'
 import { runChecks } from '../requirements/checkers.js'
 import { buildCheckEnv } from '../requirements/env.js'
-import { bindOrders, executeOrders, planOrders } from './orders.js'
+import { bindOrders, executePlan, planOrders } from './orders.js'
+import { STRATEGIES } from './strategies.js'
 
 /**
  * Glue between the planner and the agent loop (AgentManager.run), see
@@ -16,15 +17,19 @@ import { bindOrders, executeOrders, planOrders } from './orders.js'
  * separately:
  *   scoped  plan-scoped tools (allowed regions, tool grant, request_scope)
  *   req     requirement tree with hard, symbolically checked leaves
- *   htn     work orders (planner/orders.js): the planner writes what to do
+ *   orders  work orders (planner/orders.js): the planner writes what to do
  *           in each region plus its checks, a one-call executor rewrites
  *           the regions, checks and repairs run without the agent loop.
- *           Falls back to scoped + req when the plan does not fit.
+ *   htn     work orders inside an HTN task network (planner/htn.js):
+ *           decomposition with preconditions, deterministic primitives and
+ *           symbolic repair. See planner/strategies.js for the difference.
+ * Both fall back to scoped + req when the plan does not fit.
  */
 export const PLANNER_MODES = {
   scoped: { scope: true, requirements: false },
   req: { scope: false, requirements: true },
-  htn: { scope: true, requirements: true, orders: true },
+  orders: { scope: true, requirements: true, strategy: STRATEGIES.orders },
+  htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
@@ -118,8 +123,8 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
   /** @type {string[]} */
   const unknown = []
 
-  if (mode.orders) {
-    const direct = await prepareOrders({ input, ctx, model, temperature, signal, charge, generate, checkEnv, files })
+  if ('strategy' in mode) {
+    const direct = await prepareDirect({ strategy: mode.strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files })
     if (direct) return direct
   }
 
@@ -263,7 +268,7 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
  * Returns null (caller falls back) when the plan needs new files, names no
  * region, or cannot be parsed.
  */
-async function prepareOrders({ input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
+async function prepareDirect({ strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
   const request = input.userMessage
   const selection = input.selection
     ? {
@@ -272,16 +277,17 @@ async function prepareOrders({ input, ctx, model, temperature, signal, charge, g
         toLine: (input.selection.toLine ?? 0) + 1,
       }
     : null
+  // Paths of every project file (binary too: a rename/remove may target one).
+  const paths = new Set((ctx.context?.files ?? []).map(f => f.path))
   let plan
   let bound
-  // An order on an anchor that does not exist would silently drop part of
-  // the change: give the planner one chance to correct it.
+  let expansion
+  let feedback
+  // A plan that names a missing anchor or does not decompose (a method's
+  // precondition fails) gets one correction round with the exact reason.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const feedback = bound?.unknown.length
-      ? `Your previous plan used anchors that do not exist: ${bound.unknown.join(', ')}. Use only anchor ids from the listing (or "new" for a new file).`
-      : undefined
     try {
-      const res = await planOrders({ model, request, files, selection, feedback, temperature, abortSignal: signal, generate })
+      const res = await planOrders({ strategy, model, request, files, selection, feedback, temperature, abortSignal: signal, generate })
       plan = res.value
       await charge('planner.orders', res, { plan, attempt })
     } catch (err) {
@@ -289,36 +295,49 @@ async function prepareOrders({ input, ctx, model, temperature, signal, charge, g
       return null
     }
     bound = bindOrders(plan, files)
-    if (bound.unknown.length === 0) break
+    expansion = strategy.expand({ plan, bound, files, paths })
+    await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { strategy: strategy.name, ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }) })
+    const problems = [
+      ...(bound.unknown.length ? [`these anchors do not exist: ${bound.unknown.join(', ')} (use only ids from the listing, or "new" for a new file)`] : []),
+      ...(expansion.ok ? [] : [`the tasks cannot be executed: ${expansion.error}`]),
+    ]
+    if (problems.length === 0) break
+    feedback = `Your previous plan was rejected: ${problems.join('; ')}. Send the corrected plan.`
   }
+  if (!expansion?.ok) return null
   const { scope, orders, unknown } = bound
-  if (orders.length === 0 && plan.deleteFiles.length === 0 && plan.moveFiles.length === 0) return null
+  if (expansion.primitives.length === 0) return null
   ctx.scope = scope
   const projectChecks = plan.checks.some(c => c.kind === 'compile_clean')
     ? plan.checks
     : [...plan.checks, { kind: 'compile_clean', params: {}, text: 'compiles without errors' }]
+  const primitives = expansion.primitives
   let outcome = null
   return {
     grant: () => [],
     stepText: async () => '',
     onStop: async () => null,
     execute: async () => {
-      outcome = await executeOrders({
-        ctx, model, request, plan, orders, projectChecks, scope, files, temperature,
+      outcome = await executePlan({
+        strategy, ctx, model, request, plan, orders, primitives, projectChecks, scope, files, temperature,
         abortSignal: signal, generate, charge, checkEnv,
       })
       return outcome
     },
     summary: async () => ({
-      executor: 'orders',
+      executor: strategy.name,
       plannedRegions: orders.length,
       unknownAnchors: unknown,
+      droppedChecks: bound.dropped,
       requirements: outcome?.results.length ?? 0,
       requirementsPassed: outcome ? outcome.results.filter(r => r.pass).length : null,
       checkRounds: outcome ? outcome.repairs + 1 : 0,
       repairs: outcome?.repairs ?? 0,
+      symbolicRepairs: outcome?.symbolic ?? 0,
+      reverted: outcome?.reverted ?? false,
+      primitives: primitives.map(p => `${p.name} ${p.args.join(' ')}`),
       extraRegions: outcome?.extras ?? [],
-      fileOps: outcome?.fileOps ?? [],
+      deterministic: outcome?.ops ?? [],
     }),
   }
 }

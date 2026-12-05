@@ -15,7 +15,7 @@
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-scoped-edits.mjs \
- *     [--agents default,scoped] [--only <scenario>] [--reps 1]
+ *     [--agents default,orders,htn] [--only <scenario>] [--reps 1]
  */
 
 import fs from 'node:fs'
@@ -30,7 +30,7 @@ import { mongoClient } from '../mongodb.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
-  default: { agents: 'default,scoped', reps: 1 },
+  default: { agents: 'default,orders,htn', reps: 1 },
 })
 
 const SEED = String.raw`\documentclass{article}

@@ -1,0 +1,85 @@
+// @ts-check
+import { expect } from 'chai'
+import {
+  createBibliography,
+  insertBibEntry,
+  insertPackage,
+  missingPackages,
+  packageAvailable,
+  strayPackageLines,
+  updateReferences,
+} from '../../../app/js/planner/latexOps.js'
+
+const apply = (content, e) => (e ? content.slice(0, e.pos) + e.newText + content.slice(e.pos + e.oldText.length) : content)
+const DOC = '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[hidelinks]{hyperref}\n\\begin{document}\nHi.\n\\end{document}'
+
+describe('planner/latexOps', function () {
+  it('inserts a package before hyperref, cleveref after it', function () {
+    const e = insertPackage(DOC, 'booktabs')
+    expect(e?.oldText).to.not.equal('')
+    expect(apply(DOC, e)).to.include('\\usepackage{amsmath}\n\\usepackage{booktabs}\n\\usepackage[hidelinks]{hyperref}')
+    expect(apply(DOC, insertPackage(DOC, 'cleveref'))).to.include('{hyperref}\n\\usepackage{cleveref}\n\\begin{document}')
+    expect(insertPackage(DOC, 'amsmath')).to.equal(null)
+  })
+
+  it('adds a missing option in place, or passes it when the package comes from elsewhere', function () {
+    const x = DOC.replace('{amsmath}', '[dvipsnames]{xcolor}')
+    expect(apply(x, insertPackage(x, 'xcolor', 'table'))).to.include('\\usepackage[dvipsnames,table]{xcolor}')
+    const t = DOC.replace('{amsmath}', '{tikz}')
+    expect(packageAvailable(t, 'xcolor')).to.equal(true)
+    expect(apply(t, insertPackage(t, 'xcolor', 'table'))).to.match(/^\\PassOptionsToPackage\{table\}\{xcolor\}\n\\documentclass/)
+    const b = '\\documentclass{beamer}\n\\begin{document}\n\\end{document}'
+    expect(insertPackage(b, 'hyperref')).to.equal(null)
+  })
+
+  it('inserts after a multi-line \\usepackage, not inside it', function () {
+    const m = '\\documentclass{article}\n\\usepackage[\n  margin=1in\n]{geometry}\n\\begin{document}\n\\end{document}'
+    expect(apply(m, insertPackage(m, 'booktabs'))).to.include(']{geometry}\n\\usepackage{booktabs}\n\\begin{document}')
+  })
+
+  it('finds packages new text needs, respecting providers', function () {
+    const text = '\\toprule a \\\\ \\rowcolor{blue} \\url{x} \\begin{align} \\end{align} \\pageref{LastPage}'
+    const need = missingPackages(text, DOC).map(p => `${p.name}${p.options ? `[${p.options}]` : ''}`)
+    expect(need).to.deep.equal(['booktabs', 'xcolor[table]', 'lastpage']) // url via hyperref, amsmath loaded
+    expect(missingPackages('% \\toprule in a comment', DOC)).to.deep.equal([])
+    expect(missingPackages('\\begin{itemize}[noitemsep]', DOC).map(p => p.name)).to.deep.equal(['enumitem'])
+  })
+
+  it('finds \\usepackage lines in the body', function () {
+    const d = DOC.replace('Hi.', 'Hi.\n\\usepackage[table]{xcolor}')
+    const s = strayPackageLines(d)
+    expect(s).to.have.lengthOf(1)
+    expect(s[0].packages).to.deep.equal([{ name: 'xcolor', options: 'table' }])
+    expect(apply(d, { pos: s[0].pos, oldText: s[0].text, newText: '' })).to.equal(DOC)
+  })
+
+  it('adds bibliography entries and updates references', function () {
+    const bib = '\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}'
+    expect(apply(bib, insertBibEntry(bib, 'main.tex', '\\bibitem{b} B.'))).to.include('\\bibitem{b} B.\n\\end{thebibliography}')
+    const main = '\\input{intro}\n\\include{intro.tex}\n\\includegraphics[width=2cm]{figs/a.png}'
+    let out = main
+    for (const e of updateReferences(main, 'intro.tex', 'introduction.tex')) out = apply(out, e)
+    expect(out).to.equal('\\input{introduction}\n\\include{introduction.tex}\n\\includegraphics[width=2cm]{figs/a.png}')
+  })
+
+  it('creates a bibliography of the entry kind', function () {
+    const doc = '\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}'
+    const item = createBibliography(doc, '\\bibitem{a} A.')
+    expect(item?.file).to.equal(null)
+    expect(apply(doc, item?.edits[0])).to.include(
+      'Hi.\n\\begin{thebibliography}{99}\n\\bibitem{a} A.\n\\end{thebibliography}\n\\end{document}'
+    )
+    const bib = createBibliography(doc, '@book{a, title={A}}')
+    expect(bib?.file).to.deep.equal({ path: 'references.bib', content: '@book{a, title={A}}\n' })
+    expect(apply(doc, bib?.edits[0])).to.include('\\bibliography{references}\n\\end{document}')
+    const bl = doc.replace('\\begin{document}', '\\usepackage{biblatex}\n\\begin{document}')
+    let out = bl
+    for (const e of createBibliography(bl, '@book{a, title={A}}')?.edits ?? []) out = apply(out, e)
+    expect(out).to.include('\\addbibresource{references.bib}\n\\begin{document}')
+    expect(out).to.include('\\printbibliography\n\\end{document}')
+  })
+  it('creates the .bib file the document already names, without new commands', function () {
+    const doc = '\\documentclass{article}\n\\begin{document}\n\\bibliographystyle{custom}\n\\bibliography{refs}\n\\end{document}'
+    expect(createBibliography(doc, '@book{a, title={A}}')).to.deep.equal({ file: { path: 'refs.bib', content: '@book{a, title={A}}\n' }, edits: [] })
+  })
+})

@@ -193,8 +193,10 @@ export async function run(runId, input, startedAt, opts = {}) {
               name,
               startedAt: new Date(finishedAt.getTime() - usage.latencyMs),
               finishedAt,
-              input: {},
-              output,
+              // planner/executor calls keep their full exchange (system,
+              // prompt, raw replies) so every run can be inspected
+              input: usage.trace ? { system: usage.trace.system, prompt: usage.trace.prompt } : {},
+              output: usage.trace ? { ...output, replies: usage.trace.replies } : output,
               metadata: {
                 model: plannerModel,
                 inputTokens: usage.inputTokens,

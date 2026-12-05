@@ -16,6 +16,7 @@ describe('agents/registry', function () {
         'bench-cot',
         'bench-htn',
         'bench-multi',
+        'bench-orders',
         'bench-rag',
         'bench-rag-refine',
         'bench-react',
@@ -25,6 +26,7 @@ describe('agents/registry', function () {
         'bench-selfcritique',
         'default',
         'htn',
+        'orders',
         'readonly',
         'scoped',
       ])

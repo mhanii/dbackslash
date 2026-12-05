@@ -167,3 +167,96 @@ The 337 checkable requirements split into 146 source, 100 compile-log and 91 PDF
   - weaker models
 
 **Side fix with its own effect:** document-updater no longer edits the first of several identical matches silently (409 `AMBIGUOUS_OLD_TEXT`). This protects the unscoped agent too, e.g. in the typo scenario.
+
+### Phase C: requirement checks inside the agent loop (2026-12-05)
+
+The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when the agent stopped, failing checks came back as feedback. On the e2e comparison (`scripts/e2e-compare.mjs`) this cost 3–4× more calls, latency and money than the free agent, for the same output. One "add details" run ran 25 calls chasing a check it could not see precisely.
+
+**Diagnosis: a context handoff problem, not a planning problem.**
+- The scoper and the requirement extractor were separate calls that never saw the document text.
+- The executor got region names without their text, and no intent per region, so it explored again (`read_file`, `grep`, `list_anchors`).
+- Every tool output stays in the loop's context, so input grows with each step.
+- Check feedback said *what* failed but not *which region* it belonged to.
+- The executor saw a paraphrase of a check ("mentions the state vector"), not the check itself (literal `"state vector"`).
+
+### Work orders: the planner → executor contract
+
+`planner/orders.js`:
+
+1. **One planner call** sees the whole project, numbered, plus the anchor ids. It writes one **work order** per region: anchor, intent (its decisions, concise) and a **contract**, i.e. checks on that region's text.
+2. **One executor call**, which is not an agent:
+   - sees the project once, with every order's region marked inline (`%%>>> BEGIN w1 … %%<<< END w1`);
+   - gets each order's intent and its contract rendered exactly as it will be evaluated (`renderCheck`: "must contain the exact text …", "must NOT contain …");
+   - returns the full new text of every region.
+3. **Code** applies the edits end to start as tracked changes, compiles and checks.
+4. **Repair** happens only on failure:
+   - It gets only the owning orders, the failures, the offending source lines and the preamble.
+   - Compile errors are attributed to orders by line. CLSI paths come as `./main.tex`, so they are normalised first.
+   - Reference/PDF failures are dropped while the compile fails, because they are consequences of the error.
+5. **Context budget:**
+
+   | call | sees |
+   |---|---|
+   | planner | the whole project |
+   | executor | the project once, regions marked inline, no second copy |
+   | repair | failing orders + preamble only |
+
+   - Projects over 60k characters fall back to preambles + region texts.
+   - Output caps (planner 24k, fill 32k, repair 24k tokens) cut runaway reasoning; one repair had run to 65k tokens before the path bug was fixed.
+6. **Inspectability:** every planner/executor step stores its system prompt, prompt and raw reply on the run.
+
+**Results**, deepseek-v4-flash, t=0, 2 reps each (`compare-2026-12-05T18-00-04`, `scoped-edits-2026-12-05T18-06-20`):
+
+| scenario | `default` (free loop) | `htn` (work orders) |
+|---|---|---|
+| 6 exact changes (9 gold checks) | 5–7 calls, ~35k input, 9/9 | 2 calls, ~3.1k input, 9/9 |
+| "improve how it looks" | 9–10 calls, rewrote 43–51% of lines | 2 calls, rewrote 14–17% |
+| "add details to Methods" | 5–9 calls | 2 calls |
+| 4 scoped-edit scenarios ×2 | 8/8 clean, avg 30.7k input, $0.0029, 9.1 s | 8/8 clean, avg 2.5k input, $0.0013, 6.9 s |
+
+- All 24 `htn` runs: exactly 2 LLM calls, 0 repairs, input tokens 12–15× lower.
+- On the exact-change task, cost and time are about even: the planner's hidden reasoning (~2k output tokens) offsets the input saving.
+
+### Phase D: HTN decomposition (2026-12-05)
+
+`planner/domain/latex.hddl` + `planner/hddl.js` (parser and domain checks) + `planner/htn.js` (total-order, SHOP-style decomposition with backtracking):
+
+- **The planner never writes HDDL.** L2HP found LLM-written HDDL valid in 1.3% of cases. Instead the planner emits a **task network** over the domain's compound tasks:
+  - `edit`, `new-file`, `cite`, `use-package`, `rename-file`, `remove-file`
+  - each region argument is a work order
+- **Preconditions are evaluated on the live project:** `package-loaded` (including options, class-loaded and package-loaded packages), `bib-has`, `entry-given`, `bib-target` (entry kind matches thebibliography vs .bib), `file-exists`, `referenced`.
+- **Methods encode what an agent tends to forget:**
+  - renaming updates every `\input`/`\include`/`\includegraphics`/`\bibliography` reference
+  - removing a still-referenced file has no method, and the planner is told where it is referenced
+  - citing a new key inserts its entry first
+  - every edit ends in `ensure-dependencies`
+- **A network that does not decompose goes back to the planner with the failed precondition,** e.g. `m-cite-new needs (entry-given b)`. It gets one correction round, shared with unknown-anchor errors.
+- **Primitives are either generative or deterministic:**
+
+  | kind | primitives | run by |
+  |---|---|---|
+  | generative | `write-region`, `write-new-file` | one executor call |
+  | deterministic | `insert-package`, `insert-bib-entry`, `move-file`, `delete-file`, `update-references`, `ensure-dependencies` | code (`planner/latexOps.js`) |
+
+- **Execution order:** file operations, then the batched fill, then deterministic content steps in plan order, each re-checking its precondition on the live text.
+  - Code never edits text the executor is rewriting from an older copy.
+  - `ensure-dependencies` loads what the new text needs, using unambiguous provider facts in `planner/domain/packages.js`. It also moves any `\usepackage` the executor wrote into the body ("Can be used only in preamble", seen on TeXpert Hard).
+  - Package edge cases handled:
+    - a missing option is added in place, or via `\PassOptionsToPackage` when the class/another package loads it;
+    - new packages go before `hyperref`, except `cleveref`;
+    - inserts land after multi-line `\usepackage`.
+- **Repair order:**
+  1. symbolic: packages named by compile errors ("Undefined control sequence" on a line, "Environment X undefined") and stray `\usepackage`, with no LLM;
+  2. then the targeted LLM repair.
+
+**Running the arms separately.** Work orders and HTN are two strategies of one pipeline (`planner/strategies.js`). They share the planner prompt skeleton, the executor, the checks and the repair, and differ in three things:
+
+| | `orders` | `htn` |
+|---|---|---|
+| tasks | `rename-file`, `remove-file` only | the domain's compound tasks |
+| expansion | one task → one primitive | HTN decomposition |
+| symbolic repair | no | yes |
+
+- Under `orders`, the planner must name implied regions as orders (preamble, bibliography).
+- Agents: `orders`/`bench-orders` and `htn`/`bench-htn`.
+- The e2e scripts default to `--agents default,orders,htn`.

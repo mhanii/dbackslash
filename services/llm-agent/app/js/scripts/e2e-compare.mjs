@@ -14,7 +14,7 @@
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-compare.mjs \
- *     [--agents default,htn] [--only <task>] [--reps 1]
+ *     [--agents default,orders,htn] [--only <task>] [--reps 1]
  */
 
 import fs from 'node:fs'
@@ -27,7 +27,7 @@ import { mongoClient } from '../mongodb.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
-  default: { agents: 'default,htn', reps: 1 },
+  default: { agents: 'default,orders,htn', reps: 1 },
 })
 
 const SEED = String.raw`\documentclass{article}

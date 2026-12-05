@@ -73,6 +73,19 @@ truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
 | `bench-refine` | draft–compile–fix | `compile_and_check` |
 | `bench-multi` | multi-file decomposition | mutations + `compile_and_check` |
 
+### Planned agents (HTN research line, see [htn-llm-research.md](./htn-llm-research.md))
+
+An agent with `planner: '<mode>'` runs `planner/index.js` before the loop. `orders` and `htn` skip the agent loop entirely; they differ only in the execution strategy (`planner/strategies.js`). To benchmark one strategy against the other, switch the agent name; there is no code to change.
+
+| Product | Benchmark | `planner` | What runs |
+|---|---|---|---|
+| `scoped` | `bench-scoped` | `scoped` | agent loop with plan-scoped edit regions |
+| — | `bench-req` | `req` | agent loop + symbolic requirement checks when it stops |
+| `orders` | `bench-orders` | `orders` | 1 planner call (work orders) → 1 executor call → compile/check → targeted repair |
+| `htn` | `bench-htn` | `htn` | as `orders`, with the plan decomposed over `planner/domain/latex.hddl`: packages, bib entries, file ops, reference updates in code; symbolic repair first |
+
+The planned product agents share one base, and so do the planned benchmark agents (`PLANNED_PRODUCT`, `PLANNED_BENCH` in the registry). The base is what runs when the plan does not fit (fallback to the agent loop). A new strategy needs an entry in `STRATEGIES`, a mode in `PLANNER_MODES` and two registry entries.
+
 ## API
 
 ```js

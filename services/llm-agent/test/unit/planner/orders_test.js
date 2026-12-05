@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { preparePlan } from '../../../app/js/planner/index.js'
-import { attributeFailures, bindOrders, keepEdges, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
+import { attributeFailures, bindOrders, codeSteps, dropDuplicateSingletons, keepEdges, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = [
@@ -61,11 +61,11 @@ const envFor = state => async () => ({
   pdf: async () => null,
 })
 
-async function plan(state, generate, steps) {
+async function plan(state, generate, steps, planner = 'htn') {
   const ctx = makeCtx()
-  ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+  ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }, /** @type {any} */ ({ path: 'old.tex', fileId: 'f1', binary: true })]
   return preparePlan({
-    agent: /** @type {any} */ ({ allowedTools: ['read_file', 'edit_file'], planner: 'htn' }),
+    agent: /** @type {any} */ ({ allowedTools: ['read_file', 'edit_file'], planner }),
     input: /** @type {any} */ ({ userMessage: 'expand methods' }),
     ctx,
     model: null,
@@ -118,7 +118,7 @@ describe('planner/orders', function () {
     expect(state.doc).to.include('Noise is estimated online.\n\n\\section{End}')
     expect(out.repairs).to.equal(0)
     expect(out.results.every(r => r.pass)).to.equal(true)
-    expect(steps).to.deep.equal(['planner.orders', 'planner.fill', 'planner.check'])
+    expect(steps).to.deep.equal(['planner.orders', 'planner.expand', 'planner.fill', 'planner.deterministic', 'planner.check'])
     const fillPrompt = generate.calls[1].prompt
     expect(fillPrompt).to.include('Intent: add a second paragraph on noise')
     expect(fillPrompt).to.include('at least 2 text paragraph(s)')
@@ -128,27 +128,108 @@ describe('planner/orders', function () {
     expect(await p.summary()).to.include({ plannedRegions: 1, requirementsPassed: 2, repairs: 0 })
   })
 
-  it('repairs failing checks, accepting an extra region the plan missed', async function () {
+  it('loads the packages the new text needs in code, without a repair', async function () {
     const state = fakeDocUpdater(DOC)
     const steps = []
     const generate = fakeGenerate(
       JSON.stringify({
-        orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:2', intent: 'use a booktabs rule', checks: [{ text: 'has toprule', kind: 'source_contains', params: { text: '\\toprule' } }] }],
+        orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:2', intent: 'use a booktabs rule', checks: [] }],
         checks: [{ text: 'booktabs', kind: 'package_loaded', params: { name: 'booktabs' } }],
       }),
-      '<region id="w1">\nWe use a filter. \\toprule\n</region>',
-      '<region id="x" path="main.tex" anchor="preamble">\n\\documentclass{article}\n\\usepackage{booktabs}\n</region>'
+      '<region id="w1">\nWe use a filter. \\toprule\n</region>'
     )
     const p = await plan(state, generate, steps)
     const out = await p.execute()
-    expect(state.doc).to.include('\\usepackage{booktabs}\n\\begin{document}')
+    expect(state.doc).to.include('\\documentclass{article}\n\\usepackage{booktabs}\n\\begin{document}')
+    expect(out.repairs).to.equal(0)
+    expect(out.results.every(r => r.pass)).to.equal(true)
+    expect(generate.calls).to.have.lengthOf(2)
+  })
+
+  it('orders strategy: writes orders literally, no code-side packages or symbolic repair', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:2', intent: 'use a booktabs rule', checks: [] }] }),
+      '<region id="w1">\nWe use a filter. \\toprule\n</region>'
+    )
+    const p = await plan(state, generate, steps, 'orders')
+    const out = await p.execute()
+    expect(state.doc).not.to.include('{booktabs}') // the planner did not order the preamble
+    expect(out.ops).to.deep.equal([])
+    expect(steps).to.deep.equal(['planner.orders', 'planner.expand', 'planner.fill', 'planner.check'])
+    expect(generate.calls[0].system).to.include('Include every region the change implies')
+    expect(generate.calls[0].system).not.to.include('use-package')
+  })
+
+  it('orders strategy: rejects HTN-only tasks and asks the planner again', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const bad = JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'x', checks: [] }], tasks: [['use-package', 'booktabs']] })
+    const generate = fakeGenerate(bad, bad)
+    const p = await plan(state, generate, steps, 'orders')
+    expect(p.execute).to.equal(undefined) // fell back to the agent loop
+    expect(generate.calls[1].prompt).to.include('unknown task "use-package"')
+  })
+
+  it('repairs a failed contract with one targeted call, accepting an extra region', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({
+        orders: [
+          { id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] },
+          { id: 'w2', path: 'main.tex', anchor: 'par:3', intent: 'say bye', checks: [] },
+        ],
+      }),
+      '<region id="w1">\nIntro text.\n</region>\n<region id="w2">\nGoodbye.\n</region>',
+      '<region id="w1">\nHello, intro text.\n</region>\n<region id="x" path="main.tex" anchor="preamble">\n\\documentclass{article}\n% repaired\n</region>'
+    )
+    const p = await plan(state, generate, steps)
+    const out = await p.execute()
     expect(out.repairs).to.equal(1)
-    expect(out.extras).to.deep.equal([{ path: 'main.tex', anchor: 'preamble', applied: true }])
     expect(out.results.every(r => r.pass)).to.equal(true)
     const repairPrompt = generate.calls[2].prompt
-    expect(repairPrompt).to.include('booktabs not loaded')
-    expect(repairPrompt).to.include('<preamble path="main.tex"')
-    expect(repairPrompt).not.to.include('Bye.') // no whole project in repair
+    expect(repairPrompt).to.include('Failures of w1')
+    expect(repairPrompt).not.to.include('<order id="w2"') // only the owner
+    expect(out.extras).to.deep.equal([{ path: 'main.tex', anchor: 'preamble', applied: true }])
+    expect(state.doc).to.include('% repaired')
+  })
+
+  it('fixes a missing package named by a compile error in code (symbolic repair)', async function () {
+    // a pre-existing \midrule outside any order breaks the build
+    const state = fakeDocUpdater(DOC.replace('Bye.', 'Bye. \\midrule'))
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'x', checks: [] }] }),
+      '<region id="w1">\nIntro text, revised.\n</region>'
+    )
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    const p = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+      input: /** @type {any} */ ({ userMessage: 'revise intro' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => {
+        const line = state.doc.split('\n').findIndex(l => l.includes('\\midrule')) + 1
+        const broken = !state.doc.includes('{booktabs}')
+        return {
+          files: { 'main.tex': state.doc },
+          mainPath: 'main.tex',
+          compile: async () => ({ success: !broken, errors: broken ? [{ file: './main.tex', line, message: 'Undefined control sequence.' }] : [], warnings: [] }),
+          pdf: async () => null,
+        }
+      },
+    })
+    const out = await p.execute()
+    expect(out.symbolic).to.equal(1)
+    expect(out.repairs).to.equal(0)
+    expect(generate.calls).to.have.lengthOf(2) // plan + fill, no repair call
+    expect(state.doc).to.include('\\usepackage{booktabs}')
+    expect(steps).to.include('planner.symbolic-repair')
   })
 
   it('creates new files and deletes files without an agent', async function () {
@@ -157,7 +238,7 @@ describe('planner/orders', function () {
     const generate = fakeGenerate(
       JSON.stringify({
         orders: [{ id: 'w1', path: 'notes.tex', anchor: 'new', intent: 'a short note', checks: [{ text: 'says hello', kind: 'source_contains', params: { text: 'Hello' } }] }],
-        deleteFiles: ['old.tex'],
+        tasks: [['remove-file', 'old.tex']],
       }),
       '<region id="w1">\nHello note.\n</region>'
     )
@@ -166,7 +247,7 @@ describe('planner/orders', function () {
     expect(state.created).to.deep.equal({ path: 'notes.tex', content: 'Hello note.\n' })
     expect(state.deleted).to.equal('old.tex')
     expect(out.results.every(r => r.pass)).to.equal(true)
-    expect(steps).to.deep.equal(['planner.orders', 'planner.files', 'planner.fill', 'planner.check'])
+    expect(steps).to.deep.equal(['planner.orders', 'planner.expand', 'planner.fill', 'planner.deterministic', 'planner.check'])
   })
 
   it('asks the planner once more when it names an anchor that does not exist', async function () {
@@ -179,7 +260,7 @@ describe('planner/orders', function () {
     const p = await plan(state, generate, steps)
     expect(generate.calls[1].prompt).to.include('do not exist: main.tex sec:7')
     expect(p.execute).to.be.a('function')
-    expect(steps).to.deep.equal(['planner.orders', 'planner.orders'])
+    expect(steps).to.deep.equal(['planner.orders', 'planner.expand', 'planner.orders', 'planner.expand'])
   })
 
   it('renders checks exactly as they are evaluated', function () {
@@ -201,5 +282,61 @@ describe('planner/orders', function () {
     )
     expect(byOrder.get('w1')[0]).to.include('main.tex:7 Undefined control sequence')
     expect(unowned[0]).to.include('main.tex:4 Missing $')
+  })
+
+  it('never duplicates \\begin{document} and friends from a region rewrite', function () {
+    const outside = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
+    expect(dropDuplicateSingletons(outside, '\\begin{document}\n\\maketitle\nText.\n\\end{document}\n')).to.equal('\\maketitle\nText.\n')
+    expect(dropDuplicateSingletons('% \\begin{document}\nx', '\\begin{document}\nA')).to.equal('\\begin{document}\nA')
+  })
+
+  it('tells the executor what code does after its edits', function () {
+    const prims = [
+      { name: 'insert-package', args: ['xcolor'], via: [] },
+      { name: 'create-bibliography', args: ['k'], via: [] },
+      { name: 'ensure-dependencies', args: ['w1'], via: [] },
+    ]
+    const text = codeSteps(prims, { packageOptions: { xcolor: 'table' } })
+    expect(text).to.include('xcolor [table]').and.include('entries for k').and.include('never write \\usepackage')
+    expect(codeSteps([{ name: 'write-region', args: ['w1'], via: [] }], { packageOptions: {} })).to.equal('')
+  })
+
+  it('drops region checks on \\begin{document} when the region cannot hold it', function () {
+    const plan = /** @type {any} */ ({
+      orders: [{ id: 'w1', path: 'main.tex', anchor: 'body', intent: 'x', checks: [{ text: 'one document', kind: 'env_count', params: { name: 'document', equals: 1 } }, { text: 'hi', kind: 'source_contains', params: { text: 'Hello' } }] }],
+    })
+    const b = bindOrders(plan, [{ path: 'main.tex', docId: 'd', content: DOC }])
+    expect(b.orders[0].checks.map(c => c.text)).to.deep.equal(['hi'])
+    expect(b.dropped).to.deep.equal(['w1: one document'])
+  })
+
+  it('undoes a repair that makes the result worse', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] }] }),
+      '<region id="w1">\nIntro text, revised.\n</region>',
+      '<region id="w1">\nBROKEN\n</region>'
+    )
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    const p = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+      input: /** @type {any} */ ({ userMessage: 'say hello' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => ({
+        files: { 'main.tex': state.doc },
+        mainPath: 'main.tex',
+        compile: async () => (state.doc.includes('BROKEN') ? { success: false, errors: [], warnings: [], pageCount: null } : { success: true, errors: [], warnings: [], pageCount: 1 }),
+        pdf: async () => null,
+      }),
+    })
+    const out = await p.execute()
+    expect(out.reverted).to.equal(true)
+    expect(state.doc).to.include('Intro text, revised.').and.not.include('BROKEN')
+    expect(steps).to.include('planner.revert')
   })
 })

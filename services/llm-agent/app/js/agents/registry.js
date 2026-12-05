@@ -105,6 +105,20 @@ const BENCH_MULTI_FILE_TOOLS = [
   'compile_and_check',
 ]
 
+// Agents that run a planner strategy (planner/strategies.js) differ only in
+// the strategy; this is what they run with when the plan does not fit.
+const PLANNED_PRODUCT = {
+  systemPrompt: withAllowedTools(`${loadPrompt('default')}\n\n${loadPrompt('scoping')}`, SCOPED_ALLOWED_TOOLS),
+  allowedTools: SCOPED_ALLOWED_TOOLS,
+  maxSteps: 25,
+}
+const PLANNED_BENCH = {
+  systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+  allowedTools: BENCH_COMPILE_TOOLS,
+  temperature: 0,
+  maxSteps: 40,
+}
+
 export const AGENT_REGISTRY = {
   default: {
     name: 'default',
@@ -241,16 +255,19 @@ export const AGENT_REGISTRY = {
     planner: 'scoped',
   },
 
+  orders: {
+    ...PLANNED_PRODUCT,
+    name: 'orders',
+    description:
+      'Planned assistant, work orders: one planner call writes per-region orders with exact checks, one executor call fills them, code applies/compiles/checks and repairs only failures.',
+    planner: 'orders',
+  },
+
   htn: {
+    ...PLANNED_PRODUCT,
     name: 'htn',
     description:
-      'Default assistant driven by the planner: scoped regions and tool grant, plus hard requirement checks verified when it stops (HTN decomposition builds on this).',
-    systemPrompt: withAllowedTools(
-      `${loadPrompt('default')}\n\n${loadPrompt('scoping')}`,
-      SCOPED_ALLOWED_TOOLS
-    ),
-    allowedTools: SCOPED_ALLOWED_TOOLS,
-    maxSteps: 25,
+      'Planned assistant, HTN: work orders inside a task network decomposed over the LaTeX domain; packages, bibliography entries, file operations and reference updates run in code, with symbolic repair before LLM repair.',
     planner: 'htn',
   },
 
@@ -268,14 +285,17 @@ export const AGENT_REGISTRY = {
     planner: 'scoped',
   },
 
+  'bench-orders': {
+    ...PLANNED_BENCH,
+    name: 'bench-orders',
+    description: 'Benchmark work orders (see `orders`), falling back to bench-refine tools if the plan does not fit.',
+    planner: 'orders',
+  },
+
   'bench-htn': {
+    ...PLANNED_BENCH,
     name: 'bench-htn',
-    description:
-      'Benchmark work orders: the planner writes per-region orders with exact checks, one executor call fills them, code applies/compiles/checks and repairs only failures. Falls back to bench-refine tools if the plan does not fit.',
-    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
-    allowedTools: BENCH_COMPILE_TOOLS,
-    temperature: 0,
-    maxSteps: 40,
+    description: 'Benchmark HTN (see `htn`), falling back to bench-refine tools if the plan does not fit.',
     planner: 'htn',
   },
 

@@ -1,0 +1,98 @@
+// @ts-check
+
+import { decompose, networkOf } from './htn.js'
+
+/**
+ * Execution strategies for planned runs that skip the agent loop
+ * (planner/direct.js). Both share the planner → executor contract of
+ * planner/orders.js (work orders, one fill call, contract checks, targeted
+ * repair); they differ only in what the planner may express, how a plan
+ * becomes executable primitives, and whether failures get a symbolic repair:
+ *
+ *   orders  work orders only. The planner must name every implied region
+ *           (preamble for packages, bibliography for entries); file renames
+ *           and removals run literally. No domain knowledge.
+ *   htn     work orders inside an HTN task network over
+ *           planner/domain/latex.hddl: preconditions on the live project,
+ *           deterministic primitives (packages, bibliography entries,
+ *           reference updates, dependencies) and symbolic repair.
+ *
+ * @typedef {{ok: true, primitives: import('./htn.js').Primitive[]} | {ok: false, error: string}} Expansion
+ * @typedef {{
+ *   name: string,
+ *   prompt: {code: string, implied: string, tasks: string},
+ *   expand: (p: {plan: any, bound: ReturnType<typeof import('./orders.js').bindOrders>, files: Array<{path: string, content: string}>, paths: Set<string>}) => Expansion,
+ *   symbolicRepair: boolean,
+ * }} Strategy
+ */
+
+/** Order id → is it a new file? */
+const isNewOf = bound => id => !!bound.orders.find(o => o.id === id)?.isNew
+
+/** Literal task → primitive mapping of the orders strategy. */
+const PLAIN = {
+  edit: 'write-region',
+  'new-file': 'write-new-file',
+  'rename-file': 'move-file',
+  'remove-file': 'delete-file',
+}
+
+/** @type {Record<string, Strategy>} */
+export const STRATEGIES = {
+  orders: {
+    name: 'orders',
+    prompt: {
+      code: 'file renames and removals, compiling and checking',
+      implied:
+        'Include every region the change implies as its own order: the "preamble" when new commands need a package (booktabs for \\toprule, xcolor with the table option for \\rowcolor, graphicx, amsmath, hyperref...), the bibliography when a new reference is cited, the place a \\label is referenced, every reference to a renamed file.',
+      tasks: `Tasks ("tasks"), executed by code before the executor runs:
+- ["rename-file", "old.tex", "new.tex"]: rename a file (references to it are NOT updated: write orders for them).
+- ["remove-file", "old.tex"]: delete a file.
+Every order is written by the executor; no other tasks exist.`,
+    },
+    expand: ({ plan, bound }) => {
+      const primitives = []
+      const seen = new Set()
+      for (const call of networkOf(plan, isNewOf(bound))) {
+        const name = PLAIN[call.name]
+        if (!name)
+          return {
+            ok: false,
+            error: `unknown task "${call.name}" (tasks: rename-file, remove-file)`,
+          }
+        const key = `${name} ${call.args.join(' ')}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        primitives.push({ name, args: call.args, via: [] })
+      }
+      return { ok: true, primitives }
+    },
+    symbolicRepair: false,
+  },
+
+  htn: {
+    name: 'htn',
+    prompt: {
+      code: 'packages, bibliography entries, file operations and reference updates, compiling and checking',
+      implied:
+        'Name the regions whose text must be written; packages, bibliography entries and reference updates are tasks, not orders (do not write a preamble order only to load a package).',
+      tasks: `Tasks ("tasks"), the ordered task network:
+- ["edit", "w1"]: write the region of order w1 (orders without a task are edited anyway).
+- ["new-file", "w2"]: create the file of order w2 (anchor "new") with the text the executor writes.
+- ["use-package", "name"]: make a package available (options in "packageOptions", e.g. {"xcolor": "table"}). Packages the executor's new text needs are also added automatically.
+- ["cite", "key", "w1"]: cite key in order w1's region; if the key is not in the bibliography, give its entry in "bibEntries" ({"key": "\\bibitem{key} ..."} for a thebibliography environment, or a BibTeX entry for a .bib file); a bibliography is created when the project has none. Do not write bibliography entries in an order.
+- ["rename-file", "old.tex", "new.tex"]: rename and update every \\input/\\include/\\includegraphics/\\bibliography reference.
+- ["remove-file", "old.tex"]: delete a file (refused while something still references it: edit that place too).`,
+    },
+    expand: ({ plan, bound, files, paths }) =>
+      decompose(networkOf(plan, isNewOf(bound)), {
+        files: Object.fromEntries(files.map(f => [f.path, f.content])),
+        paths,
+        regions: Object.fromEntries(bound.orders.map(o => [o.id, { path: o.path }])),
+        root: files.find(f => /\\documentclass/.test(f.content))?.path ?? null,
+        bibEntries: plan.bibEntries,
+        packageOptions: plan.packageOptions,
+      }),
+    symbolicRepair: true,
+  },
+}

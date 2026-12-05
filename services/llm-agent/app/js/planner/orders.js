@@ -13,11 +13,22 @@ import {
   grantRegion,
   syncRegions,
 } from '../tools/scope.js'
-import { resolveAnchor } from '../latex/structure.js'
+import { maskComments, resolveAnchor } from '../latex/structure.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { createFile } from '../tools/create_file.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
+import {
+  bibHas,
+  bibTargetFor,
+  createBibliography,
+  errorSnippets,
+  insertBibEntry,
+  insertPackage,
+  missingPackages,
+  strayPackageLines,
+  updateReferences,
+} from './latexOps.js'
 
 /**
  * Work orders: planner → executor handoff (doc/htn-llm-research.md).
@@ -48,14 +59,23 @@ export const OrdersSchema = z.object({
       })
     )
     .default([]),
-  deleteFiles: z.array(z.string()).default([]),
-  moveFiles: z.array(z.object({ from: z.string(), to: z.string() })).default([]),
+  // HTN task network over planner/domain/latex.hddl, e.g. ["edit","w1"],
+  // ["use-package","booktabs"], ["cite","key","w2"], ["rename-file","a","b"]
+  tasks: z.array(z.array(z.string()).min(1)).default([]),
+  bibEntries: z.record(z.string(), z.string()).default({}),
+  packageOptions: z.record(z.string(), z.string()).default({}),
   checks: z.array(CheckItemSchema).default([]),
   reason: z.string().default(''),
 })
 
 const MAX_INLINE_CHARS = 60_000
 const MAX_REPAIRS = 2
+const MAX_SYMBOLIC = 2
+// Safety caps on reasoning + answer: a runaway call (seen once at 65k output
+// tokens on a repair) is cut instead of running for minutes.
+const FILL_MAX_TOKENS = 32_000
+const REPAIR_MAX_TOKENS = 24_000
+export const PLAN_MAX_TOKENS = 24_000
 
 /** Check kinds evaluated on an order's region text (not the whole project). */
 export const REGION_KINDS = new Set([
@@ -66,18 +86,28 @@ export const REGION_KINDS = new Set([
   'paragraph_count',
 ])
 
-const ORDERS_SYSTEM = `You are the planner of a LaTeX editing system. You read the user's request and the whole project, decide exactly what will change, and write WORK ORDERS for an executor. The executor sees only your orders (each with the current text of its region) and the read-only document. It cannot explore or ask, so every decision must be in the orders.
+/**
+ * The planner's system prompt. Shared across strategies; the strategy fills
+ * in what code does, how implied regions are handled and the task vocabulary.
+ * @param {import('./strategies.js').Strategy} strategy
+ */
+export function ordersSystem(strategy) {
+  const extra = strategy.symbolicRepair ? ', "bibEntries": {}, "packageOptions": {}' : ''
+  return `You are the planner of a LaTeX editing system. You read the user's request and the whole project and decide exactly what will change. You write (1) WORK ORDERS, one per region whose text must be written, and (2) TASKS, the ordered steps of the change. An executor then writes every order's region in one pass, seeing only the read-only project, the user request and your orders. Code does the rest (${strategy.prompt.code}).
 
-Orders:
-- "anchor": an anchor id from the listing ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet (its whole content is written). Use the smallest anchor that contains the change; never one inside another order's region; one order per region.
-- Include every region the change implies: the "preamble" when new commands need a package (booktabs for \\toprule, xcolor with the table option for \\rowcolor, graphicx, amsmath, hyperref...), the bibliography when a new reference is cited, the place a \\label is referenced.
-- "intent": precise instructions for that region: what to add, remove or change, with the concrete content (numbers, wording, keys, package names). For open requests ("improve", "add details"), decide what concretely should be done and state it; the executor follows your decision and does nothing else.
-- "checks": the contract for THIS REGION's new text. They are shown verbatim to the executor and evaluated on the region text only (no path/anchor params): source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check facts the request fixes (structure, commands, given numbers or wording); do not invent exact wording the user did not give. Something that must NOT appear sets "absent": true. Each check has a short "text".
+Orders ("orders"):
+- "id": "w1", "w2", ...; "path": the file's current path; "anchor": an anchor id from the listing ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet.
+- Use the smallest anchor that contains the change; never an anchor inside another order's region.
+- ${strategy.prompt.implied}
+- "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Do not draft the LaTeX or the prose yourself: the executor writes it and sees the request. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which request items go where.
+- "checks": the contract for THIS REGION's new text, shown verbatim to the executor and evaluated on the region text only: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Only facts the request fixes; never invent exact wording the user did not give. Something that must NOT appear sets "absent": true. Each check has a short "text".
 
-Project-level "checks" (whole project and PDF): package_loaded {name}, compile_clean {}, refs_resolved {}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of overflow, image_overflow, stranded_heading, lines_before_heading, float_after_reference, overfull_box, missing_file, undefined_reference, empty_page. compile_clean is always added.
+${strategy.prompt.tasks}
 
-Files to remove go in "deleteFiles"; renames in "moveFiles" [{"from", "to"}]; both are executed by code before the executor runs.
-Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "checks": [{"text": "...", "kind": "...", "params": {}}]}], "deleteFiles": [], "moveFiles": [], "checks": [...], "reason": "one sentence"}`
+Project-level "checks" (whole project and PDF): package_loaded {name}, compile_clean {}, refs_resolved {}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of overflow, image_overflow, stranded_heading, lines_before_heading, float_after_reference, overfull_box, missing_file, undefined_reference, empty_page. compile_clean is always added. pdf_text_on_page / pdf_text_position only for text written literally in the source (a title, wording the user gave), never text LaTeX generates (numbering such as "Appendix A" or "Figure 1", page numbers).
+
+Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "checks": [{"text": "...", "kind": "...", "params": {}}]}], "tasks": []${extra}, "checks": [...], "reason": "one sentence"}`
+}
 
 const FILL_SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and satisfies every line of its contract. Keep everything in the region that the intent does not ask to change exactly as it is. Do not change anything that is not in an order. Write valid LaTeX for the document's engine and loaded packages.
 
@@ -131,6 +161,9 @@ export function renderCheck(c) {
   }
 }
 
+/** CLSI reports "./main.tex"; project paths have no "./". @param {string|undefined} p */
+export const normPath = p => (p ?? '').replace(/^\.\//, '')
+
 /** Parse <region ...>text</region> blocks. @param {string} text */
 export function parseRegionBlocks(text) {
   const out = []
@@ -151,6 +184,33 @@ export function keepEdges(oldText, newText) {
   return lead + newText.trim() + trail
 }
 
+const SINGLETONS = [/^[ \t]*\\documentclass\b.*\n?/m, /^[ \t]*\\begin\s*\{document\}.*\n?/m, /^[ \t]*\\end\s*\{document\}.*\n?/m]
+
+/**
+ * The once-per-document line a check is about, if any.
+ * @param {{kind: string, params: any}} c
+ */
+function singletonOf(c) {
+  if (c.kind === 'env_count' && c.params?.name === 'document') return '\\begin{document}'
+  if (c.kind !== 'source_contains' && c.kind !== 'source_regex') return null
+  const t = String(c.params?.text ?? c.params?.pattern ?? '').replace(/\\\\/g, '\\')
+  return ['\\documentclass', '\\begin{document}', '\\end{document}'].find(x => t.includes(x)) ?? null
+}
+
+/**
+ * Drop lines that occur once per document (\documentclass, \begin{document},
+ * \end{document}) from a region's new text when the file already has them
+ * outside the region: a "body" rewrite that restates \begin{document} would
+ * otherwise duplicate it ("Can be used only in preamble").
+ *
+ * @param {string} outside  the file without the region
+ * @param {string} newText
+ */
+export function dropDuplicateSingletons(outside, newText) {
+  const masked = maskComments(outside)
+  return SINGLETONS.reduce((text, re) => (re.test(masked) ? text.replace(new RegExp(re.source, 'gm'), '') : text), newText)
+}
+
 /** @param {string} content */
 const numbered = content =>
   content
@@ -161,7 +221,7 @@ const numbered = content =>
 /**
  * @param {{ model: any, request: string, files: Array<{path: string, docId: string, content: string}>, selection?: any, feedback?: string, temperature?: number, abortSignal?: AbortSignal, generate?: any }} opts
  */
-export async function planOrders({ model, request, files, selection, feedback, temperature, abortSignal, generate }) {
+export async function planOrders({ strategy, model, request, files, selection, feedback, temperature, abortSignal, generate }) {
   const total = files.reduce((a, f) => a + f.content.length, 0)
   const docs =
     total <= MAX_INLINE_CHARS
@@ -170,9 +230,10 @@ export async function planOrders({ model, request, files, selection, feedback, t
   const sel = selection?.path ? `\nThe user selected ${selection.path} lines ${selection.fromLine}-${selection.toLine}.` : ''
   return callJson({
     model,
-    system: ORDERS_SYSTEM,
+    system: ordersSystem(strategy),
     prompt: `User request:\n${request}${sel}\n\nAnchors:\n${renderAnchors(files)}\n\nProject (line numbers are not part of the text):\n${docs}${feedback ? `\n\n${feedback}` : ''}`,
     schema: OrdersSchema,
+    maxOutputTokens: PLAN_MAX_TOKENS,
     temperature,
     abortSignal,
     generate,
@@ -221,9 +282,22 @@ export function bindOrders(plan, files) {
       outer.checks.push(...o.checks)
     } else kept.push(o)
   }
+  // A region check on \documentclass / \begin{document} / \end{document}
+  // can only pass if the region holds that line; one outside the region can
+  // never pass (and code keeps exactly one of each, dropDuplicateSingletons).
+  const dropped = []
+  for (const o of kept) {
+    if (o.isNew || o.region.anchor === 'file') continue
+    o.checks = o.checks.filter(c => {
+      const line = singletonOf(c)
+      if (!line || o.region.text.includes(line)) return true
+      dropped.push(`${o.id}: ${c.text || c.kind}`)
+      return false
+    })
+  }
   scope.regions = kept.filter(k => !k.isNew).map(k => k.region)
   kept.sort((a, b) => (a.path === b.path ? a.region.from - b.region.from : a.path.localeCompare(b.path)))
-  return { scope, orders: kept, unknown }
+  return { scope, orders: kept, unknown, dropped }
 }
 
 /**
@@ -266,9 +340,10 @@ export async function applyWrites(ctx, scope, writes, files) {
     list.sort((a, b) => b.region.from - a.region.from)
     for (const w of list) {
       const oldText = w.region.text
-      const newText = keepEdges(oldText, w.newText)
-      if (newText === oldText) continue
       const pos = w.region.from
+      const outside = content.slice(0, pos) + content.slice(pos + oldText.length)
+      const newText = keepEdges(oldText, dropDuplicateSingletons(outside, w.newText))
+      if (newText === oldText) continue
       const res = await sendEdit(path, file.docId, oldText, newText, ctx, pos)
       if (res !== 'Change applied.') {
         failures.push(`${path} ${w.region.anchor}: ${res}`)
@@ -332,12 +407,18 @@ export function attributeFailures(failing, errors, orders, contents, mainPath) {
     if (!byOrder.has(id)) byOrder.set(id, [])
     byOrder.get(id).push(msg)
   }
+  // With a compile error, reference and PDF failures are consequences (LaTeX
+  // stopped before resolving them): give only the root causes, the rest is
+  // re-evaluated after the fix.
+  const compileFailed = failing.some(f => f.kind === 'compile_clean')
+  const consequence = f => compileFailed && (f.kind === 'refs_resolved' || String(f.kind).startsWith('pdf_'))
   for (const f of failing) {
+    if (f.kind === 'compile_clean' || consequence(f)) continue
     if (f.order) add(f.order, `${f.text}: ${f.evidence}`)
-    else if (f.kind !== 'compile_clean') unowned.push(`${f.text}: ${f.evidence}`)
+    else unowned.push(`${f.text}: ${f.evidence}`)
   }
   for (const e of errors) {
-    const path = e.file || mainPath
+    const path = normPath(e.file) || mainPath
     const content = contents[path] ?? ''
     const lineNo = Number(e.line)
     const msg = String(e.message).split('\n')[0]
@@ -417,24 +498,59 @@ function preambles(live, orders) {
   return parts.join('\n')
 }
 
-async function callText({ model, system, prompt, temperature, abortSignal, generate = generateText }) {
+async function callText({ model, system, prompt, temperature, abortSignal, maxOutputTokens, generate = generateText }) {
   const started = Date.now()
-  const res = await generate({ model, system, prompt, abortSignal, ...(temperature != null ? { temperature } : {}) })
+  const res = await generate({ model, system, prompt, abortSignal, ...(maxOutputTokens ? { maxOutputTokens } : {}), ...(temperature != null ? { temperature } : {}) })
   return {
     text: res.text ?? '',
     inputTokens: res.usage?.inputTokens ?? 0,
     outputTokens: res.usage?.outputTokens ?? 0,
     latencyMs: Date.now() - started,
+    trace: { system, prompt, replies: [res.text ?? ''] },
   }
 }
 
 /**
- * Execute a work-order plan: file operations, one fill call, apply, check,
- * targeted repair.
+ * What code will do after the executor's edits, so the executor relies on it
+ * instead of doing it again (a package it would otherwise define itself, a
+ * bibliography it would write twice). Empty when code does nothing.
+ *
+ * @param {import('./htn.js').Primitive[]} primitives
+ * @param {{packageOptions: Record<string, string>}} plan
+ */
+export function codeSteps(primitives, plan) {
+  const packages = primitives
+    .filter(p => p.name === 'insert-package')
+    .map(p => (plan.packageOptions[p.args[0]] ? `${p.args[0]} [${plan.packageOptions[p.args[0]]}]` : p.args[0]))
+  const keys = primitives.filter(p => p.name === 'insert-bib-entry' || p.name === 'create-bibliography').map(p => p.args[0])
+  const lines = [
+    packages.length && `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`,
+    keys.length && `- adds the bibliography entries for ${keys.join(', ')} (creating the bibliography if there is none). Cite them; do not write these entries or another bibliography.`,
+    primitives.some(p => p.name === 'ensure-dependencies') && '- loads any other package your new text needs: never write \\usepackage outside the preamble.',
+  ].filter(Boolean)
+  return lines.length ? `After your edits, code:\n${lines.join('\n')}` : ''
+}
+
+/**
+ * Execute a decomposed plan (planner/htn.js primitives):
+ *   1. file primitives (delete-file, move-file) in plan order
+ *   2. one executor call writes every write-region / write-new-file
+ *   3. deterministic content primitives in plan order (insert-bib-entry,
+ *      insert-package, update-references, ensure-dependencies), each
+ *      re-checking its precondition on the live project, since the writes may
+ *      already have done it
+ *   4. compile + contract; on failure a symbolic repair first (packages named
+ *      by compile errors, stray \usepackage), then an LLM repair of the
+ *      owning orders only
+ * Generative steps are batched (their regions are disjoint) and run before
+ * the deterministic ones so that code never edits text the executor is
+ * rewriting from an older copy.
  *
  * @param {{
+ *   strategy: import('./strategies.js').Strategy,
  *   ctx: import('../types.js').RunContext, model: any, request: string,
- *   plan: z.infer<typeof OrdersSchema>, orders: BoundOrder[], projectChecks: any[],
+ *   plan: z.infer<typeof OrdersSchema>, orders: BoundOrder[],
+ *   primitives: import('./htn.js').Primitive[], projectChecks: any[],
  *   scope: import('../tools/scope.js').Scope,
  *   files: Array<{path: string, docId: string, content: string}>,
  *   temperature?: number, abortSignal?: AbortSignal, generate?: any,
@@ -442,66 +558,148 @@ async function callText({ model, system, prompt, temperature, abortSignal, gener
  *   checkEnv: (ctx: any) => Promise<import('../requirements/checkers.js').CheckEnv>,
  * }} p
  */
-export async function executeOrders(p) {
-  const { ctx, model, request, plan, orders, projectChecks, scope, files, temperature, abortSignal, generate, charge, checkEnv } = p
+export async function executePlan(p) {
+  const { strategy, ctx, model, request, plan, orders, primitives, projectChecks, scope, files, temperature, abortSignal, generate, charge, checkEnv } = p
   const free = { inputTokens: 0, outputTokens: 0, latencyMs: 0 }
+  /** @type {Array<{step: string, result: string}>} */
+  const ops = []
+  const step = pr => `${pr.name} ${pr.args.join(' ')}`
 
-  // ── deterministic file operations ──
-  const fileOps = []
-  for (const { from, to } of plan.moveFiles) {
-    const res = await moveFile({ oldPath: from, newPath: to }, ctx)
-    fileOps.push({ op: 'move', from, to, result: res })
-    const f = files.find(x => x.path === from)
-    if (f && res === 'Moved.') f.path = to
+  const live = async path => {
+    const f = files.find(x => x.path === path)
+    const c = f ? await fetchDocContent(ctx, f.docId) : null
+    if (f && c != null) {
+      f.content = c
+      syncRegions(scope, path, c)
+    }
+    return c
   }
-  for (const path of plan.deleteFiles) {
-    const res = await deleteFile({ path }, ctx)
-    fileOps.push({ op: 'delete', path, result: res })
-    const k = files.findIndex(x => x.path === path)
-    if (k !== -1) files.splice(k, 1)
+  const rootPath = () => files.find(f => /\\documentclass/.test(maskComments(f.content)))?.path ?? null
+  /** Apply a deterministic edit as a tracked change and keep regions live. */
+  const applyEdit = async (path, edit) => {
+    const f = files.find(x => x.path === path)
+    const content = await live(path)
+    if (!f || content == null) return `cannot read ${path}`
+    if (content.slice(edit.pos, edit.pos + edit.oldText.length) !== edit.oldText) return 'stale position'
+    const res = await sendEdit(path, f.docId, edit.oldText, edit.newText, ctx, edit.pos)
+    if (res !== 'Change applied.') return res
+    applyEditToRegions(scope, path, content, edit.pos, edit.oldText, edit.newText)
+    f.content = content.slice(0, edit.pos) + edit.newText + content.slice(edit.pos + edit.oldText.length)
+    return 'ok'
   }
-  if (fileOps.length) await charge('planner.files', free, { fileOps })
+  const usePackage = async (name, options) => {
+    const root = rootPath()
+    if (!root) return 'no root file'
+    const edit = insertPackage(await live(root) ?? '', name, options)
+    return edit ? applyEdit(root, edit) : 'already available'
+  }
+  /**
+   * Keep \usepackage out of the document body and load what `text` needs.
+   * @param {string} path  file whose stray \usepackage lines to move
+   * @param {string} text  new text whose dependencies to load
+   */
+  const ensureDependencies = async (path, text) => {
+    const results = []
+    const content = await live(path)
+    const stray = content == null ? [] : strayPackageLines(content)
+    for (const line of [...stray].sort((a, b) => b.pos - a.pos)) {
+      results.push(`moved ${line.text.trim()} to the preamble: ${await applyEdit(path, { pos: line.pos, oldText: line.text, newText: '' })}`)
+    }
+    const root = rootPath()
+    const rootContent = root ? (await live(root)) ?? '' : ''
+    const wanted = [...stray.flatMap(l => l.packages), ...missingPackages(text, rootContent)]
+    for (const { name, options } of wanted) {
+      const r = await usePackage(name, options)
+      if (r !== 'already available') results.push(`${name}${options ? `[${options}]` : ''}: ${r}`)
+    }
+    return results
+  }
 
-  /** Live content of every file (the regions are synced to it). */
+  /**
+   * Add key k's entry where its kind belongs, re-checked on the live project
+   * (the executor may have written it, or an earlier step created the
+   * bibliography); create the bibliography when allowed and there is none.
+   */
+  const addBibEntry = async (k, create) => {
+    const contents = Object.fromEntries((await liveFiles()).map(f => [f.path, f.content]))
+    const entry = plan.bibEntries[k] ?? ''
+    if (bibHas(contents, k)) return 'already present'
+    const target = bibTargetFor(contents, entry)
+    if (target) {
+      const edit = insertBibEntry(contents[target], target, entry)
+      return edit ? applyEdit(target, edit) : `cannot insert into ${target}`
+    }
+    const root = rootPath()
+    const bib = create && root ? createBibliography(contents[root], entry) : null
+    if (!bib) return 'no bibliography for this entry kind'
+    if (bib.file) {
+      const created = await createFile(bib.file, ctx)
+      if (typeof created === 'string') return created
+      files.push({ path: created.path, docId: created.docId, content: bib.file.content })
+    }
+    const results = []
+    for (const edit of bib.edits) results.push(await applyEdit(/** @type {string} */ (root), edit))
+    return results.every(r => r === 'ok') ? `created ${bib.file?.path ?? 'thebibliography'}` : results.join('; ')
+  }
+
+  // ── 1. file primitives ──
+  for (const pr of primitives) {
+    if (pr.name === 'move-file') {
+      const [from, to] = pr.args
+      const res = await moveFile({ oldPath: from, newPath: to }, ctx)
+      if (res === 'Moved.') {
+        for (const f of files) if (f.path === from) f.path = to
+        for (const o of orders) if (o.path === from) o.path = to
+        for (const r of scope.regions) if (r.path === from) r.path = to
+      }
+      ops.push({ step: step(pr), result: res })
+    } else if (pr.name === 'delete-file') {
+      const res = await deleteFile({ path: pr.args[0] }, ctx)
+      const k = files.findIndex(x => x.path === pr.args[0])
+      if (k !== -1) files.splice(k, 1)
+      ops.push({ step: step(pr), result: res })
+    }
+  }
+
+  /** Live content of the files, with regions synced. */
   const liveFiles = async () => {
     const out = []
     for (const f of files) {
-      const c = await fetchDocContent(ctx, f.docId)
-      if (c == null) continue
-      syncRegions(scope, f.path, c)
-      out.push({ path: f.path, content: c })
+      const c = await live(f.path)
+      if (c != null) out.push({ path: f.path, content: c })
     }
     return out
   }
-  const fits = live => live.reduce((a, f) => a + f.content.length, 0) <= MAX_INLINE_CHARS
+  const fits = list => list.reduce((a, f) => a + f.content.length, 0) <= MAX_INLINE_CHARS
 
+  // ── 2. one executor call for every generative step ──
+  const writeIds = new Set(primitives.filter(pr => pr.name === 'write-region' || pr.name === 'write-new-file').map(pr => pr.args[0]))
+  const toFill = orders.filter(o => writeIds.has(o.id))
   /**
-   * Fill context: small projects are shown once, with the order regions
-   * marked inline (no second copy); large projects show each file's
-   * preamble and every region's text inside its order.
+   * Small projects are shown once with the regions marked inline (no second
+   * copy of them); large ones show the preambles and each region's text.
    */
+  const afterFill = codeSteps(primitives, plan)
   const fillPrompt = async () => {
-    const live = await liveFiles()
-    if (fits(live)) {
-      const shown = live
-        .map(f => `<file path="${f.path}">\n${markRegions(f.content, orders.filter(o => !o.isNew && o.path === f.path))}\n</file>`)
+    const list = await liveFiles()
+    if (fits(list)) {
+      const shown = list
+        .map(f => `<file path="${f.path}">\n${markRegions(f.content, toFill.filter(o => !o.isNew && o.path === f.path))}\n</file>`)
         .join('\n')
       return [
         `User request:\n${request}`,
         `The project (the %%>>> / %%<<< marker lines are not part of the text; change only the marked regions):\n${shown}`,
-        `Work orders:\n${orders.map(o => orderBlock(o, false)).join('\n\n')}`,
-      ].join('\n\n')
+        `Work orders:\n${toFill.map(o => orderBlock(o, false)).join('\n\n')}`,
+        afterFill,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
     }
-    return [
-      `User request:\n${request}`,
-      preambles(live, orders),
-      `Work orders:\n${orders.map(o => orderBlock(o, true)).join('\n\n')}`,
-    ]
+    return [`User request:\n${request}`, preambles(list, toFill), `Work orders:\n${toFill.map(o => orderBlock(o, true)).join('\n\n')}`, afterFill]
       .filter(Boolean)
       .join('\n\n')
   }
-
-  const toWrites = (blocks, env) => {
+  const toWrites = (blocks, contents = {}) => {
     const writes = []
     const extras = []
     for (const b of blocks) {
@@ -512,7 +710,7 @@ export async function executeOrders(p) {
       }
       // executor → planner feedback: a region the plan did not include
       const path = b.path || orders[0]?.path
-      const content = env?.files?.[path]
+      const content = contents[path]
       const a = content != null && b.anchor ? resolveAnchor(content, b.anchor) : null
       if (!a || scope.regions.some(r => r.path === path && r.from < a.to && a.from < r.to)) {
         extras.push({ path, anchor: b.anchor, applied: false })
@@ -527,42 +725,95 @@ export async function executeOrders(p) {
     return { writes, extras }
   }
 
-  // ── fill: one call for every order ──
-  const fill = await callText({
-    model,
-    system: FILL_SYSTEM,
-    prompt: await fillPrompt(),
-    temperature,
-    abortSignal,
-    generate,
-  })
-  const blocks = parseRegionBlocks(fill.text)
-  const { writes } = toWrites(blocks)
-  const missing = orders.filter(o => !blocks.some(b => b.id === o.id)).map(o => o.id)
-  const applyErrors = await applyWrites(ctx, scope, writes, files)
-  await charge('planner.fill', fill, { blocks: blocks.map(b => b.id), missing, applyErrors })
+  if (toFill.length) {
+    const fill = await callText({ model, system: FILL_SYSTEM, prompt: await fillPrompt(), temperature, abortSignal, generate, maxOutputTokens: FILL_MAX_TOKENS })
+    const blocks = parseRegionBlocks(fill.text)
+    const { writes } = toWrites(blocks)
+    const missing = toFill.filter(o => !blocks.some(b => b.id === o.id)).map(o => o.id)
+    const applyErrors = await applyWrites(ctx, scope, writes, files)
+    await charge('planner.fill', fill, { orders: toFill.map(o => o.id), blocks: blocks.map(b => b.id), missing, applyErrors })
+  }
 
-  // ── check, then repair only what failed ──
+  // ── 3. deterministic content primitives, in plan order ──
+  for (const pr of primitives) {
+    if (pr.name === 'insert-package') {
+      const [name] = pr.args
+      ops.push({ step: step(pr), result: await usePackage(name, plan.packageOptions[name] ?? '') })
+    } else if (pr.name === 'insert-bib-entry' || pr.name === 'create-bibliography') {
+      ops.push({ step: step(pr), result: await addBibEntry(pr.args[0], pr.name === 'create-bibliography') })
+    } else if (pr.name === 'update-references') {
+      const [from, to] = pr.args
+      let n = 0
+      for (const f of await liveFiles()) {
+        for (const edit of updateReferences(f.content, from, to)) if ((await applyEdit(f.path, edit)) === 'ok') n++
+      }
+      ops.push({ step: step(pr), result: `${n} reference(s) updated` })
+    } else if (pr.name === 'ensure-dependencies') {
+      const o = orders.find(x => x.id === pr.args[0])
+      if (!o) continue
+      await live(o.path)
+      const done = await ensureDependencies(o.path, o.region.text)
+      ops.push({ step: step(pr), result: done.length ? done.join('; ') : 'nothing missing' })
+    }
+  }
+  if (ops.length) await charge('planner.deterministic', free, { ops })
+
+  // ── 4. check; symbolic repair first, LLM repair of the owners second ──
   const allExtras = []
   let results = []
   let repairs = 0
+  let symbolic = 0
+  let lastFailures = ''
+  /** state before the last LLM repair, to undo it if it made things worse */
+  let before = null
+  let reverted = false
   for (;;) {
     const started = Date.now()
     const env = await checkEnv(ctx)
     results = await checkOrders(orders, projectChecks, env, scope)
     const failing = results.filter(r => !r.pass)
-    await charge('planner.check', { ...free, latencyMs: Date.now() - started }, { round: repairs, results })
-    if (failing.length === 0 || repairs >= MAX_REPAIRS) break
+    await charge('planner.check', { ...free, latencyMs: Date.now() - started }, { round: repairs + symbolic, results })
+    if (failing.length === 0) break
+    const compiled = await env.compile()
+    const errors = (compiled.errors ?? []).slice(0, 8)
+    // badness: no PDF at all is worse than any number of failing checks
+    const badness = (compiled.pageCount ? 0 : 1000) + failing.length
+    if (before && badness > before.badness) {
+      // the repair made it worse: put the regions back and keep that state
+      const undoErrors = await applyWrites(ctx, scope, before.regions.map(r => ({ region: r.region, newText: r.text })), files)
+      results = before.results
+      await charge('planner.revert', free, { round: repairs, badness: [before.badness, badness], undoErrors })
+      reverted = true
+      break
+    }
+    before = null
+
+    if (strategy.symbolicRepair && symbolic < MAX_SYMBOLIC && errors.length) {
+      // packages named by the errors, \usepackage after \begin{document}
+      const snippets = errorSnippets(errors, file => env.files[normPath(file) || env.mainPath] ?? '')
+      const fixes = []
+      for (const f of await liveFiles()) {
+        if (strayPackageLines(f.content).length) fixes.push(...(await ensureDependencies(f.path, '')))
+      }
+      if (snippets) fixes.push(...(await ensureDependencies(rootPath() ?? env.mainPath, snippets)))
+      if (fixes.length) {
+        symbolic++
+        await charge('planner.symbolic-repair', free, { round: symbolic, errors: errors.map(e => `${normPath(e.file)}:${e.line} ${String(e.message).split('\n')[0]}`), fixes })
+        continue
+      }
+    }
+    // A repair that left exactly the same failures (with the same evidence)
+    // will not do better on a second try (an unsatisfiable or misjudged
+    // contract): stop.
+    const signature = JSON.stringify(failing.map(f => [f.kind, f.order, f.text, f.evidence]))
+    if (repairs >= MAX_REPAIRS || (repairs > 0 && signature === lastFailures)) break
+    lastFailures = signature
     repairs++
 
-    const compiled = await env.compile()
-    const { byOrder, unowned } = attributeFailures(failing, (compiled.errors ?? []).slice(0, 8), orders, env.files, env.mainPath)
-    // the owners of the failures; unowned failures alone → the orders
-    // whose new text could have caused them (all of them, nothing better known)
+    const { byOrder, unowned } = attributeFailures(failing, errors, orders, env.files, env.mainPath)
     const targets = byOrder.size ? orders.filter(o => byOrder.has(o.id)) : orders
-    // Repair context: only the failing orders (with their current text),
-    // their failures with the offending lines, and the preamble the fix may
-    // depend on. Not the whole project.
+    // Repair context: the failing orders with their current text, their
+    // failures with the offending lines, and the preamble. Not the project.
     const prompt = [
       `User request:\n${request}`,
       preambles(Object.entries(env.files).map(([path, content]) => ({ path, content })), targets),
@@ -573,11 +824,13 @@ export async function executeOrders(p) {
     ]
       .filter(Boolean)
       .join('\n\n')
-    const repair = await callText({ model, system: REPAIR_SYSTEM, prompt, temperature, abortSignal, generate })
+    const repair = await callText({ model, system: REPAIR_SYSTEM, prompt, temperature, abortSignal, generate, maxOutputTokens: REPAIR_MAX_TOKENS })
     const rblocks = parseRegionBlocks(repair.text)
-    const { writes: rwrites, extras } = toWrites(rblocks, env)
+    const { writes: rwrites, extras } = toWrites(rblocks, env.files)
+    before = { badness, results, regions: rwrites.map(w => ({ region: w.region, text: w.region.text })) }
     allExtras.push(...extras)
     const rerr = await applyWrites(ctx, scope, rwrites, files)
+    if (strategy.symbolicRepair) for (const w of rwrites) if (w.order) await ensureDependencies(w.order.path, w.order.region.text)
     await charge('planner.repair', repair, {
       round: repairs,
       targets: targets.map(o => o.id),
@@ -592,14 +845,14 @@ export async function executeOrders(p) {
   const passed = results.filter(r => r.pass).length
   const failing = results.filter(r => !r.pass)
   const text = [
-    `Changed ${orders.length} region(s):`,
-    ...orders.map(o => `- ${o.path} ${o.region.anchor}: ${o.intent.split('\n')[0]}`),
-    ...fileOps.map(f => (f.op === 'move' ? `- moved ${f.from} → ${f.to}: ${f.result}` : `- deleted ${f.path}: ${f.result}`)),
+    `Changed ${toFill.length} region(s):`,
+    ...toFill.map(o => `- ${o.path} ${o.region.anchor}: ${o.intent.split('\n')[0]}`),
+    ...ops.filter(o => !/^(ensure-dependencies .*: nothing missing|.*: already (available|present))$/.test(`${o.step}: ${o.result}`)).map(o => `- ${o.step}: ${o.result}`),
     ...allExtras.filter(e => e.applied).map(e => `- ${e.path} ${e.anchor}: also changed to fix the build`),
     '',
-    `Checks: ${passed}/${results.length} pass${repairs ? ` after ${repairs} repair round(s)` : ''}.`,
+    ...(reverted ? ['', 'The last repair made things worse and was undone.'] : []),
+    `Checks: ${passed}/${results.length} pass${repairs || symbolic ? ` after ${[symbolic && `${symbolic} symbolic`, repairs && `${repairs} LLM`].filter(Boolean).join(' and ')} repair round(s)` : ''}.`,
     ...failing.map(f => `- still failing: ${f.text} (${f.evidence})`),
   ].join('\n')
-  return { text, results, repairs, extras: allExtras, fileOps }
+  return { text, results, repairs, symbolic, reverted, extras: allExtras, ops }
 }
-

@@ -51,7 +51,7 @@ function tolerantParse(s) {
  * validate. Token usage of every attempt is summed so the planner's cost is
  * charged to the run.
  *
- * @param {{ model: any, system: string, prompt: string, schema: import('zod').ZodTypeAny, temperature?: number, abortSignal?: AbortSignal, attempts?: number, generate?: typeof generateText }} opts
+ * @param {{ model: any, system: string, prompt: string, schema: import('zod').ZodTypeAny, temperature?: number, abortSignal?: AbortSignal, maxOutputTokens?: number, attempts?: number, generate?: typeof generateText }} opts
  * @returns {Promise<JsonCallResult>}
  */
 export async function callJson({
@@ -61,6 +61,7 @@ export async function callJson({
   schema,
   temperature,
   abortSignal,
+  maxOutputTokens,
   attempts = 3,
   generate = generateText,
 }) {
@@ -68,6 +69,7 @@ export async function callJson({
   let inputTokens = 0
   let outputTokens = 0
   let lastError = 'no reply'
+  const replies = []
   for (let attempt = 0; attempt < attempts; attempt++) {
     const nudge =
       attempt === 0
@@ -78,10 +80,12 @@ export async function callJson({
       system,
       prompt: prompt + nudge,
       abortSignal,
+      ...(maxOutputTokens ? { maxOutputTokens } : {}),
       ...(temperature != null ? { temperature } : {}),
     })
     inputTokens += result.usage?.inputTokens ?? 0
     outputTokens += result.usage?.outputTokens ?? 0
+    replies.push(result.text ?? '')
     const parsed = extractJson(result.text ?? '')
     if (!parsed) {
       lastError = 'not JSON'
@@ -94,6 +98,8 @@ export async function callJson({
         inputTokens,
         outputTokens,
         latencyMs: Date.now() - started,
+        // full exchange, stored on the run step for inspection
+        trace: { system, prompt, replies },
       }
     }
     lastError = checked.error.issues
