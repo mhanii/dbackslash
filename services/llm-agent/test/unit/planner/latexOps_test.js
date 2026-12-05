@@ -83,8 +83,8 @@ describe('planner/latexOps', function () {
     expect(createBibliography(doc, '@book{a, title={A}}')).to.deep.equal({ file: { path: 'refs.bib', content: '@book{a, title={A}}\n' }, edits: [] })
   })
 
-  it('writes the first entry into a blank .bib; an empty one is left to the caller', function () {
+  it('writes the first entry into an empty or blank .bib', function () {
     expect(apply('\n', insertBibEntry('\n', 'refs.bib', '@book{a, title={A}}'))).to.equal('@book{a, title={A}}\n')
-    expect(insertBibEntry('', 'refs.bib', '@book{a, title={A}}')).to.equal(null)
+    expect(insertBibEntry('', 'refs.bib', '@book{a, title={A}}')).to.deep.equal({ pos: 0, oldText: '', newText: '@book{a, title={A}}\n' })
   })
 })

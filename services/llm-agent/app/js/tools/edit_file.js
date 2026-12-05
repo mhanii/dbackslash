@@ -97,6 +97,9 @@ export async function sendEdit(path, docId, oldText, newText, ctx, pos) {
     return `"${oldText}" not found in ${path} — re-read the file and retry.`
   }
   if (res.status === 409) {
+    if (errorBody?.code === 'DOC_NOT_EMPTY') {
+      return `${path} is no longer empty — re-read it and retry.`
+    }
     if (errorBody?.code === 'AMBIGUOUS_OLD_TEXT') {
       return `The target text appears multiple times in ${path} — re-read and provide a more specific oldText snippet.`
     }

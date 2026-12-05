@@ -310,7 +310,7 @@ async function sequence({ agentName, scriptName, userId, outDir, turns }) {
       inputTokens: sum('inputTokens'),
       outputTokens: sum('outputTokens'),
       costUsd: Number(sum('costUsd').toFixed(4)),
-      runError: runDoc?.output?.error ?? null,
+      runError: runDoc?.output?.type === 'error' ? String(runDoc.output.content) : null,
       accepted,
       files: Object.keys(files).length,
       compiled: !!compile.success,

@@ -1179,6 +1179,11 @@ const DocumentManager = {
           throw new Errors.NotFoundError(`document not found: ${docId}`)
         }
         const rootContent = root.lines.join('\n')
+        // Empty old_text = insert into an empty document; checked under the
+        // lock so text a collaborator added meanwhile is never overwritten.
+        if (oldText === '' && rootContent !== '') {
+          return { status: 409, code: 'DOC_NOT_EMPTY', error: 'document is not empty' }
+        }
         let basePos
         if (pos !== undefined) {
           if (rootContent.slice(pos, pos + oldText.length) !== oldText) {

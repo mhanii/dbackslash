@@ -634,16 +634,7 @@ export async function executePlan(p) {
     const target = bibTargetFor(contents, entry)
     if (target) {
       const edit = insertBibEntry(contents[target], target, entry)
-      if (edit) return applyEdit(target, edit)
-      if (contents[target] !== '') return `cannot insert into ${target}`
-      // an empty .bib has no text to anchor an edit on: write it anew
-      const gone = await deleteFile({ path: target }, ctx)
-      const k = files.findIndex(x => x.path === target)
-      if (k !== -1) files.splice(k, 1)
-      const created = await createFile({ path: target, content: `${entry.trim()}\n` }, ctx)
-      if (typeof created === 'string') return `${gone}; ${created}`
-      files.push({ path: created.path, docId: created.docId, content: `${entry.trim()}\n` })
-      return 'ok'
+      return edit ? applyEdit(target, edit) : `cannot insert into ${target}`
     }
     const root = rootPath()
     const bib = create && root ? createBibliography(contents[root], entry) : null
@@ -793,6 +784,8 @@ export async function executePlan(p) {
   /** state before the last LLM repair, to undo it if it made things worse */
   let before = null
   let reverted = false
+  /** why the last repair was undone, for the next repair prompt */
+  let undone = ''
   for (;;) {
     const started = Date.now()
     const env = await checkEnv(ctx)
@@ -805,13 +798,19 @@ export async function executePlan(p) {
     // badness: no PDF at all is worse than any number of failing checks
     const badness = (compiled.pageCount ? 0 : 1000) + failing.length
     if (before && badness > before.badness) {
-      // the repair made it worse: put the regions back and keep that state
+      // The repair made it worse: put the regions back. With repair budget
+      // left, try again from the restored state, telling the next repair
+      // what this one broke; otherwise keep the restored state.
       const { failures: undoErrors } = await applyWrites(ctx, scope, before.regions.map(r => ({ region: r.region, newText: r.text })), files)
       results = before.results
       unwritten = before.unwritten
       await charge('planner.revert', free, { round: repairs, badness: [before.badness, badness], undoErrors })
       reverted = true
-      break
+      before = null
+      if (repairs >= MAX_REPAIRS) break
+      undone = [...failing.map(f => `${f.text}: ${f.evidence}`), ...errors.map(e => `compile error: ${String(e.message).split('\n')[0]}`)].slice(0, 6).join('; ')
+      lastFailures = '' // the restored state repeats the old failures: that is not "no progress"
+      continue
     }
     before = null
 
@@ -845,12 +844,14 @@ export async function executePlan(p) {
       `User request:\n${request}`,
       preambles(Object.entries(env.files).map(([path, content]) => ({ path, content })), targets),
       unowned.length ? `Project-level failures (not inside any order's region):\n${unowned.map(u => `- ${u}`).join('\n')}` : '',
+      undone ? `Your previous repair made the build worse and was undone (it caused: ${undone}). Make a different, smaller fix.` : '',
       ...targets.map(o =>
         [orderBlock(o, true), byOrder.has(o.id) ? `Failures of ${o.id}:\n${byOrder.get(o.id).map(m => `- ${m}`).join('\n')}` : ''].filter(Boolean).join('\n')
       ),
     ]
       .filter(Boolean)
       .join('\n\n')
+    undone = ''
     const repair = await callText({ model, system: REPAIR_SYSTEM, prompt, temperature, abortSignal, generate, maxOutputTokens: REPAIR_MAX_TOKENS })
     const rblocks = parseRegionBlocks(repair.text)
     const { writes: rwrites, extras } = toWrites(rblocks, env.files)
@@ -879,7 +880,7 @@ export async function executePlan(p) {
     ...ops.filter(o => !/^(ensure-dependencies .*: nothing missing|.*: already (available|present))$/.test(`${o.step}: ${o.result}`)).map(o => `- ${o.step}: ${o.result}`),
     ...allExtras.filter(e => e.applied).map(e => `- ${e.path} ${e.anchor}: also changed to fix the build`),
     '',
-    ...(reverted ? ['', 'The last repair made things worse and was undone.'] : []),
+    ...(reverted ? ['', 'A repair that made things worse was undone.'] : []),
     `Checks: ${passed}/${results.length} pass${repairs || symbolic ? ` after ${[symbolic && `${symbolic} symbolic`, repairs && `${repairs} LLM`].filter(Boolean).join(' and ')} repair round(s)` : ''}.`,
     ...failing.map(f => `- still failing: ${f.text} (${f.evidence})`),
   ].join('\n')

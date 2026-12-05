@@ -85,4 +85,18 @@ describe('DocumentManager.agentReplaceWithLock', function () {
     )
     expect(result.status).to.equal(404)
   })
+
+  it('fills an empty document from an empty old_text at pos 0', async function () {
+    this.setContent('')
+    const result = await this.DocumentManager.agentReplaceWithLock('p', 'd', '', '@book{a}\n', 'u', 0)
+    expect(result.status).to.equal(204)
+    expect(this.DocumentManager.agentReplace.firstCall.args.slice(2, 6)).to.deep.equal(['', '@book{a}\n', 'u', 0])
+  })
+
+  it('refuses an empty old_text once the document has text (checked under the lock)', async function () {
+    this.setContent('% added by a collaborator')
+    const result = await this.DocumentManager.agentReplaceWithLock('p', 'd', '', '@book{a}\n', 'u', 0)
+    expect(result).to.deep.include({ status: 409, code: 'DOC_NOT_EMPTY' })
+    sinon.assert.notCalled(this.DocumentManager.agentReplace)
+  })
 })

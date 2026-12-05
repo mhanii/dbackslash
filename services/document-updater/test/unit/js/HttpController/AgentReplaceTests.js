@@ -122,6 +122,16 @@ describe('HttpController.agentReplace', function () {
     sinon.assert.notCalled(this.DocumentManager.promises.agentReplaceWithLock)
   })
 
+  it('accepts an empty old_text only with pos 0', async function () {
+    this.req.body.old_text = ''
+    await this.HttpController.agentReplace(this.req, this.res)
+    sinon.assert.calledWith(this.res.status, 400)
+    sinon.assert.notCalled(this.DocumentManager.promises.agentReplaceWithLock)
+    this.req.body.pos = 0
+    await this.HttpController.agentReplace(this.req, this.res)
+    sinon.assert.calledOnce(this.DocumentManager.promises.agentReplaceWithLock)
+  })
+
   it('returns 409 with the AMBIGUOUS_OLD_TEXT code', async function () {
     this.DocumentManager.promises.agentReplaceWithLock.resolves({
       status: 409,

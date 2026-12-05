@@ -338,6 +338,41 @@ describe('planner/orders', function () {
     expect(out.reverted).to.equal(true)
     expect(state.doc).to.include('Intro text, revised.').and.not.include('BROKEN')
     expect(steps).to.include('planner.revert')
+    // both repairs broke the build: each was undone, and the second was told why
+    expect(steps.filter(s => s === 'planner.repair')).to.have.lengthOf(2)
+    expect(generate.calls[3].prompt).to.include('made the build worse and was undone')
+  })
+
+  it('after undoing a bad repair, tries again with what it broke', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] }] }),
+      '<region id="w1">\nIntro text, revised.\n</region>',
+      '<region id="w1">\nBROKEN\n</region>',
+      '<region id="w1">\nHello, intro text.\n</region>'
+    )
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    const p = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+      input: /** @type {any} */ ({ userMessage: 'say hello' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => ({
+        files: { 'main.tex': state.doc },
+        mainPath: 'main.tex',
+        compile: async () => (state.doc.includes('BROKEN') ? { success: false, errors: [], warnings: [], pageCount: null } : { success: true, errors: [], warnings: [], pageCount: 1 }),
+        pdf: async () => null,
+      }),
+    })
+    const out = await p.execute()
+    expect(state.doc).to.include('Hello, intro text.')
+    expect(out.results.every(r => r.pass)).to.equal(true)
+    expect(out.repairs).to.equal(2)
+    expect(generate.calls[3].prompt).to.include('compile failed')
   })
 
   it('treats a region the executor did not write as failed work and repairs it', async function () {

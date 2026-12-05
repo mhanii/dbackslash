@@ -195,9 +195,9 @@ export function hasBibTarget(files) {
 export function insertBibEntry(content, path, entry) {
   const text = entry.trim()
   if (path.endsWith('.bib')) {
-    // whitespace-only: replace it; truly empty: nothing to anchor an edit on,
-    // the caller writes the file instead (null)
-    if (content.trim() === '') return content ? { pos: 0, oldText: content, newText: `${text}\n` } : null
+    // blank: replace it whole (an empty oldText at pos 0 fills an empty doc;
+    // document-updater refuses it if the doc gained text meanwhile)
+    if (content.trim() === '') return { pos: 0, oldText: content, newText: `${text}\n` }
     const last = content.length - 1
     return {
       pos: last,

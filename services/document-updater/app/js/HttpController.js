@@ -110,8 +110,10 @@ async function agentReplace(req, res) {
     user_id: userId,
     pos,
   } = req.body
-  if (!oldText || newText == null || !userId) {
-    return res.status(400).json({ error: 'old_text, new_text, user_id required' })
+  // An empty old_text is only meaningful as "fill this empty document",
+  // which must name pos 0; agentReplaceWithLock checks the doc is empty.
+  if (oldText == null || (oldText === '' && pos !== 0) || newText == null || !userId) {
+    return res.status(400).json({ error: 'old_text, new_text, user_id required (empty old_text only with pos 0)' })
   }
   if (pos != null && (!Number.isInteger(pos) || pos < 0)) {
     return res.status(400).json({ error: 'pos must be a non-negative integer' })
