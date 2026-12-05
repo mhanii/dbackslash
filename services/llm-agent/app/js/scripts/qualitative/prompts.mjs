@@ -124,3 +124,46 @@ export function clarityUserPrompt(conversation, { previousUser, current }) {
     'Puntúa la claridad y coherencia estructural de la respuesta.',
   ].join('\n')
 }
+
+// ── Scope / checkability pass (HTN research line, doc/htn-llm-research.md) ──
+
+export const SCOPE_KINDS = [
+  'documento_completo',
+  'regiones_nombradas',
+  'sin_especificar',
+  'no_edicion',
+]
+
+export const CHECK_KINDS = ['fuente', 'compilacion', 'pdf']
+
+export const SCOPE_SYSTEM = [
+  'Eres un analista experto en agentes LLM para LaTeX. Para UNA petición de usuario a un asistente integrado en un editor LaTeX, determinas (a) qué parte del documento debe cambiar y (b) qué requisitos de la petición se pueden comprobar automáticamente. Respondes SIEMPRE con un único objeto JSON válido, sin texto adicional.',
+  '',
+  'Alcance ("scope_kind"):',
+  '- "documento_completo": la petición afecta a todo el documento o a su configuración global (p. ej. "arregla todos los errores", "cambia la fuente de todo").',
+  '- "regiones_nombradas": la petición nombra o señala regiones concretas (una sección, un párrafo, una figura, una tabla, "la segunda diapositiva", el preámbulo, un texto seleccionado).',
+  '- "sin_especificar": pide un cambio pero no dice dónde, y el lugar no se deduce del contexto.',
+  '- "no_edicion": no pide cambiar el documento (pregunta, saludo, agradecimiento, respuesta a una aclaración sin petición nueva).',
+  '',
+  '"n_regions": número de regiones distintas que deben cambiar (0 si no_edicion o documento_completo).',
+  '',
+  'Requisitos comprobables ("checkable"): solo los que un programa puede verificar sin juicio humano, cada uno con su tipo:',
+  '- "fuente": comprobable en el código .tex (un paquete cargado, un entorno presente, número de filas de una tabla, un texto concreto, un \\label o \\cite existente).',
+  '- "compilacion": comprobable en el log (compila sin errores, referencias resueltas).',
+  '- "pdf": comprobable en el PDF (número de páginas, una fuente usada, un texto en una página concreta, posición arriba/abajo).',
+  'Requisitos de calidad o estilo de redacción ("mejor", "más detallado", "más claro", "más bonito") NO son comprobables: cuéntalos en "n_uncheckable".',
+  '',
+  'Esquema de salida exacto: {"scope_kind": "<tipo>", "n_regions": <entero>, "checkable": [{"text": "<requisito breve>", "kind": "fuente" | "compilacion" | "pdf"}], "n_uncheckable": <entero>, "notes": "<una frase>"}',
+].join('\n')
+
+export function scopeUserPrompt({ previousAssistant, current }) {
+  return [
+    'Contexto (turno anterior del asistente, puede estar vacío):',
+    previousAssistant ? `[ASSISTANT anterior] ${previousAssistant}` : '(ninguno)',
+    '',
+    'Petición del usuario a analizar:',
+    `[USER] ${current}`,
+    '',
+    'Devuelve el alcance y los requisitos según el esquema.',
+  ].join('\n')
+}

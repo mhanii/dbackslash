@@ -106,4 +106,35 @@ Build three pieces, in this order:
 
 ## 6. Results
 
-See the sections appended below as each phase lands.
+### Phase A: how much real usage would scoping and checks cover? (2026-12-05)
+
+**Setup:**
+- Script: `services/llm-agent/app/js/scripts/qualitative/scope.mjs`, prompts in `prompts.mjs`.
+- Data: 146 user requests in the 18 non-developer conversations of the production export (`doc/llatex_export`, untracked).
+- Judge: deepseek-v4-flash at t=0, the same model as the OP4b coding.
+- Per-request output: `doc/llatex_export/analysis/scope_check.jsonl` (untracked, contains user text).
+
+| scope of the request | n | share |
+|---|---|---|
+| named regions (a section, slide, figure, table, selection) | 95 | 65% |
+| whole document / global config | 26 | 18% |
+| unspecified location | 5 | 3% |
+| not an edit (question, thanks) | 20 | 14% |
+
+**Of the 126 edit requests:**
+- 95% have at least one checkable requirement.
+- 87% have one that goes beyond "it compiles".
+- 61% are *fully* checkable (no quality-only part).
+- 15% target two or more regions.
+
+The 337 checkable requirements split into 146 source, 100 compile-log and 91 PDF (mostly layout: positions, overflow, stacking on Beamer slides).
+
+**Reading:**
+- Most real requests name where to edit, so plan-scoped tools apply to the bulk of usage.
+- Most requests carry requirements a program can verify.
+- PDF layout checks (overflow, placement) matter more in real use than in TeXpert.
+
+**Caveats:**
+- These are LLM labels, not human-validated. Spot checks of 10 looked right.
+- "Compiles" is counted as a requirement almost everywhere.
+- Small sample (18 users' conversations, much of it Beamer slides).
