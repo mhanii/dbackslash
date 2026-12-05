@@ -87,6 +87,12 @@ const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
 
 const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
 
+// Plan-scoped editing (doc/htn-llm-research.md): a planner fixes the editable
+// regions before the loop; the agent can ask it for more via request_scope.
+const SCOPE_TOOLS = ['list_anchors', 'request_scope']
+const SCOPED_ALLOWED_TOOLS = [...DEFAULT_ALLOWED_TOOLS, ...SCOPE_TOOLS]
+const BENCH_SCOPED_TOOLS = [...BENCH_COMPILE_TOOLS, ...SCOPE_TOOLS]
+
 const BENCH_MULTI_FILE_TOOLS = [
   'list_files',
   'read_file',
@@ -218,6 +224,33 @@ export const AGENT_REGISTRY = {
     allowedTools: BENCH_MULTI_FILE_TOOLS,
     temperature: 0,
     maxSteps: 40,
+  },
+
+  scoped: {
+    name: 'scoped',
+    description:
+      'Default assistant with plan-scoped tools: a planner fixes which regions may change and the agent asks it for more.',
+    systemPrompt: withAllowedTools(
+      `${loadPrompt('default')}\n\n${loadPrompt('scoping')}`,
+      SCOPED_ALLOWED_TOOLS
+    ),
+    allowedTools: SCOPED_ALLOWED_TOOLS,
+    maxSteps: 25,
+    planner: 'scoped',
+  },
+
+  'bench-scoped': {
+    name: 'bench-scoped',
+    description:
+      'Benchmark plan-scoped: bench-refine (draft → compile → fix) with planner-fixed edit regions and request_scope.',
+    systemPrompt: withAllowedTools(
+      `${loadPrompt('bench-refine')}\n\n${loadPrompt('scoping')}`,
+      BENCH_SCOPED_TOOLS
+    ),
+    allowedTools: BENCH_SCOPED_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    planner: 'scoped',
   },
 }
 

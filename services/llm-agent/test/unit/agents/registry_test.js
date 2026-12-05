@@ -19,9 +19,11 @@ describe('agents/registry', function () {
         'bench-rag-refine',
         'bench-react',
         'bench-refine',
+        'bench-scoped',
         'bench-selfcritique',
         'default',
         'readonly',
+        'scoped',
       ])
     })
 

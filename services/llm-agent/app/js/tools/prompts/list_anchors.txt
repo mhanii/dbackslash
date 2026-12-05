@@ -1,0 +1,1 @@
+List the structural anchors of a LaTeX file: preamble, body, headings (sec:k), environments (env:<name>:k) and text paragraphs (par:k), each with its current line range and a short title. Anchor ids are what request_scope and the plan use to name regions; line ranges are recomputed on every call.

@@ -22,6 +22,8 @@ const EXPECTED_TOOLS = [
   'grep',
   'ask_question',
   'search_docs',
+  'list_anchors',
+  'request_scope',
 ]
 
 describe('tools/registry', function () {

@@ -121,12 +121,16 @@ export class AgentPipeline extends Pipeline {
     // document in an unverified, half-repaired state. That is a budget
     // artifact, not a reasoning failure — flag it so it can be separated from
     // genuine model errors instead of silently depressing the arm's score.
-    const llmSteps = runDoc?.steps ?? []
+    // Planner steps (planner.*) are not loop iterations; finishReason lives
+    // on the step output, not its metadata.
+    const llmSteps = (runDoc?.steps ?? []).filter(
+      s => (s.name ?? 'llm.complete') === 'llm.complete'
+    )
     const maxSteps = getAgent(this.agentName)?.maxSteps
     const truncated =
       maxSteps != null &&
       llmSteps.length >= maxSteps &&
-      llmSteps.at(-1)?.metadata?.finishReason === 'tool-calls'
+      llmSteps.at(-1)?.output?.finishReason === 'tool-calls'
 
     return {
       files,
@@ -150,7 +154,8 @@ function mapRunStep(step) {
   const toolCalls = (step.output?.toolCalls ?? []).map(tc => tc.toolName)
   /** @type {import('./Pipeline.js').PipelineStep} */
   const mapped = {
-    name: 'llm-call',
+    name:
+      (step.name ?? 'llm.complete') === 'llm.complete' ? 'llm-call' : step.name,
     startedAt: toIso(step.startedAt),
     finishedAt: toIso(step.finishedAt),
     metadata: {

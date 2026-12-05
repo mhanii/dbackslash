@@ -100,4 +100,36 @@ describe('HttpController.agentReplace', function () {
     sinon.assert.calledWith(this.res.status, 404)
     sinon.assert.calledWithMatch(this.res.json, { error: 'old_text not found' })
   })
+
+  it('passes pos through to agentReplaceWithLock', async function () {
+    this.req.body.pos = 42
+    await this.HttpController.agentReplace(this.req, this.res, sinon.stub())
+    sinon.assert.calledWith(
+      this.DocumentManager.promises.agentReplaceWithLock,
+      this.projectId,
+      this.docId,
+      'target',
+      'replacement',
+      'user-1',
+      42
+    )
+  })
+
+  it('rejects a negative or non-integer pos with 400', async function () {
+    this.req.body.pos = -1
+    await this.HttpController.agentReplace(this.req, this.res, sinon.stub())
+    sinon.assert.calledWith(this.res.status, 400)
+    sinon.assert.notCalled(this.DocumentManager.promises.agentReplaceWithLock)
+  })
+
+  it('returns 409 with the AMBIGUOUS_OLD_TEXT code', async function () {
+    this.DocumentManager.promises.agentReplaceWithLock.resolves({
+      status: 409,
+      code: 'AMBIGUOUS_OLD_TEXT',
+      error: 'old_text appears more than once',
+    })
+    await this.HttpController.agentReplace(this.req, this.res, sinon.stub())
+    sinon.assert.calledWith(this.res.status, 409)
+    sinon.assert.calledWithMatch(this.res.json, { code: 'AMBIGUOUS_OLD_TEXT' })
+  })
 })

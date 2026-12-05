@@ -15,6 +15,7 @@
  * @property {string} [model]          - optional model slug; falls back to Settings.llm.defaultModel
  * @property {number} [temperature]
  * @property {number} [maxSteps]       - tool-call iterations cap
+ * @property {'scoped'} [planner]       - run a planner before the loop (planner/index.js); 'scoped' = plan-scoped tools
  */
 
 export {}

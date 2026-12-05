@@ -1156,7 +1156,11 @@ const DocumentManager = {
     return { status: 204 }
   },
 
-  async agentReplaceWithLock(projectId, docId, oldText, newText, userId) {
+  // pos: optional absolute position of oldText, supplied by callers that have
+  // already located it (the llm-agent scope guard). Without pos, oldText must
+  // occur exactly once: a duplicate returns 409 AMBIGUOUS_OLD_TEXT instead of
+  // silently editing the first occurrence.
+  async agentReplaceWithLock(projectId, docId, oldText, newText, userId, pos) {
     const UpdateManager = require('./UpdateManager')
     if (oldText === newText) return { status: 204 }
 
@@ -1175,9 +1179,24 @@ const DocumentManager = {
           throw new Errors.NotFoundError(`document not found: ${docId}`)
         }
         const rootContent = root.lines.join('\n')
-        const basePos = rootContent.indexOf(oldText)
-        if (basePos === -1) {
-          return { status: 404, error: 'old_text not found' }
+        let basePos
+        if (pos !== undefined) {
+          if (rootContent.slice(pos, pos + oldText.length) !== oldText) {
+            return { status: 404, error: 'old_text not found at pos' }
+          }
+          basePos = pos
+        } else {
+          basePos = rootContent.indexOf(oldText)
+          if (basePos === -1) {
+            return { status: 404, error: 'old_text not found' }
+          }
+          if (rootContent.indexOf(oldText, basePos + 1) !== -1) {
+            return {
+              status: 409,
+              code: 'AMBIGUOUS_OLD_TEXT',
+              error: 'old_text appears more than once',
+            }
+          }
         }
 
         // Apply bottom-up so each hunk's position is unaffected by hunks below.

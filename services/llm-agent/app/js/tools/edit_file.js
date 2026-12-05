@@ -5,6 +5,14 @@ import {
   unknownPathError,
   binaryFileError,
 } from './utils.js'
+import {
+  applyEditToRegions,
+  fetchDocContent,
+  locateEdit,
+  outOfScopeMessage,
+  syncRegions,
+  withEditLock,
+} from './scope.js'
 
 async function readErrorBody(res) {
   const body = await res.text().catch(() => '')
@@ -28,7 +36,43 @@ export async function editFile({ path, oldText, newText }, ctx) {
   const file = resolveFile(path, ctx)
   if (!file) return unknownPathError(path)
   if ('binary' in file) return binaryFileError(path)
-  const { docId } = file
+  if (!ctx.scope) return sendEdit(path, file.docId, oldText, newText, ctx)
+
+  // Plan-scoped run: the edit must fall inside an allowed region. Serialized
+  // so the position we compute is still valid when the server applies it.
+  const scope = ctx.scope
+  return withEditLock(ctx, async () => {
+    const content = await fetchDocContent(ctx, file.docId)
+    if (content == null) return `Edit failed: could not read ${path}.`
+    syncRegions(scope, path, content)
+    const where = locateEdit(scope, path, content, oldText)
+    if (!where.ok) {
+      if (where.reason === 'not_found') {
+        return `"${oldText}" not found in ${path} — re-read the file and retry.`
+      }
+      if (where.reason === 'ambiguous') {
+        return `The target text appears more than once inside your allowed regions of ${path} — provide a longer, unique oldText.`
+      }
+      return outOfScopeMessage(scope, path, content)
+    }
+    const result = await sendEdit(path, file.docId, oldText, newText, ctx, where.pos)
+    if (result === 'Change applied.') {
+      applyEditToRegions(scope, path, content, where.pos, oldText, newText)
+    }
+    return result
+  })
+}
+
+/**
+ * @param {string} path
+ * @param {string} docId
+ * @param {string} oldText
+ * @param {string} newText
+ * @param {import('../types.js').RunContext} ctx
+ * @param {number} [pos]
+ * @returns {Promise<string>}
+ */
+async function sendEdit(path, docId, oldText, newText, ctx, pos) {
   const res = await fetch(
     `${docUpdaterUrl()}/project/${ctx.projectId}/doc/${docId}/agent-replace`,
     {
@@ -38,6 +82,7 @@ export async function editFile({ path, oldText, newText }, ctx) {
         old_text: oldText,
         new_text: newText,
         user_id: ctx.userId,
+        ...(pos != null ? { pos } : {}),
       }),
       signal: AbortSignal.timeout(30_000), // 30s timeout
     }
@@ -57,8 +102,6 @@ export async function editFile({ path, oldText, newText }, ctx) {
     }
     return `Edit conflict in ${path}; re-read and retry with a more specific target.`
   }
-  if (!res.ok) {
-    const body = typeof errorBody?.error === 'string' ? errorBody.error : ''
-    return `Edit failed: HTTP ${res.status} — ${body}`
-  }
+  const body = typeof errorBody?.error === 'string' ? errorBody.error : ''
+  return `Edit failed: HTTP ${res.status} — ${body}`
 }
