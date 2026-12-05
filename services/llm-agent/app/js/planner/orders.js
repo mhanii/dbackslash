@@ -583,6 +583,8 @@ export async function executePlan(p) {
   const free = { inputTokens: 0, outputTokens: 0, latencyMs: 0 }
   /** @type {Array<{step: string, result: string}>} */
   const ops = []
+  /** renames that failed: their reference updates must not run */
+  const failedMoves = new Set()
   const step = pr => `${pr.name} ${pr.args.join(' ')}`
 
   const live = async path => {
@@ -667,6 +669,7 @@ export async function executePlan(p) {
     if (pr.name === 'move-file') {
       const [from, to] = pr.args
       const res = await moveFile({ oldPath: from, newPath: to }, ctx)
+      if (res !== 'Moved.') failedMoves.add(`${from}\n${to}`)
       if (res === 'Moved.') {
         for (const f of files) if (f.path === from) f.path = to
         for (const o of orders) if (o.path === from) o.path = to
@@ -777,6 +780,10 @@ export async function executePlan(p) {
       ops.push({ step: step(pr), result: !root ? 'no root file' : edit ? await applyEdit(root, edit) : 'already set' })
     } else if (pr.name === 'update-references') {
       const [from, to] = pr.args
+      if (failedMoves.has(`${from}\n${to}`)) {
+        ops.push({ step: step(pr), result: 'skipped: the rename failed' })
+        continue
+      }
       let n = 0
       for (const f of await liveFiles()) {
         for (const edit of updateReferences(f.content, from, to)) if ((await applyEdit(f.path, edit)) === 'ok') n++

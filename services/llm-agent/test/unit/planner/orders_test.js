@@ -34,6 +34,7 @@ function fakeDocUpdater(initial) {
       state.created = { path, content }
       return fakeResponse(200, { path, docId: 'docNEW' })
     }
+    if (String(url).includes('move-file') && state.failMove) return fakeResponse(500, { error: 'refused' })
     if (String(url).includes('delete-file')) {
       state.deleted = JSON.parse(opts.body).path
       return fakeResponse(200, {})
@@ -295,6 +296,20 @@ describe('planner/orders', function () {
     expect(state.deleted).to.equal('old.tex')
     expect(out.results.every(r => r.pass)).to.equal(true)
     expect(steps).to.deep.equal(['planner.orders', 'planner.expand', 'planner.fill', 'planner.deterministic', 'planner.check'])
+  })
+
+  it('orders: a failed rename leaves the references to the old name alone', async function () {
+    const state = fakeDocUpdater(DOC.replace('Bye.', 'Bye. \\input{old.tex}'))
+    state.failMove = true
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'x', checks: [] }], tasks: [['rename-file', 'old.tex', 'new.tex']] }),
+      '<region id="w1">\nIntro text.\n</region>'
+    )
+    const p = await plan(state, generate, steps, 'orders')
+    const out = await p.execute()
+    expect(state.doc).to.include('\\input{old.tex}')
+    expect(out.ops.find(o => o.step.startsWith('update-references'))?.result).to.equal('skipped: the rename failed')
   })
 
   it('asks the planner once more when it names an anchor that does not exist', async function () {

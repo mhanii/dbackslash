@@ -52,7 +52,7 @@ const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hi
 export const FEATURES = {
   table: {
     slots:
-      'rows (the row count as the request states it, header row included if the request counts it), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true when the request asks to calculate a value: average, sum, total), valueColors (true when a cell colour depends on its value), caption (true), label',
+      'rows (the row count as the request states it, header row included if the request counts it), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true only when the request asks the document itself to calculate a value, as in "a row that calculates the average"; not for a total that is only shown), valueColors (true when a cell colour depends on its value), caption (true), label',
     derive(f) {
       const d = empty()
       const rows = int(f.rows)

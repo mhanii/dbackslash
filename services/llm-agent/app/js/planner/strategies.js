@@ -89,7 +89,7 @@ Every order is written by the executor; no other tasks exist.`,
 - ["edit", "w1"]: write the region of order w1 (orders without a task are edited anyway).
 - ["new-file", "w2"]: create the file of order w2 (anchor "new") with the text the executor writes.
 - ["use-package", "name"]: make a package available (options in "packageOptions", e.g. {"xcolor": "table"}). Packages the executor's new text needs are also added automatically.
-- ["cite", "key", "w1"]: cite key in order w1's region; if the key is not in the bibliography, give its entry in "bibEntries" ({"key": "\\bibitem{key} ..."} for a thebibliography environment, or a BibTeX entry for a .bib file); a bibliography is created when the project has none: then give \\bibitem entries (a thebibliography at the end of the document) unless the request asks for BibTeX or a .bib file. Do not write bibliography entries in an order.
+- ["cite", "key", "w1"]: cite key in order w1's region; if the key is not in the bibliography, give its entry in "bibEntries" ({"key": "\\bibitem{key} ..."} for a thebibliography environment, or a BibTeX entry for a .bib file); a bibliography is created when the project has none: then give \\bibitem entries (a thebibliography at the end of the document) unless the request asks for BibTeX, a .bib file, a bibliography package (biblatex, natbib) or citation/bibliography styles. Do not write bibliography entries in an order.
 - ["rename-file", "old.tex", "new.tex"]: rename and update every \\input/\\include/\\includegraphics/\\bibliography reference.
 - ["remove-file", "old.tex"]: delete a file (refused while something still references it: edit that place too).
 - ["use-class-option", "twoside"]: pass an option to \\documentclass.`,
