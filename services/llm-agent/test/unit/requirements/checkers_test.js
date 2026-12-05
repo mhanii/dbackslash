@@ -92,4 +92,25 @@ describe('requirements/checkers', function () {
     })
     expect(leaves(tree.requirements).map(l => l.id)).to.deep.equal(['dims'])
   })
+
+  it('restricts a scoped source check to its region; a scoped PDF check cannot pass', async function () {
+    const scoped = (id, kind, params) => ({ ...leaf(id, kind, params), scope: { path: 'main.tex', anchor: 'preamble' } })
+    const r = await runChecks(
+      [
+        scoped('in', 'source_contains', { text: 'booktabs' }),
+        scoped('out', 'source_contains', { text: 'Results' }), // only in the body
+        scoped('font', 'pdf_font', { family: 'Calibri' }), // matches document-wide, proves nothing here
+        scoped('pkg', 'package_loaded', { name: 'booktabs' }), // project-wide: scope irrelevant
+      ],
+      env()
+    )
+    expect(r.map(x => x.pass)).to.deep.equal([true, false, false, true])
+    expect(r[2].evidence).to.include('cannot prove')
+  })
+
+  it('fails page-level layout checks without SyncTeX instead of passing them', async function () {
+    const r = await runChecks([leaf('s', 'pdf_no_issue', { issue: 'stranded_heading' }), leaf('o', 'pdf_no_issue', { issue: 'overflow' })], env())
+    expect(r.map(x => x.pass)).to.deep.equal([false, true])
+    expect(r[0].evidence).to.include('no SyncTeX')
+  })
 })

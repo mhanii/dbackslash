@@ -1,5 +1,6 @@
 // @ts-check
 import { webUrl, basicAuth } from './utils.js'
+import { scopeAfterFileOp } from './scope.js'
 
 /**
  * Rename or move a file within the project.
@@ -29,5 +30,6 @@ export async function moveFile({ oldPath, newPath }, ctx) {
   }
   const entry = ctx.context?.files?.find(f => f.path === oldPath)
   if (entry) entry.path = newPath
+  scopeAfterFileOp(ctx.scope, { op: 'move', oldPath, newPath })
   return 'Moved.'
 }

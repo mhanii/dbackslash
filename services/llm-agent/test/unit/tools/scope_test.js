@@ -5,6 +5,7 @@ import {
   emptyScope,
   grantRegion,
   locateEdit,
+  scopeAfterFileOp,
   scopeGuard,
   syncRegions,
 } from '../../../app/js/tools/scope.js'
@@ -135,5 +136,21 @@ describe('tools/scope', function () {
       expect(ctx.scope.regions).to.have.lengthOf(0)
       expect(ctx.scope.log[0].approved).to.equal(false)
     })
+  })
+
+  it('rejects an empty edit target instead of looping forever', function () {
+    const scope = emptyScope()
+    grantRegion(scope, 'main.tex', DOC, 'file')
+    expect(locateEdit(scope, 'main.tex', DOC, '')).to.deep.equal({ ok: false, reason: 'not_found' })
+  })
+
+  it('keeps edit access to a created or moved file', function () {
+    const scope = emptyScope()
+    scope.newFiles.push('a.tex')
+    scopeAfterFileOp(scope, { op: 'create', path: 'a.tex', content: 'New.' })
+    expect(locateEdit(scope, 'a.tex', 'New.', 'New.')).to.deep.equal({ ok: true, pos: 0 })
+    scopeAfterFileOp(scope, { op: 'move', oldPath: 'a.tex', newPath: 'b.tex' })
+    expect(locateEdit(scope, 'b.tex', 'New.', 'New.')).to.deep.equal({ ok: true, pos: 0 })
+    expect(scope.newFiles).to.deep.equal(['b.tex'])
   })
 })

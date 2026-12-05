@@ -308,14 +308,21 @@ export function bindOrders(plan, files) {
  * @param {import('../tools/scope.js').Scope} scope
  * @param {Array<{order?: BoundOrder, region: import('../tools/scope.js').Region, newText: string}>} writes
  * @param {Array<{path: string, docId: string, content: string}>} files  updated in place
+ * @returns {Promise<{failures: string[], failed: Map<string, string>}>} messages, and why each order was not written
  */
 export async function applyWrites(ctx, scope, writes, files) {
   const failures = []
+  /** @type {Map<string, string>} */
+  const failed = new Map()
+  const fail = (w, msg) => {
+    failures.push(msg)
+    if (w?.order) failed.set(w.order.id, msg)
+  }
   for (const w of writes.filter(w => w.order?.isNew)) {
     const content = keepEdges('', w.newText)
     const created = await createFile({ path: w.region.path, content }, ctx)
     if (typeof created === 'string') {
-      failures.push(`${w.region.path}: ${created}`)
+      fail(w, `${w.region.path}: ${created}`)
       continue
     }
     files.push({ path: created.path, docId: created.docId, content })
@@ -333,7 +340,7 @@ export async function applyWrites(ctx, scope, writes, files) {
     if (!file) continue
     let content = await fetchDocContent(ctx, file.docId)
     if (content == null) {
-      failures.push(`${path}: could not read`)
+      for (const w of list) fail(w, `${path}: could not read`)
       continue
     }
     syncRegions(scope, path, content)
@@ -346,7 +353,7 @@ export async function applyWrites(ctx, scope, writes, files) {
       if (newText === oldText) continue
       const res = await sendEdit(path, file.docId, oldText, newText, ctx, pos)
       if (res !== 'Change applied.') {
-        failures.push(`${path} ${w.region.anchor}: ${res}`)
+        fail(w, `${path} ${w.region.anchor}: ${res}`)
         continue
       }
       applyEditToRegions(scope, path, content, pos, oldText, newText)
@@ -354,7 +361,7 @@ export async function applyWrites(ctx, scope, writes, files) {
     }
     file.content = content
   }
-  return failures
+  return { failures, failed }
 }
 
 /**
@@ -627,7 +634,16 @@ export async function executePlan(p) {
     const target = bibTargetFor(contents, entry)
     if (target) {
       const edit = insertBibEntry(contents[target], target, entry)
-      return edit ? applyEdit(target, edit) : `cannot insert into ${target}`
+      if (edit) return applyEdit(target, edit)
+      if (contents[target] !== '') return `cannot insert into ${target}`
+      // an empty .bib has no text to anchor an edit on: write it anew
+      const gone = await deleteFile({ path: target }, ctx)
+      const k = files.findIndex(x => x.path === target)
+      if (k !== -1) files.splice(k, 1)
+      const created = await createFile({ path: target, content: `${entry.trim()}\n` }, ctx)
+      if (typeof created === 'string') return `${gone}; ${created}`
+      files.push({ path: created.path, docId: created.docId, content: `${entry.trim()}\n` })
+      return 'ok'
     }
     const root = rootPath()
     const bib = create && root ? createBibliography(contents[root], entry) : null
@@ -725,14 +741,24 @@ export async function executePlan(p) {
     return { writes, extras }
   }
 
+  /**
+   * Orders whose region was not written (no block from the executor, or the
+   * edit failed): failed work, checked and repaired like any failing check.
+   * @type {Map<string, string>}
+   */
+  let unwritten = new Map()
   if (toFill.length) {
     const fill = await callText({ model, system: FILL_SYSTEM, prompt: await fillPrompt(), temperature, abortSignal, generate, maxOutputTokens: FILL_MAX_TOKENS })
     const blocks = parseRegionBlocks(fill.text)
     const { writes } = toWrites(blocks)
     const missing = toFill.filter(o => !blocks.some(b => b.id === o.id)).map(o => o.id)
-    const applyErrors = await applyWrites(ctx, scope, writes, files)
+    const { failures: applyErrors, failed } = await applyWrites(ctx, scope, writes, files)
+    for (const id of missing) unwritten.set(id, 'the executor returned no text for this region')
+    for (const [id, msg] of failed) unwritten.set(id, `the edit could not be applied (${msg})`)
     await charge('planner.fill', fill, { orders: toFill.map(o => o.id), blocks: blocks.map(b => b.id), missing, applyErrors })
   }
+  const unwrittenResults = () =>
+    [...unwritten].map(([id, why]) => ({ id: `${id}.written`, kind: 'region_written', text: `write region ${id}`, pass: false, evidence: why, order: id }))
 
   // ── 3. deterministic content primitives, in plan order ──
   for (const pr of primitives) {
@@ -770,7 +796,7 @@ export async function executePlan(p) {
   for (;;) {
     const started = Date.now()
     const env = await checkEnv(ctx)
-    results = await checkOrders(orders, projectChecks, env, scope)
+    results = [...(await checkOrders(orders, projectChecks, env, scope)), ...unwrittenResults()]
     const failing = results.filter(r => !r.pass)
     await charge('planner.check', { ...free, latencyMs: Date.now() - started }, { round: repairs + symbolic, results })
     if (failing.length === 0) break
@@ -780,8 +806,9 @@ export async function executePlan(p) {
     const badness = (compiled.pageCount ? 0 : 1000) + failing.length
     if (before && badness > before.badness) {
       // the repair made it worse: put the regions back and keep that state
-      const undoErrors = await applyWrites(ctx, scope, before.regions.map(r => ({ region: r.region, newText: r.text })), files)
+      const { failures: undoErrors } = await applyWrites(ctx, scope, before.regions.map(r => ({ region: r.region, newText: r.text })), files)
       results = before.results
+      unwritten = before.unwritten
       await charge('planner.revert', free, { round: repairs, badness: [before.badness, badness], undoErrors })
       reverted = true
       break
@@ -827,9 +854,10 @@ export async function executePlan(p) {
     const repair = await callText({ model, system: REPAIR_SYSTEM, prompt, temperature, abortSignal, generate, maxOutputTokens: REPAIR_MAX_TOKENS })
     const rblocks = parseRegionBlocks(repair.text)
     const { writes: rwrites, extras } = toWrites(rblocks, env.files)
-    before = { badness, results, regions: rwrites.map(w => ({ region: w.region, text: w.region.text })) }
+    before = { badness, results, unwritten: new Map(unwritten), regions: rwrites.map(w => ({ region: w.region, text: w.region.text })) }
     allExtras.push(...extras)
-    const rerr = await applyWrites(ctx, scope, rwrites, files)
+    const { failures: rerr, failed: rfailed } = await applyWrites(ctx, scope, rwrites, files)
+    for (const w of rwrites) if (w.order && !rfailed.has(w.order.id)) unwritten.delete(w.order.id)
     if (strategy.symbolicRepair) for (const w of rwrites) if (w.order) await ensureDependencies(w.order.path, w.order.region.text)
     await charge('planner.repair', repair, {
       round: repairs,
@@ -845,8 +873,9 @@ export async function executePlan(p) {
   const passed = results.filter(r => r.pass).length
   const failing = results.filter(r => !r.pass)
   const text = [
-    `Changed ${toFill.length} region(s):`,
-    ...toFill.map(o => `- ${o.path} ${o.region.anchor}: ${o.intent.split('\n')[0]}`),
+    `Changed ${toFill.length - unwritten.size} region(s):`,
+    ...toFill.filter(o => !unwritten.has(o.id)).map(o => `- ${o.path} ${o.region.anchor}: ${o.intent.split('\n')[0]}`),
+    ...[...unwritten].map(([id, why]) => `- NOT changed: ${toFill.find(o => o.id === id)?.region.anchor ?? id} (${why})`),
     ...ops.filter(o => !/^(ensure-dependencies .*: nothing missing|.*: already (available|present))$/.test(`${o.step}: ${o.result}`)).map(o => `- ${o.step}: ${o.result}`),
     ...allExtras.filter(e => e.applied).map(e => `- ${e.path} ${e.anchor}: also changed to fix the build`),
     '',

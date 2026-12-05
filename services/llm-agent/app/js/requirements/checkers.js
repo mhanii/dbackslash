@@ -49,6 +49,9 @@ function sourceText(params, env) {
 }
 
 /** All files concatenated (for checks that may hit any \input part). */
+/** The scoped text when params name a file or anchor, else all source. */
+const scopedSource = (params, env) => (params.path || params.anchor ? sourceText(params, env) : { text: allSource(env), where: 'source' })
+
 function allSource(env) {
   return Object.values(env.files).join('\n')
 }
@@ -79,7 +82,7 @@ export function countRows(body) {
 /** @type {Record<string, (params: any, env: CheckEnv) => Promise<{pass: boolean, evidence: string}>>} */
 export const CHECKERS = {
   async source_contains(params, env) {
-    const { text, where } = params.path || params.anchor ? sourceText(params, env) : { text: allSource(env), where: 'source' }
+    const { text, where } = scopedSource(params, env)
     if (text == null) return { pass: false, evidence: `${where} not found` }
     const found = text.includes(String(params.text ?? ''))
     const pass = params.absent ? !found : found
@@ -87,7 +90,7 @@ export const CHECKERS = {
   },
 
   async source_regex(params, env) {
-    const { text, where } = params.path || params.anchor ? sourceText(params, env) : { text: allSource(env), where: 'source' }
+    const { text, where } = scopedSource(params, env)
     if (text == null) return { pass: false, evidence: `${where} not found` }
     let re
     try {
@@ -110,7 +113,9 @@ export const CHECKERS = {
 
   async env_count(params, env) {
     const name = String(params.name ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const n = (allSource(env).match(new RegExp(`\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
+    const { text, where } = scopedSource(params, env)
+    if (text == null) return { pass: false, evidence: `${where} not found` }
+    const n = (text.match(new RegExp(`\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
     const min = params.min ?? (params.equals ?? 1)
     const max = params.max ?? params.equals ?? Infinity
     return { pass: n >= min && n <= max, evidence: `${n} ${params.name} environment(s), expected ${min}..${max === Infinity ? '∞' : max}` }
@@ -127,7 +132,8 @@ export const CHECKERS = {
   },
 
   async table_dims(params, env) {
-    const src = allSource(env)
+    const { text: src, where } = scopedSource(params, env)
+    if (src == null) return { pass: false, evidence: `${where} not found` }
     const re = /\\begin\s*\{(tabular\*?|tabularx|longtable|tblr|xltabular)\}\s*(\{[^{}]*\}\s*)?(\[[^\]]*\]\s*)?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}([\s\S]*?)\\end\s*\{\1\}/g
     const tables = [...src.matchAll(re)]
     const index = (params.index ?? 1) - 1
@@ -204,6 +210,9 @@ export const CHECKERS = {
     const pdf = await env.pdf()
     if (!pdf) return { pass: false, evidence: 'no PDF' }
     const facts = analyzePdf(pdf, await env.compile(), env.files)
+    if (PAGE_ISSUES.has(params.issue) && !facts.exactPages) {
+      return { pass: false, evidence: `${params.issue} cannot be checked: the build has no SyncTeX page data` }
+    }
     const hits = facts.issues.filter(
       i => i.type === params.issue && (params.page == null || i.page == null || i.page === params.page)
     )
@@ -211,8 +220,17 @@ export const CHECKERS = {
   },
 }
 
+/** pdf/facts.js issues that exist only with exact page data (SyncTeX). */
+const PAGE_ISSUES = new Set(['stranded_heading', 'lines_before_heading', 'float_after_reference', 'empty_page'])
+/** Checks that can be restricted to a requirement's scope (file/anchor). */
+const SCOPABLE = new Set(['source_contains', 'source_regex', 'paragraph_count', 'env_count', 'table_dims'])
+/** Checks about the whole build, which a scope does not change. */
+const PROJECT_WIDE = new Set(['package_loaded', 'compile_clean', 'refs_resolved', 'pdf_page_count', 'pdf_no_issue'])
+
 /**
- * Run every leaf; returns results in leaf order.
+ * Run every leaf; returns results in leaf order. A leaf's scope restricts a
+ * source check to that region; a PDF check cannot see regions, so a scoped
+ * one fails as unprovable instead of passing on a match elsewhere.
  *
  * @param {any[]} leafNodes
  * @param {CheckEnv} env
@@ -220,10 +238,16 @@ export const CHECKERS = {
 export async function runChecks(leafNodes, env) {
   const results = []
   for (const leaf of leafNodes) {
-    const fn = CHECKERS[leaf.check.kind]
+    const kind = leaf.check.kind
+    const fn = CHECKERS[kind]
+    let params = leaf.check.params ?? {}
+    const sc = leaf.scope
+    const regional = sc?.path && sc.anchor && sc.anchor !== 'file' && params.path == null && params.anchor == null
     let r
+    if (sc?.path && params.path == null && params.anchor == null && SCOPABLE.has(kind)) params = { ...params, path: sc.path, anchor: sc.anchor ?? undefined }
+    else if (regional && fn && !PROJECT_WIDE.has(kind)) r = { pass: false, evidence: `${kind} looks at the whole PDF; it cannot prove this about ${sc.path} ${sc.anchor}` }
     try {
-      r = fn ? await fn(leaf.check.params ?? {}, env) : { pass: false, evidence: `unknown check ${leaf.check.kind}` }
+      r ??= fn ? await fn(params, env) : { pass: false, evidence: `unknown check ${kind}` }
     } catch (err) {
       r = { pass: false, evidence: `check error: ${err.message}` }
     }

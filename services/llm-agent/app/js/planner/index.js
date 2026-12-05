@@ -117,7 +117,7 @@ export function planStepText({ request, scope, grant, contents, checks = [], que
  */
 export async function preparePlan({ agent, input, ctx, model, temperature, signal, charge, generate, checkEnv = buildCheckEnv }) {
   const mode = PLANNER_MODES[/** @type {keyof typeof PLANNER_MODES} */ (agent.planner)] ?? PLANNER_MODES.scoped
-  const request = input.userMessage
+  const request = requestInConversation(input)
   const files = await loadScopableFiles(ctx)
   const allowed = agent.allowedTools
   /** @type {string[]} */
@@ -264,12 +264,32 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
 }
 
 /**
+ * The request with the conversation before it: a follow-up ("yes, do that",
+ * "now the next chapter") means nothing without the turns it answers. The
+ * planner runs outside the history-aware agent loop, so it gets the last
+ * turns as text (each clipped), then the current request.
+ *
+ * @param {import('../types.js').AgentInput} input
+ */
+export function requestInConversation(input, maxMessages = 6, maxChars = 1500) {
+  const prior = (input.chatHistory ?? []).filter(m => m.content?.trim()).slice(-maxMessages)
+  if (!prior.length) return input.userMessage
+  const clip = t => (t.length > maxChars ? `${t.slice(0, maxChars)} […]` : t)
+  return [
+    'Earlier in this conversation (context only; it is already done):',
+    ...prior.map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${clip(m.content.trim())}`),
+    '',
+    `Current request (do this):\n${input.userMessage}`,
+  ].join('\n')
+}
+
+/**
  * htn mode: plan work orders and execute them without the agent loop.
  * Returns null (caller falls back) when the plan needs new files, names no
  * region, or cannot be parsed.
  */
 async function prepareDirect({ strategy, input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
-  const request = input.userMessage
+  const request = requestInConversation(input)
   const selection = input.selection
     ? {
         path: ctx.context?.files?.find(f => 'docId' in f && f.docId === input.selection?.docId)?.path,

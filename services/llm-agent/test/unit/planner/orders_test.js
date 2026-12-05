@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { preparePlan } from '../../../app/js/planner/index.js'
+import { preparePlan, requestInConversation } from '../../../app/js/planner/index.js'
 import { attributeFailures, bindOrders, codeSteps, dropDuplicateSingletons, keepEdges, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
@@ -338,5 +338,42 @@ describe('planner/orders', function () {
     expect(out.reverted).to.equal(true)
     expect(state.doc).to.include('Intro text, revised.').and.not.include('BROKEN')
     expect(steps).to.include('planner.revert')
+  })
+
+  it('treats a region the executor did not write as failed work and repairs it', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:3', intent: 'say goodbye', checks: [] }] }),
+      'I could not do it.', // no region block
+      '<region id="w1">\nGoodbye.\n</region>'
+    )
+    const out = await (await plan(state, generate, steps)).execute()
+    expect(generate.calls[2].prompt).to.include('the executor returned no text for this region')
+    expect(state.doc).to.include('Goodbye.')
+    expect(out.results.every(r => r.pass)).to.equal(true)
+  })
+
+  it('reports a region still unwritten after repairs as not changed', async function () {
+    const state = fakeDocUpdater(DOC)
+    const generate = fakeGenerate(JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:3', intent: 'say goodbye', checks: [] }] }), 'nothing')
+    const out = await (await plan(state, generate, [])).execute()
+    expect(out.text).to.include('Changed 0 region(s)')
+    expect(out.text).to.include('NOT changed')
+    expect(out.results.some(r => r.kind === 'region_written' && !r.pass)).to.equal(true)
+  })
+
+  it('plans a follow-up with the conversation it answers', function () {
+    const input = /** @type {any} */ ({
+      userMessage: 'yes, do that',
+      chatHistory: [
+        { role: 'user', content: 'what would improve the intro?' },
+        { role: 'assistant', content: 'I would add a motivation paragraph.' },
+      ],
+    })
+    const r = requestInConversation(input)
+    expect(r).to.include('Assistant: I would add a motivation paragraph.')
+    expect(r.endsWith('Current request (do this):\nyes, do that')).to.equal(true)
+    expect(requestInConversation(/** @type {any} */ ({ userMessage: 'hi' }))).to.equal('hi')
   })
 })

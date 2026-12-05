@@ -82,4 +82,9 @@ describe('planner/latexOps', function () {
     const doc = '\\documentclass{article}\n\\begin{document}\n\\bibliographystyle{custom}\n\\bibliography{refs}\n\\end{document}'
     expect(createBibliography(doc, '@book{a, title={A}}')).to.deep.equal({ file: { path: 'refs.bib', content: '@book{a, title={A}}\n' }, edits: [] })
   })
+
+  it('writes the first entry into a blank .bib; an empty one is left to the caller', function () {
+    expect(apply('\n', insertBibEntry('\n', 'refs.bib', '@book{a, title={A}}'))).to.equal('@book{a, title={A}}\n')
+    expect(insertBibEntry('', 'refs.bib', '@book{a, title={A}}')).to.equal(null)
+  })
 })

@@ -126,6 +126,8 @@ export function syncRegions(scope, path, content) {
  * @returns {{ok: true, pos: number} | {ok: false, reason: 'not_found'|'out_of_scope'|'ambiguous'}}
  */
 export function locateEdit(scope, path, content, oldText) {
+  // '' occurs everywhere (and indexOf('', i) never returns -1): not an edit target
+  if (!oldText) return { ok: false, reason: 'not_found' }
   const occurrences = []
   for (let at = content.indexOf(oldText); at !== -1; at = content.indexOf(oldText, at + 1)) {
     occurrences.push(at)
@@ -224,6 +226,26 @@ export function outOfScopeMessage(scope, path, content) {
     describeRegions(scope, { [path]: content }),
     'Edit only inside these regions, one edit per region. If the task really needs another region, call request_scope with the anchor and the reason.',
   ].join('\n')
+}
+
+/**
+ * Keep the scope in step with a file operation the guard allowed, so the
+ * agent can keep editing the file without asking again: a created file is
+ * granted whole; a moved file takes its regions and grants to the new path.
+ *
+ * @param {Scope|undefined} scope
+ * @param {{op: 'create', path: string, content: string} | {op: 'move', oldPath: string, newPath: string}} change
+ */
+export function scopeAfterFileOp(scope, change) {
+  if (!scope) return
+  if (change.op === 'create') {
+    grantRegion(scope, change.path, change.content, 'file')
+    return
+  }
+  const rename = p => (p === change.oldPath ? change.newPath : p)
+  for (const r of scope.regions) r.path = rename(r.path)
+  scope.wholeFiles = scope.wholeFiles.map(rename)
+  scope.newFiles = scope.newFiles.map(rename)
 }
 
 /**
