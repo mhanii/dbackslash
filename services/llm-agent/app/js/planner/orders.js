@@ -152,7 +152,7 @@ export function renderCheck(c) {
     case 'source_regex':
       return `${p.absent ? 'must NOT match' : 'must match'} the JavaScript regular expression /${p.pattern}/${p.flags ?? ''}`
     case 'table_dims':
-      return `${p.any ? 'one of its tables' : `its ${p.index ? `table #${p.index}` : 'table'}`} must have ${p.rows ?? 'any number of'} data rows (one header row allowed on top) and ${p.cols ?? 'any number of'} columns`
+      return `${p.any ? 'one of its tables' : `its ${p.index ? `table #${p.index}` : 'table'}`} must have ${p.rows == null ? 'any number of rows' : p.exact ? `exactly ${p.rows} rows in total, the header row counted` : `${p.rows} rows (or ${p.rows} rows plus a header row)`} and ${p.cols ?? 'any number of'} columns`
     case 'source_count':
       return `must match the JavaScript regular expression /${p.pattern}/ ${range()} time(s)`
     case 'env_count':
@@ -372,6 +372,44 @@ export async function applyWrites(ctx, scope, writes, files) {
     file.content = content
   }
   return { failures, failed }
+}
+
+/**
+ * The lines a change removed and added (order kept, unchanged lines left
+ * out), at most `max` of each.
+ *
+ * @param {string} label
+ * @param {string} oldText
+ * @param {string} newText
+ */
+export function lineDiff(label, oldText, newText, max = 12) {
+  const oldLines = oldText.split('\n')
+  const newLines = newText.split('\n')
+  const kept = new Set(oldLines.filter(l => newLines.includes(l)))
+  const removed = oldLines.filter(l => !kept.has(l) && l.trim())
+  const added = newLines.filter(l => !oldLines.includes(l) && l.trim())
+  if (!removed.length && !added.length) return ''
+  const cap = (lines, sign) => [...lines.slice(0, max).map(l => `${sign} ${l}`), ...(lines.length > max ? [`${sign} ... (${lines.length - max} more)`] : [])]
+  return [`${label}:`, ...cap(removed, '-'), ...cap(added, '+')].join('\n')
+}
+
+/**
+ * Earlier repair rounds for the next repair prompt.
+ *
+ * @param {Array<{round: number, diff: string, before: string[], after?: string[], undone?: boolean}>} history
+ */
+export function repairHistory(history) {
+  return [
+    'Earlier repair rounds (what each changed, and what failed before and after it):',
+    ...history.map(h =>
+      [
+        `Round ${h.round}${h.undone ? ' (it made the build worse and was undone)' : ''}:`,
+        h.diff || '(no change applied)',
+        `Failing before: ${h.before.join('; ') || 'nothing'}`,
+        `Failing after: ${h.after?.join('; ') || 'nothing'}`,
+      ].join('\n')
+    ),
+  ].join('\n\n')
 }
 
 /**
@@ -808,8 +846,15 @@ export async function executePlan(p) {
   /** state before the last LLM repair, to undo it if it made things worse */
   let before = null
   let reverted = false
-  /** why the last repair was undone, for the next repair prompt */
-  let undone = ''
+  /**
+   * Earlier LLM repair rounds: what each changed and what failed before and
+   * after it. Each repair call starts fresh, so without this a second round
+   * cannot tell its predecessor's change from the original text (and undoes it).
+   * @type {Array<{round: number, diff: string, before: string[], after?: string[], undone?: boolean}>}
+   */
+  const history = []
+  const describeFailures = (failing, errors) =>
+    [...failing.map(f => `${f.text}: ${f.evidence}`), ...errors.map(e => `compile error${e.line ? ` at line ${e.line}` : ''}: ${String(e.message).split('\n')[0]}`)].slice(0, 6)
   for (;;) {
     const started = Date.now()
     const env = await checkEnv(ctx)
@@ -821,6 +866,8 @@ export async function executePlan(p) {
     const errors = (compiled.errors ?? []).slice(0, 8)
     // badness: no PDF at all is worse than any number of failing checks
     const badness = (compiled.pageCount ? 0 : 1000) + failing.length
+    const last = history.at(-1)
+    if (last && !last.after) Object.assign(last, { after: describeFailures(failing, errors), undone: !!before && badness > before.badness })
     if (before && badness > before.badness) {
       // The repair made it worse: put the regions back. With repair budget
       // left, try again from the restored state, telling the next repair
@@ -832,7 +879,6 @@ export async function executePlan(p) {
       reverted = true
       before = null
       if (repairs >= MAX_REPAIRS) break
-      undone = [...failing.map(f => `${f.text}: ${f.evidence}`), ...errors.map(e => `compile error: ${String(e.message).split('\n')[0]}`)].slice(0, 6).join('; ')
       lastFailures = '' // the restored state repeats the old failures: that is not "no progress"
       continue
     }
@@ -874,20 +920,25 @@ export async function executePlan(p) {
       `User request:\n${request}`,
       preambles(Object.entries(env.files).map(([path, content]) => ({ path, content })), targets),
       unowned.length ? `Project-level failures (not inside any order's region):\n${unowned.map(u => `- ${u}`).join('\n')}` : '',
-      undone ? `Your previous repair made the build worse and was undone (it caused: ${undone}). Make a different, smaller fix.` : '',
+      history.length ? repairHistory(history) : '',
       ...targets.map(o =>
         [orderBlock(o, true), byOrder.has(o.id) ? `Failures of ${o.id}:\n${byOrder.get(o.id).map(m => `- ${m}`).join('\n')}` : ''].filter(Boolean).join('\n')
       ),
     ]
       .filter(Boolean)
       .join('\n\n')
-    undone = ''
+    const failuresBefore = describeFailures(failing, errors)
     const repair = await callText({ model, system: REPAIR_SYSTEM, prompt, temperature, abortSignal, generate, maxOutputTokens: REPAIR_MAX_TOKENS })
     const rblocks = parseRegionBlocks(repair.text)
     const { writes: rwrites, extras } = toWrites(rblocks, env.files)
     before = { badness, results, unwritten: new Map(unwritten), regions: rwrites.map(w => ({ region: w.region, text: w.region.text })) }
     allExtras.push(...extras)
     const { failures: rerr, failed: rfailed } = await applyWrites(ctx, scope, rwrites, files)
+    history.push({
+      round: repairs,
+      diff: before.regions.map((r, k) => lineDiff(`${r.region.path} ${r.region.anchor}`, r.text, rwrites[k].newText)).filter(Boolean).join('\n'),
+      before: failuresBefore,
+    })
     for (const w of rwrites) if (w.order && !rfailed.has(w.order.id)) unwritten.delete(w.order.id)
     if (strategy.proactiveDeps) for (const w of rwrites) if (w.order) await ensureDependencies(w.order.path, w.order.region.text)
     await charge('planner.repair', repair, {

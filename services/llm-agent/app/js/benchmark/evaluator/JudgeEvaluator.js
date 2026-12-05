@@ -10,9 +10,10 @@
 
 /**
  * @typedef {Object} JudgeResult
- * @property {number} score              - integer in [-1, 10]; -1 if compile failed or judge failed
+ * @property {number|null} score         - integer in [-1, 10]; -1 if the compile failed; null if the judge itself failed twice (judgeFailed): not the output's score
  * @property {string} reason             - free-text justification (or 'compile-failed' / 'judge-call-failed' / 'judge-empty-response' / 'judge-unparseable')
  * @property {JudgeFeedback} [feedback]  - structured rubric output, present when judge produced parseable JSON
+ * @property {boolean} [judgeFailed]    - the judge call failed or returned no usable score, after one retry
  * @property {string} [rawText]          - full LLM response text, for debugging
  * @property {string} [reasoningText]    - hidden chain-of-thought from reasoning models, for debugging
  * @property {string} [model]            - resolved model name from the provider
@@ -47,9 +48,9 @@ export class JudgeEvaluator {
    * @param {import('../../providers/LlmProvider.js').LlmProvider} opts.provider
    * @param {string} opts.model
    * @param {number} [opts.temperature]   - default 0
-   * @param {number} [opts.maxTokens]     - default 16000
+   * @param {number} [opts.maxTokens]     - default 32000: a reasoning judge can spend 16000 thinking and return nothing
    */
-  constructor({ provider, model, temperature = 0, maxTokens = 16000 }) {
+  constructor({ provider, model, temperature = 0, maxTokens = 32000 }) {
     if (!provider) throw new Error('JudgeEvaluator requires provider')
     if (!model) throw new Error('JudgeEvaluator requires model')
     this.provider = provider
@@ -73,6 +74,19 @@ export class JudgeEvaluator {
     const generated = pickEntrypointContent(output)
     const userPrompt = USER_TEMPLATE(task.prompt, task.reference ?? '', generated)
 
+    // A judge-side failure (call error, empty or unparseable reply) is not
+    // the output's fault: retry once, then report it as a judge failure
+    // (score null), never as a score.
+    let last = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      last = await this.judgeOnce(userPrompt)
+      if (last.score !== -1) return last
+    }
+    return { ...last, score: null, judgeFailed: true }
+  }
+
+  /** @param {string} userPrompt @returns {Promise<JudgeResult>} */
+  async judgeOnce(userPrompt) {
     let result
     try {
       result = await this.provider.complete({

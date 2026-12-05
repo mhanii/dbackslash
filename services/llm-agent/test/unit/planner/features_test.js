@@ -13,7 +13,7 @@ describe('planner/features', function () {
     expect(p.tasks).to.deep.equal([['use-package', 'longtable'], ['use-package', 'xcolor'], ['use-package', 'booktabs'], ['edit', 'w1']])
     expect(p.packageOptions.xcolor).to.equal('dvipsnames,table') // merged, not overwritten
     expect(o.checks.map(c => c.kind)).to.deep.equal(['table_dims', 'source_regex', 'source_regex', 'source_regex', 'source_regex'])
-    expect(o.checks[0].params).to.deep.equal({ rows: 15, cols: 10, any: true })
+    expect(o.checks[0].params).to.deep.equal({ rows: 15, exact: true, cols: 10, any: true })
     expect(o.hints.join(' ')).to.include('longtable').and.include('\\rowcolors')
   })
 
@@ -70,5 +70,28 @@ describe('planner/features', function () {
     expect(computed.test('\\fpeval{(1+2)/2}')).to.equal(true)
     expect(p.checks.map(c => c.kind)).to.include.members(['package_loaded', 'source_regex'])
     expect(o.hints.join(' ')).to.include('\\DTMnow').and.include('shipout/background')
+  })
+
+  it('a feature owns its construct: contradicting planner checks give way to its own', function () {
+    const t = order([{ kind: 'table', rows: 10, cols: 3 }])
+    t.checks.push({ kind: 'table_dims', params: { rows: 10, cols: 3 }, text: 'table has 10 rows' }, { kind: 'source_contains', params: { text: '\\cite' }, text: 'citations' })
+    applyFeatures(plan(), [t])
+    expect(t.checks.filter(c => c.kind === 'table_dims').map(c => c.params)).to.deep.equal([{ rows: 10, exact: true, cols: 3, any: true }])
+    expect(t.checks.some(c => c.kind === 'source_contains')).to.equal(true)
+
+    // "a 2x2 grid of figures" is one float, not four
+    const g = order([{ kind: 'figure', images: 4, layout: 'grid', caption: true }])
+    g.checks.push({ kind: 'env_count', params: { name: 'figure', equals: 4 }, text: 'Four figures' })
+    applyFeatures(plan(), [g])
+    expect(g.checks.some(c => c.kind === 'env_count')).to.equal(false)
+    const grid = new RegExp(g.checks.find(c => c.text === 'the images share one figure').params.pattern)
+    expect(grid.test('\\begin{figure}\\includegraphics{a}\\hfill\\includegraphics{b}\\end{figure}')).to.equal(true)
+    expect(grid.test('\\begin{figure}\\includegraphics{a}\\end{figure}\\begin{figure}\\includegraphics{b}\\end{figure}')).to.equal(false)
+
+    // a single image per figure keeps the planner's count
+    const one = order([{ kind: 'figure', images: 1, layout: 'single' }])
+    one.checks.push({ kind: 'env_count', params: { name: 'figure', equals: 1 }, text: 'one figure' })
+    applyFeatures(plan(), [one])
+    expect(one.checks.some(c => c.kind === 'env_count')).to.equal(true)
   })
 })

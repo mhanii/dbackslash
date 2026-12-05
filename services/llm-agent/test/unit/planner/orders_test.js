@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { preparePlan, requestInConversation } from '../../../app/js/planner/index.js'
-import { attributeFailures, bindOrders, codeSteps, dropDuplicateSingletons, keepEdges, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
+import { attributeFailures, bindOrders, codeSteps, dropDuplicateSingletons, keepEdges, lineDiff, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = [
@@ -314,7 +314,8 @@ describe('planner/orders', function () {
   it('renders checks exactly as they are evaluated', function () {
     expect(renderCheck({ kind: 'source_contains', params: { text: 'state vector' } })).to.equal('must contain the exact text "state vector"')
     expect(renderCheck({ kind: 'source_contains', params: { text: '\\hline', absent: true } })).to.include('must NOT contain')
-    expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2 } })).to.include('3 data rows')
+    expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2 } })).to.include('3 rows (or 3 rows plus a header row)')
+    expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2, exact: true } })).to.include('exactly 3 rows in total, the header row counted')
   })
 
   it('marks regions inline and attributes compile errors to the order that owns the line', function () {
@@ -356,6 +357,47 @@ describe('planner/orders', function () {
     const b = bindOrders(plan, [{ path: 'main.tex', docId: 'd', content: DOC }])
     expect(b.orders[0].checks.map(c => c.text)).to.deep.equal(['hi'])
     expect(b.dropped).to.deep.equal(['w1: one document'])
+  })
+
+  it('shows the next repair what earlier rounds changed and what failed after them', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'italic captions' }] }),
+      '<region id="w1">\n\\section{Methods}\n\\captionsetup{font=itshape}\nWe use a filter.\n</region>',
+      '<region id="w1">\n\\section{Methods}\n\\captionsetup{font=italic}\nWe use a filter.\n</region>',
+      '<region id="w1">\n\\section{Methods}\n\\captionsetup{font=it}\nWe use a filter.\n</region>'
+    )
+    // the compile rejects both wrong values, as caption does
+    const compile = async () => {
+      const bad = /font=(itshape|italic)\b/.exec(state.doc)?.[1]
+      return { success: true, errors: bad ? [{ file: './main.tex', line: 7, message: `Package caption Error: ${bad} undefined.` }] : [], warnings: [], pageCount: 1 }
+    }
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    const p = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file', 'edit_file'], planner: 'htn' }),
+      input: /** @type {any} */ ({ userMessage: 'italic captions' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => ({ files: { 'main.tex': state.doc }, mainPath: 'main.tex', compile, pdf: async () => null }),
+    })
+    await p.execute()
+    expect(steps.filter(x => x === 'planner.repair')).to.have.length(2)
+    expect(generate.calls[2].prompt).not.to.include('Earlier repair rounds')
+    const second = generate.calls[3].prompt
+    expect(second).to.include('Earlier repair rounds')
+    expect(second).to.include('- \\captionsetup{font=itshape}\n+ \\captionsetup{font=italic}')
+    expect(second).to.match(/Failing before: [^\n]*itshape undefined/)
+    expect(second).to.match(/Failing after: [^\n]*italic undefined/)
+    expect(state.doc).to.include('font=it}')
+  })
+
+  it('lineDiff lists removed and added lines, unchanged ones left out', function () {
+    expect(lineDiff('main.tex sec:2', 'a\nb\nc', 'a\nB\nc')).to.equal('main.tex sec:2:\n- b\n+ B')
+    expect(lineDiff('x', 'same', 'same')).to.equal('')
   })
 
   it('undoes a repair that makes the result worse', async function () {
@@ -464,13 +506,13 @@ describe('planner/orders', function () {
     const state = fakeDocUpdater(DOC)
     const steps = []
     const generate = fakeGenerate(
-      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'add a results table', features: [{ kind: 'table', rows: 2, cols: 2, horizontalRules: 'booktabs' }] }] }),
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'add a results table', features: [{ kind: 'table', rows: 3, cols: 2, horizontalRules: 'booktabs' }] }] }),
       '<region id="w1">\n\\section{Methods}\nWe use a filter.\n\\begin{tabular}{cc}\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule\\end{tabular}\n</region>'
     )
     const p = await plan(state, generate, steps)
     const out = await p.execute()
     const fill = generate.calls[1].prompt
-    expect(fill).to.include('- table: rows: 2, cols: 2, horizontalRules: "booktabs"')
+    expect(fill).to.include('- table: rows: 3, cols: 2, horizontalRules: "booktabs"')
     expect(fill).to.include('booktabs rules: \\toprule')
     expect(fill).to.include('loads these packages in the preamble: booktabs')
     expect(state.doc).to.include('\\usepackage{booktabs}')

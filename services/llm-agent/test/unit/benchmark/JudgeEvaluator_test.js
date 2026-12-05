@@ -7,9 +7,10 @@ import {
 } from '../../../app/js/benchmark/evaluator/JudgeEvaluator.js'
 
 class FakeProvider {
-  constructor(result) { this.result = result; this.lastRequest = null }
+  constructor(result) { this.result = result; this.lastRequest = null; this.calls = [] }
   async complete(req) {
     this.lastRequest = req
+    this.calls.push(req)
     if (this.result instanceof Error) throw this.result
     return this.result
   }
@@ -62,13 +63,15 @@ describe('JudgeEvaluator', function () {
     expect(parseJudgeResponse('no numbers at all').score).to.equal(-1)
   })
 
-  it('returns -1 with harnessError when the provider throws', async function () {
+  it('retries a failed judge call once, then reports a judge failure (no score)', async function () {
     const provider = new FakeProvider(new Error('rate limit'))
     const judge = new JudgeEvaluator({ provider, model: 'gpt-4o' })
     const result = await judge.evaluate({
       task: TASK, output: OUTPUT, compileResult: { compileSuccess: true },
     })
-    expect(result.score).to.equal(-1)
+    expect(provider.calls).to.have.length(2)
+    expect(result.score).to.equal(null)
+    expect(result.judgeFailed).to.equal(true)
     expect(result.reason).to.equal('judge-call-failed')
     expect(result.harnessError).to.include('rate limit')
   })
@@ -148,5 +151,15 @@ describe('JudgeEvaluator', function () {
       ],
     })
     expect(text).to.equal('A\\bibliography{refs}\n\n%%% ---- project file refs.bib (bibliography database) ----\n@article{k, title={T}}')
+  })
+
+  it('scores a reply that comes on the retry', async function () {
+    const replies = [{ text: '' }, { text: '{"score": 9, "comment": "ok"}' }]
+    const provider = { calls: 0, async complete() { return replies[this.calls++] } }
+    const judge = new JudgeEvaluator({ provider: /** @type {any} */ (provider), model: 'm' })
+    const result = await judge.evaluate({ task: TASK, output: OUTPUT, compileResult: { compileSuccess: true } })
+    expect(provider.calls).to.equal(2)
+    expect(result).to.include({ score: 9 })
+    expect(result.judgeFailed).to.equal(undefined)
   })
 })

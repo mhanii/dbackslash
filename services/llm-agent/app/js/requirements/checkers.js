@@ -178,7 +178,10 @@ export const CHECKERS = {
     if (src == null) return { pass: false, evidence: `${where} not found` }
     const re = /\\begin\s*\{(tabular\*?|tabularx|longtable|tblr|xltabular)\}\s*(\[[^\]]*\]\s*)?(\{[^{}]*\}\s*)?(\[[^\]]*\]\s*)?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}([\s\S]*?)\\end\s*\{\1\}/g
     const tables = [...src.matchAll(re)].map(t => ({ cols: countColumns(t[5]), rows: tableRows(t[6]) }))
-    const fits = t => (params.rows == null || t.rows === params.rows || t.rows === params.rows + 1) && (params.cols == null || t.cols === params.cols)
+    // exact: rows is the total, header row included; otherwise a header row
+    // on top of `rows` is allowed too (the request may not count it)
+    const rowsFit = t => params.rows == null || t.rows === params.rows || (!params.exact && t.rows === params.rows + 1)
+    const fits = t => rowsFit(t) && (params.cols == null || t.cols === params.cols)
     const shape = t => `${t.rows} rows (incl. header) × ${t.cols} columns`
     const expected = `expected ${params.rows ?? '?'} × ${params.cols ?? '?'}`
     if (params.any) {

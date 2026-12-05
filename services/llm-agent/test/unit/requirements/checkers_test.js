@@ -132,6 +132,12 @@ describe('requirements/checkers', function () {
     expect(one[0]).to.include({ pass: true, evidence: 'the PDF has no even page' })
   })
 
+  it('table_dims: exact counts the header row; otherwise a header on top is allowed', async function () {
+    const src = '\\documentclass{article}\\begin{document}\\begin{tabular}{cc}H&H\\\\ 1&2\\\\ 3&4\\\\\\end{tabular}\\end{document}'
+    const r = await runChecks([leaf('lenient', 'table_dims', { rows: 2, cols: 2 }), leaf('exact', 'table_dims', { rows: 2, cols: 2, exact: true }), leaf('exact3', 'table_dims', { rows: 3, cols: 2, exact: true })], env({ files: { 'main.tex': src } }))
+    expect(r.map(x => x.pass)).to.deep.equal([true, false, true])
+  })
+
   it('reads PCRE inline flags, starred column specs and packages loaded by other packages', async function () {
     expect(toRegExp('(?i)average').test('AVERAGE')).to.equal(true)
     // a "]" first in a class is literal in PCRE (planner-written patterns)

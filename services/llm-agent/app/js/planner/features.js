@@ -20,7 +20,7 @@
  *
  * @typedef {{text: string, kind: string, params: any}} Check
  * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[]}} Derived
- * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived}} FeatureDef
+ * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived, owns?: (check: any, f: Record<string, any>) => boolean}} FeatureDef
  */
 
 const int = v => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null)
@@ -51,13 +51,16 @@ const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hi
 /** @type {Record<string, FeatureDef>} */
 export const FEATURES = {
   table: {
+    // the table's dimensions come from the slots, which say unambiguously
+    // what is counted; a free-form planner check on them can contradict it
+    owns: (c, f) => c.kind === 'table_dims' && (int(f.rows) != null || int(f.cols) != null),
     slots:
-      'rows (the row count as the request states it, header row included if the request counts it), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true only when the request asks the document itself to calculate a value, as in "a row that calculates the average"; not for a total that is only shown), valueColors (true when a cell colour depends on its value), caption (true), label',
+      'rows (the total number of rows, the header row included: "10 rows, the first one a header" is 10, "a header and 10 data rows" is 11), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true only when the request asks the document itself to calculate a value, as in "a row that calculates the average"; not for a total that is only shown), valueColors (true when a cell colour depends on its value), caption (true), label',
     derive(f) {
       const d = empty()
       const rows = int(f.rows)
       const cols = int(f.cols)
-      if (rows || cols) d.region.push({ text: `a ${rows ?? '?'}×${cols ?? '?'} table`, kind: 'table_dims', params: { ...(rows ? { rows } : {}), ...(cols ? { cols } : {}), any: true } })
+      if (rows || cols) d.region.push({ text: `a ${rows ?? '?'}×${cols ?? '?'} table`, kind: 'table_dims', params: { ...(rows ? { rows, exact: true } : {}), ...(cols ? { cols } : {}), any: true } })
       if (yes(f.multipage)) {
         d.packages.push(['longtable', ''])
         d.hints.push('a multipage table is a longtable (never inside a table float); its caption goes in the longtable, its header before \\endfirsthead and \\endhead')
@@ -104,6 +107,9 @@ export const FEATURES = {
   },
 
   figure: {
+    // side-by-side or grid images share one float: a planner check counting
+    // figure environments (one per image) contradicts the layout
+    owns: (c, f) => c.kind === 'env_count' && /^figure\*?$/.test(String(c.params?.name)) && ['side-by-side', 'grid'].includes(oneOf(f.layout, ['single', 'side-by-side', 'grid']) ?? ''),
     slots: 'images (how many), layout ("single"|"side-by-side"|"grid"), subCaptions (true), caption (true), label',
     derive(f) {
       const d = empty()
@@ -117,6 +123,11 @@ export const FEATURES = {
       }
       const layout = oneOf(f.layout, ['single', 'side-by-side', 'grid'])
       if (layout && layout !== 'single') {
+        if (images && images > 1) {
+          // necessary for any side-by-side arrangement: two images in one environment
+          const inOne = String.raw`\\begin\{(figure\*?|center)\}(?:(?!\\end\{\1\})[\s\S])*?\\includegraphics(?:(?!\\end\{\1\})[\s\S])*?\\includegraphics`
+          d.region.push(has('the images share one figure', inOne))
+        }
         if (yes(f.subCaptions)) {
           d.packages.push(['subcaption', ''])
           d.hints.push(
@@ -286,6 +297,7 @@ export function applyFeatures(plan, orders) {
       const def = raw && typeof raw === 'object' ? FEATURES[raw.kind] : null
       if (!def) continue
       const d = def.derive(raw)
+      if (def.owns) o.checks = o.checks.filter(c => !def.owns?.(c, raw))
       o.checks.push(...d.region)
       plan.checks.push(...d.project)
       for (const h of d.hints) if (!o.hints.includes(h)) o.hints.push(h)

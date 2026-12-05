@@ -169,7 +169,7 @@ export class BenchmarkRunner {
 
     this.log(
       `[${taskNumber}] ${task.id} done compile=${compile.compileSuccess}` +
-        (judge ? ` judge=${judge.score}` : '')
+        (judge ? ` judge=${judge.judgeFailed ? 'failed' : judge.score}` : '')
     )
 
     return {
