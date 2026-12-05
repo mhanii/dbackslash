@@ -104,4 +104,10 @@ describe('planner/htn', function () {
     )
     expect(net).to.deep.equal([call('cite', 'a', 'w1'), call('new-file', 'w2')])
   })
+
+  it('sets a class option once, and not at all when the class already passes it', function () {
+    expect(names(decompose([call('use-class-option', 'twoside'), call('use-class-option', 'twoside')], world()))).to.deep.equal(['insert-class-option twoside'])
+    const w = world({ files: { 'main.tex': MAIN.replace('\\documentclass{article}', '\\documentclass[twoside]{article}') } })
+    expect(names(decompose([call('use-class-option', 'twoside')], w))).to.deep.equal([])
+  })
 })

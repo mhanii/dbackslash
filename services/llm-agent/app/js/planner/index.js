@@ -1,5 +1,6 @@
 // @ts-check
 
+import { applyFeatures } from './features.js'
 import { describeRegions, emptyScope, fetchDocContent, grantRegion, scopeGuard } from '../tools/scope.js'
 import { arbitrateScope, planScope, renderAnchors } from './scoper.js'
 import { extractRequirements } from '../requirements/extract.js'
@@ -315,6 +316,8 @@ async function prepareDirect({ strategy, input, ctx, model, temperature, signal,
       return null
     }
     bound = bindOrders(plan, files)
+    // features become tasks, checks and hints before decomposition
+    if (strategy.features) applyFeatures(plan, bound.orders)
     expansion = strategy.expand({ plan, bound, files, paths })
     await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { strategy: strategy.name, ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }) })
     const problems = [

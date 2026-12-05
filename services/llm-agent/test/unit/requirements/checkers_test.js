@@ -113,4 +113,22 @@ describe('requirements/checkers', function () {
     expect(r.map(x => x.pass)).to.deep.equal([false, true])
     expect(r[0].evidence).to.include('no SyncTeX')
   })
+
+  it('counts matches, finds any table of a shape, and checks text on odd/even pages', async function () {
+    const lt = '\\begin{longtable}{|l|c|}\\caption{T}\\\\ A&B\\\\ \\endfirsthead A&B\\\\ \\endhead 1&2\\\\ 3&4\\\\ \\end{longtable}'
+    const files = { 'main.tex': MAIN.replace('\\end{document}', `${lt}\n\\end{document}`) }
+    const r = await runChecks(
+      [
+        leaf('count', 'source_count', { pattern: '\\\\usepackage', min: 2 }),
+        leaf('too-few', 'source_count', { pattern: '\\\\includegraphics', min: 1 }),
+        leaf('any', 'table_dims', { rows: 2, cols: 2, any: true }), // the longtable: repeated header counted once
+        leaf('odd', 'pdf_text_on_page', { text: 'Quarterly Results', parity: 'odd' }),
+        leaf('even', 'pdf_text_on_page', { text: 'Quarterly Results', parity: 'even' }),
+      ],
+      env({ files })
+    )
+    expect(r.map(x => x.pass)).to.deep.equal([true, false, true, true, false])
+    const one = await runChecks([leaf('vacuous', 'pdf_text_on_page', { text: 'X', parity: 'even' })], env({ pdf: async () => ({ fonts: {}, fontNames: [], pages: [{ number: 1, height: 1, width: 1, spans: [] }] }) }))
+    expect(one[0]).to.include({ pass: true, evidence: 'the PDF has no even page' })
+  })
 })

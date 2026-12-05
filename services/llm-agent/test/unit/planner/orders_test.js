@@ -411,4 +411,24 @@ describe('planner/orders', function () {
     expect(r.endsWith('Current request (do this):\nyes, do that')).to.equal(true)
     expect(requestInConversation(/** @type {any} */ ({ userMessage: 'hi' }))).to.equal('hi')
   })
+
+  it('htn: a feature becomes package tasks, hints in the order and derived checks', async function () {
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'add a results table', features: [{ kind: 'table', rows: 2, cols: 2, horizontalRules: 'booktabs' }] }] }),
+      '<region id="w1">\n\\section{Methods}\nWe use a filter.\n\\begin{tabular}{cc}\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule\\end{tabular}\n</region>'
+    )
+    const p = await plan(state, generate, steps)
+    const out = await p.execute()
+    const fill = generate.calls[1].prompt
+    expect(fill).to.include('- table: rows: 2, cols: 2, horizontalRules: "booktabs"')
+    expect(fill).to.include('booktabs rules: \\toprule')
+    expect(fill).to.include('loads these packages in the preamble: booktabs')
+    expect(state.doc).to.include('\\usepackage{booktabs}')
+    expect(out.results.filter(r => r.order === 'w1').map(r => [r.kind, r.pass])).to.deep.equal([
+      ['table_dims', true],
+      ['source_regex', true],
+    ])
+  })
 })

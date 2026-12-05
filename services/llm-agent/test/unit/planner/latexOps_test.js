@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import {
   createBibliography,
   insertBibEntry,
+  insertClassOption,
   insertPackage,
   missingPackages,
   packageAvailable,
@@ -86,5 +87,12 @@ describe('planner/latexOps', function () {
   it('writes the first entry into an empty or blank .bib', function () {
     expect(apply('\n', insertBibEntry('\n', 'refs.bib', '@book{a, title={A}}'))).to.equal('@book{a, title={A}}\n')
     expect(insertBibEntry('', 'refs.bib', '@book{a, title={A}}')).to.deep.equal({ pos: 0, oldText: '', newText: '@book{a, title={A}}\n' })
+  })
+
+  it('adds a class option to \\documentclass, keeping the others', function () {
+    const doc = '\\documentclass[12pt]{report}\n\\begin{document}\n\\end{document}'
+    expect(apply(doc, insertClassOption(doc, 'twoside'))).to.match(/^\\documentclass\[12pt,twoside\]\{report\}/)
+    expect(apply('\\documentclass{article}', insertClassOption('\\documentclass{article}', 'twoside'))).to.equal('\\documentclass[twoside]{article}')
+    expect(insertClassOption('\\documentclass[twoside]{book}', 'twoside')).to.equal(null)
   })
 })

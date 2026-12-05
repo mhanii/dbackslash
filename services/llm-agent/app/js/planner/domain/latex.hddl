@@ -14,7 +14,7 @@
 
 (define (domain latex-edit)
   (:requirements :hierarchy :negative-preconditions :typing)
-  (:types file region package key - object)
+  (:types file region package key option - object)
 
   (:predicates
     (file-exists ?f - object)       ; ?f a path, or a region whose file exists
@@ -22,7 +22,8 @@
     (package-loaded ?p - package)   ; by the root file or its class
     (bib-has ?k - key)              ; \bibitem{?k} or @type{?k, in the project
     (entry-given ?k - key)          ; the plan supplies the entry text for ?k
-    (bib-target ?k - key))          ; a place for ?k's entry kind exists (thebibliography for \bibitem, a .bib file for BibTeX)
+    (bib-target ?k - key)           ; a place for ?k's entry kind exists (thebibliography for \bibitem, a .bib file for BibTeX)
+    (class-option ?o - option))     ; the root \documentclass passes option ?o
 
   (:task edit        :parameters (?r - region))
   (:task new-file    :parameters (?r - region))
@@ -30,6 +31,7 @@
   (:task rename-file :parameters (?f - file ?g - file))
   (:task use-package :parameters (?p - package))
   (:task cite        :parameters (?k - key ?r - region))
+  (:task use-class-option :parameters (?o - option))
 
   ; An edit writes its region, then makes sure every package the new text
   ; needs is loaded (and moves any \usepackage it wrote to the preamble).
@@ -84,6 +86,20 @@
     :precondition (not (package-loaded ?p))
     :ordered-subtasks (and (t1 (insert-package ?p))))
 
+  ; Document features (planner/features.js) need class options too, e.g.
+  ; twoside for different odd/even headers.
+  (:method m-option-set
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (class-option ?o)
+    :ordered-subtasks (and))
+
+  (:method m-option-add
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (not (class-option ?o))
+    :ordered-subtasks (and (t1 (insert-class-option ?o))))
+
   (:method m-cite-known
     :parameters (?k - key ?r - region)
     :task (cite ?k ?r)
@@ -111,6 +127,7 @@
                                :effect (and (not (file-exists ?f)) (file-exists ?g)))
   (:action update-references   :parameters (?f - file ?g - file))
   (:action insert-package      :parameters (?p - package) :effect (package-loaded ?p))
+  (:action insert-class-option :parameters (?o - option) :effect (class-option ?o))
   (:action insert-bib-entry    :parameters (?k - key) :effect (bib-has ?k))
   (:action create-bibliography :parameters (?k - key) :effect (and (bib-target ?k) (bib-has ?k)))
 )

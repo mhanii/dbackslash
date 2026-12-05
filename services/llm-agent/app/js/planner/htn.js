@@ -1,7 +1,7 @@
 // @ts-check
 
 import { latexDomain } from './hddl.js'
-import { bibHas, bibTargetFor, packageAvailable, referencesTo } from './latexOps.js'
+import { bibHas, bibTargetFor, classOptions, packageAvailable, referencesTo } from './latexOps.js'
 
 /**
  * Total-order HTN decomposition (SHOP-style, with backtracking) of the
@@ -30,6 +30,7 @@ export const PREDICATES = {
   'bib-has': (w, k) => bibHas(w.files, k),
   'entry-given': (w, k) => !!w.bibEntries[k]?.trim(),
   'bib-target': (w, k) => !!w.bibEntries[k] && bibTargetFor(w.files, w.bibEntries[k]) != null,
+  'class-option': (w, o) => !!w.root && classOptions(w.files[w.root]).includes(o),
 }
 
 const key = (name, args) => `${name} ${args.join(' ')}`

@@ -67,6 +67,17 @@ export function countColumns(spec) {
 }
 
 /** @param {string} body */
+/**
+ * Rows of a table body as countRows counts them, but a longtable's header
+ * and footer blocks (before \\endhead / \\endfoot, repeated per page)
+ * count as one header row.
+ * @param {string} body
+ */
+export function tableRows(body) {
+  const parts = body.split(/\\end(?:first)?head\b|\\end(?:last)?foot\b/)
+  return parts.length > 1 ? countRows(parts.at(-1)) + 1 : countRows(body)
+}
+
 export function countRows(body) {
   return body
     .split(/\\\\(?:\[[^\]]*\])?/)
@@ -131,19 +142,40 @@ export const CHECKERS = {
     return { pass: n >= min && n <= max, evidence: `${n} paragraph(s) in ${where}, expected ${min}..${max === Infinity ? '∞' : max}` }
   },
 
+  // Table #index (default 1), or with `any` some table of the source, has
+  // `rows` data rows (one header row allowed on top) and `cols` columns.
   async table_dims(params, env) {
     const { text: src, where } = scopedSource(params, env)
     if (src == null) return { pass: false, evidence: `${where} not found` }
-    const re = /\\begin\s*\{(tabular\*?|tabularx|longtable|tblr|xltabular)\}\s*(\{[^{}]*\}\s*)?(\[[^\]]*\]\s*)?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}([\s\S]*?)\\end\s*\{\1\}/g
-    const tables = [...src.matchAll(re)]
+    const re = /\\begin\s*\{(tabular\*?|tabularx|longtable|tblr|xltabular)\}\s*(\[[^\]]*\]\s*)?(\{[^{}]*\}\s*)?(\[[^\]]*\]\s*)?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}([\s\S]*?)\\end\s*\{\1\}/g
+    const tables = [...src.matchAll(re)].map(t => ({ cols: countColumns(t[5]), rows: tableRows(t[6]) }))
+    const fits = t => (params.rows == null || t.rows === params.rows || t.rows === params.rows + 1) && (params.cols == null || t.cols === params.cols)
+    const shape = t => `${t.rows} rows (incl. header) × ${t.cols} columns`
+    const expected = `expected ${params.rows ?? '?'} × ${params.cols ?? '?'}`
+    if (params.any) {
+      const hit = tables.find(fits)
+      return { pass: !!hit, evidence: tables.length ? `tables: ${tables.map(shape).join('; ')}; ${expected}` : 'no table' }
+    }
     const index = (params.index ?? 1) - 1
     const t = tables[index]
     if (!t) return { pass: false, evidence: `no table #${index + 1} (found ${tables.length})` }
-    const cols = countColumns(t[4])
-    const rows = countRows(t[5])
-    const rowsOk = params.rows == null || rows === params.rows || rows === params.rows + 1
-    const colsOk = params.cols == null || cols === params.cols
-    return { pass: rowsOk && colsOk, evidence: `table #${index + 1} is ${rows} rows (incl. header) × ${cols} columns; expected ${params.rows ?? '?'} × ${params.cols ?? '?'}` }
+    return { pass: fits(t), evidence: `table #${index + 1} is ${shape(t)}; ${expected}` }
+  },
+
+  // A regular expression matches at least `min` (and at most `max`) times.
+  async source_count(params, env) {
+    const { text, where } = scopedSource(params, env)
+    if (text == null) return { pass: false, evidence: `${where} not found` }
+    let re
+    try {
+      re = new RegExp(String(params.pattern ?? ''), `${String(params.flags ?? '').replace('g', '')}g`)
+    } catch (err) {
+      return { pass: false, evidence: `invalid pattern: ${err.message}` }
+    }
+    const n = (text.match(re) ?? []).length
+    const min = params.min ?? params.equals ?? 1
+    const max = params.max ?? params.equals ?? Infinity
+    return { pass: n >= min && n <= max, evidence: `${n} match(es) in ${where}, expected ${min}..${max === Infinity ? '∞' : max}` }
   },
 
   async compile_clean(params, env) {
@@ -168,11 +200,19 @@ export const CHECKERS = {
     return { pass: n >= min && n <= max, evidence: `${n} page(s), expected ${min}..${max === Infinity ? '∞' : max}` }
   },
 
+  // With `parity` ("odd"|"even"): on some page of that parity; vacuously
+  // true when the PDF has no such page (an even-page header in a 1-page PDF).
   async pdf_text_on_page(params, env) {
     const pdf = await env.pdf()
     if (!pdf) return { pass: false, evidence: 'no PDF' }
     const want = norm(String(params.text ?? ''))
     const pages = pdf.pages.filter(p => norm(p.spans.map(s => s.text).join(' ')).includes(want)).map(p => p.number)
+    if (params.parity === 'odd' || params.parity === 'even') {
+      const r = params.parity === 'odd' ? 1 : 0
+      if (!pdf.pages.some(p => p.number % 2 === r)) return { pass: true, evidence: `the PDF has no ${params.parity} page` }
+      const on = pages.filter(n => n % 2 === r)
+      return { pass: on.length > 0, evidence: on.length ? `found on ${params.parity} page(s) ${on.join(', ')}` : pages.length ? `only on page(s) ${pages.join(', ')}` : 'text not found in PDF' }
+    }
     const pass = params.page == null ? pages.length > 0 : pages.includes(params.page)
     return { pass, evidence: pages.length ? `found on page(s) ${pages.join(', ')}` : 'text not found in PDF' }
   },
@@ -223,7 +263,7 @@ export const CHECKERS = {
 /** pdf/facts.js issues that exist only with exact page data (SyncTeX). */
 const PAGE_ISSUES = new Set(['stranded_heading', 'lines_before_heading', 'float_after_reference', 'empty_page'])
 /** Checks that can be restricted to a requirement's scope (file/anchor). */
-const SCOPABLE = new Set(['source_contains', 'source_regex', 'paragraph_count', 'env_count', 'table_dims'])
+const SCOPABLE = new Set(['source_contains', 'source_regex', 'paragraph_count', 'env_count', 'table_dims', 'source_count'])
 /** Checks about the whole build, which a scope does not change. */
 const PROJECT_WIDE = new Set(['package_loaded', 'compile_clean', 'refs_resolved', 'pdf_page_count', 'pdf_no_issue'])
 

@@ -1,6 +1,7 @@
 // @ts-check
 
 import { decompose, networkOf } from './htn.js'
+import { featuresPrompt } from './features.js'
 
 /**
  * Execution strategies for planned runs that skip the agent loop
@@ -20,9 +21,10 @@ import { decompose, networkOf } from './htn.js'
  * @typedef {{ok: true, primitives: import('./htn.js').Primitive[]} | {ok: false, error: string}} Expansion
  * @typedef {{
  *   name: string,
- *   prompt: {code: string, implied: string, tasks: string},
+ *   prompt: {code: string, implied: string, tasks: string, features?: string},
  *   expand: (p: {plan: any, bound: ReturnType<typeof import('./orders.js').bindOrders>, files: Array<{path: string, content: string}>, paths: Set<string>}) => Expansion,
  *   symbolicRepair: boolean,
+ *   features?: boolean,
  * }} Strategy
  */
 
@@ -73,7 +75,7 @@ Every order is written by the executor; no other tasks exist.`,
   htn: {
     name: 'htn',
     prompt: {
-      code: 'packages, bibliography entries, file operations and reference updates, compiling and checking',
+      code: 'packages, class options, bibliography entries, file operations and reference updates, compiling and checking',
       implied:
         'Name the regions whose text must be written; packages, bibliography entries and reference updates are tasks, not orders (do not write a preamble order only to load a package).',
       tasks: `Tasks ("tasks"), the ordered task network:
@@ -82,7 +84,9 @@ Every order is written by the executor; no other tasks exist.`,
 - ["use-package", "name"]: make a package available (options in "packageOptions", e.g. {"xcolor": "table"}). Packages the executor's new text needs are also added automatically.
 - ["cite", "key", "w1"]: cite key in order w1's region; if the key is not in the bibliography, give its entry in "bibEntries" ({"key": "\\bibitem{key} ..."} for a thebibliography environment, or a BibTeX entry for a .bib file); a bibliography is created when the project has none. Do not write bibliography entries in an order.
 - ["rename-file", "old.tex", "new.tex"]: rename and update every \\input/\\include/\\includegraphics/\\bibliography reference.
-- ["remove-file", "old.tex"]: delete a file (refused while something still references it: edit that place too).`,
+- ["remove-file", "old.tex"]: delete a file (refused while something still references it: edit that place too).
+- ["use-class-option", "twoside"]: pass an option to \\documentclass.`,
+      features: featuresPrompt(),
     },
     expand: ({ plan, bound, files, paths }) =>
       decompose(networkOf(plan, isNewOf(bound)), {
@@ -94,5 +98,7 @@ Every order is written by the executor; no other tasks exist.`,
         packageOptions: plan.packageOptions,
       }),
     symbolicRepair: true,
+    // orders carry typed document features (planner/features.js)
+    features: true,
   },
 }

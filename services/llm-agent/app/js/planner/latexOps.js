@@ -64,6 +64,31 @@ function passedOptions(content, name) {
   return out
 }
 
+/** Options of the root \documentclass ([] without one). @param {string} content */
+export function classOptions(content) {
+  const m = /\\documentclass\s*\[([^\]]*)\]/.exec(maskComments(content ?? ''))
+  return m ? splitList(m[1]) : []
+}
+
+/**
+ * Pass `option` to the root \documentclass (null when it already does, or
+ * the file has no \documentclass).
+ *
+ * @param {string} content
+ * @param {string} option
+ * @returns {Edit|null}
+ */
+export function insertClassOption(content, option) {
+  if (classOptions(content).includes(option)) return null
+  const m = CLASS_RE.exec(maskComments(content))
+  if (!m) return null
+  const old = content.slice(m.index, m.index + m[0].length)
+  const withOpt = /\[([^\]]*)\]/.test(old)
+    ? old.replace(/\[([^\]]*)\]/, (_, opts) => `[${[...splitList(opts), option].join(',')}]`)
+    : old.replace(/^\\documentclass/, `\\documentclass[${option}]`)
+  return { pos: m.index, oldText: old, newText: withOpt }
+}
+
 /**
  * Is `name` available in this root file (loaded explicitly, by the class, or
  * by another loaded package), with every option in `options`?

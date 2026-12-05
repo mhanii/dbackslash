@@ -1,0 +1,285 @@
+// @ts-check
+
+/**
+ * Document features: the typed part of the htn domain (doc/htn-llm-research.md).
+ *
+ * The planner does not describe a table, a figure or a page style in prose
+ * only: it attaches a feature with typed slots to the work order that builds
+ * it, filling only the slots the request fixes. Everything else follows from
+ * the slots, in code (no LLM call):
+ *   - the HTN tasks it implies (use-package, use-class-option), decomposed
+ *     with planner/domain/latex.hddl like any other task;
+ *   - construct hints, shown to the executor in the order: the LaTeX way to
+ *     build each slot, so it does not hand-roll a look-alike;
+ *   - checks. Every derived check is a NECESSARY condition of the slot (it
+ *     fails only when the slot is certainly unmet): exact counts are avoided
+ *     where correct LaTeX can vary (several equations in one align).
+ *
+ * Unknown kinds and malformed slots are ignored, never fatal: a feature is an
+ * aid to the plan, not a precondition of it.
+ *
+ * @typedef {{text: string, kind: string, params: any}} Check
+ * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[]}} Derived
+ * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived}} FeatureDef
+ */
+
+const int = v => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null)
+const yes = v => v === true || v === 'true'
+const text = v => (typeof v === 'string' && v.trim() ? v.trim() : null)
+const oneOf = (v, xs) => (xs.includes(v) ? v : null)
+
+const has = (t, pattern) => ({ text: t, kind: 'source_regex', params: { pattern } })
+const lacks = (t, pattern) => ({ text: t, kind: 'source_regex', params: { pattern, absent: true } })
+const atLeast = (t, pattern, min) => ({ text: t, kind: 'source_count', params: { pattern, min } })
+
+/** A tabular-like environment's column spec (nested braces one level deep, p{2cm}). */
+const SPEC = String.raw`\\begin\{(?:tabular\*?|tabularx|longtable|xltabular)\}(?:\[[^\]]*\])?(?:\{[^{}]*\})?\{(?:[^{}]|\{[^{}]*\})*`
+const HRULES = String.raw`\\hline|\\toprule|\\midrule|\\bottomrule|\\cline`
+
+/** caption + label slots, shared by tables and figures */
+function captioned(f, d) {
+  if (yes(f.caption)) {
+    d.hints.push('a real \\caption inside the float (or inside the longtable), not text styled to look like one')
+    d.region.push(has('has a \\caption', String.raw`\\caption\b`))
+  }
+  const label = text(f.label)
+  if (label) d.region.push({ text: `has \\label{${label}}`, kind: 'source_contains', params: { text: `\\label{${label}}` } })
+}
+
+const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hints: [], region: [], project: [] })
+
+/** @type {Record<string, FeatureDef>} */
+export const FEATURES = {
+  table: {
+    slots:
+      'rows (data rows, header not counted), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), caption (true), label',
+    derive(f) {
+      const d = empty()
+      const rows = int(f.rows)
+      const cols = int(f.cols)
+      if (rows || cols) d.region.push({ text: `a ${rows ?? '?'}×${cols ?? '?'} table`, kind: 'table_dims', params: { ...(rows ? { rows } : {}), ...(cols ? { cols } : {}), any: true } })
+      if (yes(f.multipage)) {
+        d.packages.push(['longtable', ''])
+        d.hints.push('a multipage table is a longtable (never inside a table float); its caption goes in the longtable, its header before \\endfirsthead and \\endhead')
+        d.region.push(has('a page-breaking table', String.raw`\\begin\{(?:longtable|xltabular|supertabular|longtblr)\}`))
+        if (yes(f.repeatHeader)) d.region.push(has('the header repeats on every page', String.raw`\\endhead`))
+      }
+      if (yes(f.rowColors)) {
+        d.packages.push(['xcolor', 'table'])
+        d.hints.push('alternating row colours with \\rowcolors{<first row>}{<colour 1>}{<colour 2>} (xcolor with the table option)')
+        d.region.push(has('rows are coloured', String.raw`\\rowcolors|\\rowcolor`))
+      }
+      if (yes(f.mergedCells)) {
+        d.packages.push(['multirow', ''])
+        d.hints.push('merged cells with \\multicolumn{n}{spec}{text} across columns and \\multirow{n}{*}{text} down rows')
+        d.region.push(has('has merged cells', String.raw`\\multicolumn|\\multirow`))
+      }
+      if (f.verticalRules === true || f.verticalRules === 'true') d.region.push(has('has vertical rules', `${SPEC}\\|`))
+      if (f.verticalRules === false || f.verticalRules === 'false') {
+        d.region.push({ ...has('no vertical rules', `${SPEC}\\|`), params: { pattern: `${SPEC}\\|`, absent: true } })
+      }
+      const h = oneOf(f.horizontalRules, ['none', 'all', 'booktabs'])
+      if (h === 'booktabs') {
+        d.packages.push(['booktabs', ''])
+        d.hints.push('booktabs rules: \\toprule, \\midrule, \\bottomrule, no \\hline and no vertical rules')
+        d.region.push(has('booktabs rules', String.raw`\\toprule`))
+      }
+      if (h === 'none') d.region.push(lacks('no horizontal rules', HRULES))
+      if (h === 'all') d.region.push(has('horizontal rules', String.raw`\\hline`))
+      captioned(f, d)
+      return d
+    },
+  },
+
+  figure: {
+    slots: 'images (how many), layout ("single"|"side-by-side"|"grid"), subCaptions (true), caption (true), label',
+    derive(f) {
+      const d = empty()
+      const images = int(f.images)
+      if (images) {
+        d.packages.push(['graphicx', ''])
+        d.hints.push(
+          'every image is a real \\includegraphics; when the project has no image file for it use example-image-a, example-image-b, example-image-c (shipped with TeX Live), never a box, rule or drawing as a stand-in'
+        )
+        d.region.push(atLeast(`${images} image(s)`, String.raw`\\includegraphics`, images))
+      }
+      const layout = oneOf(f.layout, ['single', 'side-by-side', 'grid'])
+      if (layout && layout !== 'single') {
+        if (yes(f.subCaptions)) {
+          d.packages.push(['subcaption', ''])
+          d.hints.push('images with their own captions are subfigure environments (subcaption), each with \\includegraphics and \\caption, inside one figure')
+          d.region.push(has('sub-figures with captions', String.raw`\\begin\{subfigure\}|\\subcaptionbox`))
+        } else d.hints.push('images side by side in one figure: minipages or \\includegraphics separated by \\hfill, widths summing below \\linewidth')
+      }
+      captioned(f, d)
+      return d
+    },
+  },
+
+  'page-style': {
+    slots:
+      'header, footer (same on every page), oddHeader, evenHeader, oddFooter, evenFooter: the text as it must read in the PDF, only when the request gives it literally (leave out text LaTeX generates, such as section names or page numbers)',
+    derive(f) {
+      const d = empty()
+      const parts = {
+        header: [null, 'head'],
+        footer: [null, 'foot'],
+        oddHeader: ['odd', 'head'],
+        evenHeader: ['even', 'head'],
+        oddFooter: ['odd', 'foot'],
+        evenFooter: ['even', 'foot'],
+      }
+      const given = Object.entries(parts).filter(([k]) => text(f[k]))
+      if (!given.length) return d
+      d.packages.push(['fancyhdr', ''])
+      d.hints.push('headers and footers with fancyhdr: \\pagestyle{fancy}, \\fancyhf{}, then \\fancyhead[..]{..} / \\fancyfoot[..]{..} with positions L, C, R')
+      d.project.push(has('fancyhdr page style', String.raw`\\pagestyle\{fancy\}`))
+      if (given.some(([, [parity]]) => parity)) {
+        d.classOptions.push('twoside')
+        d.hints.push('different odd/even pages use the selectors O and E (\\fancyhead[LE,RO]{..}); code adds the twoside class option they need')
+      }
+      for (const [k, [parity]] of given) {
+        const t = text(f[k])
+        d.project.push({ text: `"${t}" in the ${k}`, kind: 'pdf_text_on_page', params: { text: t, ...(parity ? { parity } : {}) } })
+      }
+      return d
+    },
+  },
+
+  list: {
+    slots: 'kind ("itemize"|"enumerate"|"description"), depth (nesting levels), labelStyle (custom labels, true)',
+    derive(f) {
+      const d = empty()
+      const kind = oneOf(f.kind, ['itemize', 'enumerate', 'description'])
+      const depth = int(f.depth)
+      if (kind) d.region.push({ text: `${kind} list${depth ? ` nested ${depth} levels` : ''}`, kind: 'env_count', params: { name: kind, min: depth ?? 1 } })
+      if (depth && depth > 1) d.hints.push('nested lists are list environments inside \\item, one level per environment')
+      if (yes(f.labelStyle)) {
+        d.packages.push(['enumitem', ''])
+        d.hints.push('custom item labels with enumitem: \\begin{enumerate}[label=...]')
+      }
+      return d
+    },
+  },
+
+  'text-style': {
+    slots: 'fontFamily (a font the request names), color (true when text is coloured)',
+    derive(f) {
+      const d = empty()
+      const family = text(f.fontFamily)
+      if (family) {
+        d.hints.push(
+          'fonts under pdflatex come from packages: Times → newtxtext,newtxmath; Helvetica/Arial → helvet with \\renewcommand{\\familydefault}{\\sfdefault}; Palatino → newpxtext; Calibri → carlito. \\setmainfont (fontspec) only under xelatex/lualatex'
+        )
+        d.project.push({ text: `uses the ${family} font`, kind: 'pdf_font', params: { family } })
+      }
+      if (yes(f.color)) {
+        d.packages.push(['xcolor', ''])
+        d.hints.push('coloured text with xcolor: \\textcolor{name}{..}, \\definecolor for custom colours')
+      }
+      return d
+    },
+  },
+
+  math: {
+    slots: 'numbered (true), aligned (multi-line, true)',
+    derive(f) {
+      const d = empty()
+      d.packages.push(['amsmath', ''])
+      d.region.push(atLeast('has displayed math', String.raw`\\begin\{(?:equation|align|gather|multline)\*?\}|\\\[`, 1))
+      if (yes(f.aligned)) {
+        d.hints.push('aligned multi-line equations with align (amsmath), & at the alignment point')
+        d.region.push(has('aligned equations', String.raw`\\begin\{(?:align|aligned|alignat)\*?\}`))
+      }
+      if (yes(f.numbered)) d.hints.push('numbered equations: equation/align (not the starred forms), \\label{eq:..}, referenced with \\eqref')
+      return d
+    },
+  },
+
+  'front-matter': {
+    slots: 'title, abstract, toc, listOfFigures, listOfTables (true for each the request asks for)',
+    derive(f) {
+      const d = empty()
+      const want = [
+        ['title', 'a title', String.raw`\\maketitle|\\begin\{titlepage\}`],
+        ['abstract', 'an abstract', String.raw`\\begin\{abstract\}`],
+        ['toc', 'a table of contents', String.raw`\\tableofcontents`],
+        ['listOfFigures', 'a list of figures', String.raw`\\listoffigures`],
+        ['listOfTables', 'a list of tables', String.raw`\\listoftables`],
+      ]
+      for (const [slot, what, pattern] of want) if (yes(f[slot])) d.project.push(has(`has ${what}`, pattern))
+      return d
+    },
+  },
+}
+
+/** The planner prompt's description of the vocabulary. */
+export function featuresPrompt() {
+  return `Features ("features" on an order): when the region builds one of these, describe it with the slots the request fixes; omit a slot the request does not fix (never guess one). Code derives the packages, the LaTeX construct to use and the checks from the slots: do not repeat them as tasks or checks.
+${Object.entries(FEATURES)
+  .map(([kind, def]) => `- {"kind": "${kind}", ...}: ${def.slots}`)
+  .join('\n')}`
+}
+
+/**
+ * Apply the features of the bound orders to a plan: region checks and hints
+ * on each order, project checks and HTN tasks (use-package,
+ * use-class-option) on the plan, package options merged. Mutates both.
+ *
+ * @param {{tasks: string[][], checks: any[], packageOptions: Record<string, string>}} plan
+ * @param {Array<{id: string, checks: any[], features?: any[], hints?: string[]}>} orders
+ */
+export function applyFeatures(plan, orders) {
+  const tasks = []
+  const seen = new Set()
+  const task = (...t) => {
+    const k = t.join(' ')
+    if (!seen.has(k)) {
+      seen.add(k)
+      tasks.push(t)
+    }
+  }
+  for (const o of orders) {
+    o.hints = []
+    for (const raw of o.features ?? []) {
+      const def = raw && typeof raw === 'object' ? FEATURES[raw.kind] : null
+      if (!def) continue
+      const d = def.derive(raw)
+      o.checks.push(...d.region)
+      plan.checks.push(...d.project)
+      for (const h of d.hints) if (!o.hints.includes(h)) o.hints.push(h)
+      for (const [name, options] of d.packages) {
+        if (options) {
+          const have = (plan.packageOptions[name] ?? '').split(',').map(s => s.trim()).filter(Boolean)
+          plan.packageOptions[name] = [...new Set([...have, ...options.split(',')])].join(',')
+        }
+        task('use-package', name)
+      }
+      for (const opt of d.classOptions) task('use-class-option', opt)
+    }
+  }
+  // packages and class options first, so the executor's text finds them
+  plan.tasks = [...tasks, ...plan.tasks]
+}
+
+/**
+ * The order's features as the executor sees them: the slots, and how to
+ * build them.
+ *
+ * @param {{features?: any[], hints?: string[]}} o
+ */
+export function renderFeatures(o) {
+  const shown = (o.features ?? []).filter(f => f && FEATURES[f.kind])
+  if (!shown.length) return ''
+  const slots = f =>
+    Object.entries(f)
+      .filter(([k, v]) => k !== 'kind' && v != null && v !== false && v !== '')
+      .map(([k, v]) => (v === true ? k : `${k}: ${JSON.stringify(v)}`))
+      .join(', ')
+  return [
+    `Features (required):\n${shown.map(f => `- ${f.kind}: ${slots(f)}`).join('\n')}`,
+    o.hints?.length ? `How to build them:\n${o.hints.map(h => `- ${h}`).join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}

@@ -14,6 +14,7 @@ import {
   syncRegions,
 } from '../tools/scope.js'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
+import { renderFeatures } from './features.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { createFile } from '../tools/create_file.js'
 import { deleteFile } from '../tools/delete_file.js'
@@ -24,6 +25,7 @@ import {
   createBibliography,
   errorSnippets,
   insertBibEntry,
+  insertClassOption,
   insertPackage,
   missingPackages,
   strayPackageLines,
@@ -56,6 +58,9 @@ export const OrdersSchema = z.object({
         anchor: z.string(),
         intent: z.string(),
         checks: z.array(CheckItemSchema).default([]),
+        // typed document features (planner/features.js); lenient: a bad one
+        // is ignored there, it never rejects the plan
+        features: z.array(z.record(z.string(), z.any())).default([]),
       })
     )
     .default([]),
@@ -84,6 +89,7 @@ export const REGION_KINDS = new Set([
   'table_dims',
   'env_count',
   'paragraph_count',
+  'source_count',
 ])
 
 /**
@@ -100,13 +106,14 @@ Orders ("orders"):
 - Use the smallest anchor that contains the change; never an anchor inside another order's region.
 - ${strategy.prompt.implied}
 - "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Do not draft the LaTeX or the prose yourself: the executor writes it and sees the request. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which request items go where.
-- "checks": the contract for THIS REGION's new text, shown verbatim to the executor and evaluated on the region text only: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Only facts the request fixes; never invent exact wording the user did not give. Something that must NOT appear sets "absent": true. Each check has a short "text".
+${strategy.prompt.features ? `- ${strategy.prompt.features}
+` : ''}- "checks": the contract for THIS REGION's new text, shown verbatim to the executor and evaluated on the region text only: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Only facts the request fixes; never invent exact wording the user did not give. Something that must NOT appear sets "absent": true. Each check has a short "text".
 
 ${strategy.prompt.tasks}
 
 Project-level "checks" (whole project and PDF): package_loaded {name}, compile_clean {}, refs_resolved {}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of overflow, image_overflow, stranded_heading, lines_before_heading, float_after_reference, overfull_box, missing_file, undefined_reference, empty_page. compile_clean is always added. pdf_text_on_page / pdf_text_position only for text written literally in the source (a title, wording the user gave), never text LaTeX generates (numbering such as "Appendix A" or "Figure 1", page numbers).
 
-Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "checks": [{"text": "...", "kind": "...", "params": {}}]}], "tasks": []${extra}, "checks": [...], "reason": "one sentence"}`
+Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", ${strategy.prompt.features ? '"features": [{"kind": "...", ...}], ' : ''}"checks": [{"text": "...", "kind": "...", "params": {}}]}], "tasks": []${extra}, "checks": [...], "reason": "one sentence"}`
 }
 
 const FILL_SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and satisfies every line of its contract. Keep everything in the region that the intent does not ask to change exactly as it is. Do not change anything that is not in an order. Write valid LaTeX for the document's engine and loaded packages.
@@ -145,7 +152,9 @@ export function renderCheck(c) {
     case 'source_regex':
       return `${p.absent ? 'must NOT match' : 'must match'} the JavaScript regular expression /${p.pattern}/${p.flags ?? ''}`
     case 'table_dims':
-      return `its ${p.index ? `table #${p.index}` : 'table'} must have ${p.rows} data rows (one header row allowed on top) and ${p.cols} columns`
+      return `${p.any ? 'one of its tables' : `its ${p.index ? `table #${p.index}` : 'table'}`} must have ${p.rows ?? 'any number of'} data rows (one header row allowed on top) and ${p.cols ?? 'any number of'} columns`
+    case 'source_count':
+      return `must match the JavaScript regular expression /${p.pattern}/ ${range()} time(s)`
     case 'env_count':
       return `must contain ${range()} \\begin{${p.name}} environment(s)`
     case 'paragraph_count':
@@ -241,7 +250,7 @@ export async function planOrders({ strategy, model, request, files, selection, f
 }
 
 /**
- * @typedef {{id: string, path: string, anchor: string, intent: string, checks: any[], region: import('../tools/scope.js').Region, isNew: boolean}} BoundOrder
+ * @typedef {{id: string, path: string, anchor: string, intent: string, checks: any[], features: any[], hints?: string[], region: import('../tools/scope.js').Region, isNew: boolean}} BoundOrder
  */
 
 /**
@@ -280,6 +289,7 @@ export function bindOrders(plan, files) {
     if (outer) {
       outer.intent += `\nAlso, in its part ${o.anchor}: ${o.intent}`
       outer.checks.push(...o.checks)
+      outer.features = [...(outer.features ?? []), ...(o.features ?? [])]
     } else kept.push(o)
   }
   // A region check on \documentclass / \begin{document} / \end{document}
@@ -454,6 +464,7 @@ const orderBlock = (o, withText) =>
   [
     `<order id="${o.id}" path="${o.path}" anchor="${o.isNew ? 'new file' : o.region.anchor}">`,
     `Intent: ${o.intent}`,
+    renderFeatures(o),
     o.checks.length ? `Contract (checked on this region's new text):\n${o.checks.map(c => `- ${renderCheck(c)}`).join('\n')}` : '',
     o.isNew
       ? 'Current text: (new file, empty)'
@@ -530,8 +541,10 @@ export function codeSteps(primitives, plan) {
     .filter(p => p.name === 'insert-package')
     .map(p => (plan.packageOptions[p.args[0]] ? `${p.args[0]} [${plan.packageOptions[p.args[0]]}]` : p.args[0]))
   const keys = primitives.filter(p => p.name === 'insert-bib-entry' || p.name === 'create-bibliography').map(p => p.args[0])
+  const options = primitives.filter(p => p.name === 'insert-class-option').map(p => p.args[0])
   const lines = [
     packages.length && `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`,
+    options.length && `- adds the class option(s) ${options.join(', ')} to \\documentclass.`,
     keys.length && `- adds the bibliography entries for ${keys.join(', ')} (creating the bibliography if there is none). Cite them; do not write these entries or another bibliography.`,
     primitives.some(p => p.name === 'ensure-dependencies') && '- loads any other package your new text needs: never write \\usepackage outside the preamble.',
   ].filter(Boolean)
@@ -758,6 +771,10 @@ export async function executePlan(p) {
       ops.push({ step: step(pr), result: await usePackage(name, plan.packageOptions[name] ?? '') })
     } else if (pr.name === 'insert-bib-entry' || pr.name === 'create-bibliography') {
       ops.push({ step: step(pr), result: await addBibEntry(pr.args[0], pr.name === 'create-bibliography') })
+    } else if (pr.name === 'insert-class-option') {
+      const root = rootPath()
+      const edit = root ? insertClassOption((await live(root)) ?? '', pr.args[0]) : null
+      ops.push({ step: step(pr), result: !root ? 'no root file' : edit ? await applyEdit(root, edit) : 'already set' })
     } else if (pr.name === 'update-references') {
       const [from, to] = pr.args
       let n = 0
@@ -877,7 +894,7 @@ export async function executePlan(p) {
     `Changed ${toFill.length - unwritten.size} region(s):`,
     ...toFill.filter(o => !unwritten.has(o.id)).map(o => `- ${o.path} ${o.region.anchor}: ${o.intent.split('\n')[0]}`),
     ...[...unwritten].map(([id, why]) => `- NOT changed: ${toFill.find(o => o.id === id)?.region.anchor ?? id} (${why})`),
-    ...ops.filter(o => !/^(ensure-dependencies .*: nothing missing|.*: already (available|present))$/.test(`${o.step}: ${o.result}`)).map(o => `- ${o.step}: ${o.result}`),
+    ...ops.filter(o => !/^(ensure-dependencies .*: nothing missing|.*: already (available|present|set))$/.test(`${o.step}: ${o.result}`)).map(o => `- ${o.step}: ${o.result}`),
     ...allExtras.filter(e => e.applied).map(e => `- ${e.path} ${e.anchor}: also changed to fix the build`),
     '',
     ...(reverted ? ['', 'A repair that made things worse was undone.'] : []),
