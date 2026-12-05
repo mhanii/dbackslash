@@ -21,6 +21,7 @@ export const CHECK_KINDS = /** @type {const} */ ([
   'pdf_font',
   'pdf_text_position',
   'pdf_no_issue',
+  'paragraph_count',
 ])
 
 export const CheckSchema = z.object({

@@ -268,6 +268,17 @@ export const AGENT_REGISTRY = {
     planner: 'scoped',
   },
 
+  'bench-htn': {
+    name: 'bench-htn',
+    description:
+      'Benchmark work orders: the planner writes per-region orders with exact checks, one executor call fills them, code applies/compiles/checks and repairs only failures. Falls back to bench-refine tools if the plan does not fit.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    planner: 'htn',
+  },
+
   'bench-req': {
     name: 'bench-req',
     description:

@@ -216,7 +216,11 @@ export async function run(runId, input, startedAt, opts = {}) {
     const maxSteps = opts.maxSteps ?? agent.maxSteps ?? 20
     let finalText = ''
 
-    for (let i = 0; i < maxSteps; i++) {
+    // Work-order plans (htn) execute without the agent loop.
+    const direct = plan?.execute ? await plan.execute() : null
+    if (direct) finalText = direct.text
+
+    for (let i = 0; !direct && i < maxSteps; i++) {
       if (signal.aborted) break
       if (plan) {
         const text = await plan.stepText()

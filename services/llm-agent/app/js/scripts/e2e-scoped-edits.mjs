@@ -211,7 +211,8 @@ async function main() {
           Object.entries(scenario.checks).map(([name, fn]) => [name, !!fn(main)])
         )
         const summary = out.steps.find(s => s.name === 'planner.summary')?.metadata ?? {}
-        const llmSteps = out.steps.filter(s => s.name === 'llm-call').length
+        // every step that spent tokens is one LLM call (agent loop or planner)
+        const llmSteps = out.steps.filter(s => (s.metadata?.inputTokens ?? 0) > 0).length
         const costUsd = out.steps.reduce((a, s) => a + (s.metadata?.costUsd ?? 0), 0)
         const row = {
           scenario: scenario.id,

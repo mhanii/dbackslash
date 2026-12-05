@@ -72,7 +72,7 @@ export async function editFile({ path, oldText, newText }, ctx) {
  * @param {number} [pos]
  * @returns {Promise<string>}
  */
-async function sendEdit(path, docId, oldText, newText, ctx, pos) {
+export async function sendEdit(path, docId, oldText, newText, ctx, pos) {
   const res = await fetch(
     `${docUpdaterUrl()}/project/${ctx.projectId}/doc/${docId}/agent-replace`,
     {

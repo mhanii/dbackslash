@@ -7,6 +7,7 @@ import { leaves } from '../requirements/schema.js'
 import { resolveConflicts } from '../requirements/conflicts.js'
 import { runChecks } from '../requirements/checkers.js'
 import { buildCheckEnv } from '../requirements/env.js'
+import { bindOrders, executeOrders, planOrders } from './orders.js'
 
 /**
  * Glue between the planner and the agent loop (AgentManager.run), see
@@ -15,12 +16,15 @@ import { buildCheckEnv } from '../requirements/env.js'
  * separately:
  *   scoped  plan-scoped tools (allowed regions, tool grant, request_scope)
  *   req     requirement tree with hard, symbolically checked leaves
- *   htn     both (the HTN decomposition builds on them)
+ *   htn     work orders (planner/orders.js): the planner writes what to do
+ *           in each region plus its checks, a one-call executor rewrites
+ *           the regions, checks and repairs run without the agent loop.
+ *           Falls back to scoped + req when the plan does not fit.
  */
 export const PLANNER_MODES = {
   scoped: { scope: true, requirements: false },
   req: { scope: false, requirements: true },
-  htn: { scope: true, requirements: true },
+  htn: { scope: true, requirements: true, orders: true },
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
@@ -113,6 +117,11 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
   const allowed = agent.allowedTools
   /** @type {string[]} */
   const unknown = []
+
+  if (mode.orders) {
+    const direct = await prepareOrders({ input, ctx, model, temperature, signal, charge, generate, checkEnv, files })
+    if (direct) return direct
+  }
 
   // ── Scope ────────────────────────────────────────────────────────────────
   /** @type {import('../tools/scope.js').Scope | undefined} */
@@ -246,5 +255,70 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
         conflictsAsked: questions.length,
       }
     },
+  }
+}
+
+/**
+ * htn mode: plan work orders and execute them without the agent loop.
+ * Returns null (caller falls back) when the plan needs new files, names no
+ * region, or cannot be parsed.
+ */
+async function prepareOrders({ input, ctx, model, temperature, signal, charge, generate, checkEnv, files }) {
+  const request = input.userMessage
+  const selection = input.selection
+    ? {
+        path: ctx.context?.files?.find(f => 'docId' in f && f.docId === input.selection?.docId)?.path,
+        fromLine: (input.selection.fromLine ?? 0) + 1,
+        toLine: (input.selection.toLine ?? 0) + 1,
+      }
+    : null
+  let plan
+  let bound
+  // An order on an anchor that does not exist would silently drop part of
+  // the change: give the planner one chance to correct it.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const feedback = bound?.unknown.length
+      ? `Your previous plan used anchors that do not exist: ${bound.unknown.join(', ')}. Use only anchor ids from the listing (or "new" for a new file).`
+      : undefined
+    try {
+      const res = await planOrders({ model, request, files, selection, feedback, temperature, abortSignal: signal, generate })
+      plan = res.value
+      await charge('planner.orders', res, { plan, attempt })
+    } catch (err) {
+      await charge('planner.orders', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { error: err.message })
+      return null
+    }
+    bound = bindOrders(plan, files)
+    if (bound.unknown.length === 0) break
+  }
+  const { scope, orders, unknown } = bound
+  if (orders.length === 0 && plan.deleteFiles.length === 0 && plan.moveFiles.length === 0) return null
+  ctx.scope = scope
+  const projectChecks = plan.checks.some(c => c.kind === 'compile_clean')
+    ? plan.checks
+    : [...plan.checks, { kind: 'compile_clean', params: {}, text: 'compiles without errors' }]
+  let outcome = null
+  return {
+    grant: () => [],
+    stepText: async () => '',
+    onStop: async () => null,
+    execute: async () => {
+      outcome = await executeOrders({
+        ctx, model, request, plan, orders, projectChecks, scope, files, temperature,
+        abortSignal: signal, generate, charge, checkEnv,
+      })
+      return outcome
+    },
+    summary: async () => ({
+      executor: 'orders',
+      plannedRegions: orders.length,
+      unknownAnchors: unknown,
+      requirements: outcome?.results.length ?? 0,
+      requirementsPassed: outcome ? outcome.results.filter(r => r.pass).length : null,
+      checkRounds: outcome ? outcome.repairs + 1 : 0,
+      repairs: outcome?.repairs ?? 0,
+      extraRegions: outcome?.extras ?? [],
+      fileOps: outcome?.fileOps ?? [],
+    }),
   }
 }

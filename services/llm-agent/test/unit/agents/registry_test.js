@@ -14,6 +14,7 @@ describe('agents/registry', function () {
       expect(Object.keys(AGENT_REGISTRY).sort()).to.deep.equal([
         'bench-base',
         'bench-cot',
+        'bench-htn',
         'bench-multi',
         'bench-rag',
         'bench-rag-refine',

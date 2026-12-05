@@ -89,6 +89,18 @@ const TASKS = [
       '6. In the first sentence of the Methods section, cite kalman1960.',
       'Do not change anything else.',
     ].join('\n'),
+    // gold checks, same for every agent
+    gold: {
+      booktabs: d => /\\usepackage(\[[^\]]*\])?\{[^}]*booktabs/.test(d),
+      rules: d => ['toprule', 'midrule', 'bottomrule'].every(r => d.includes(`\\${r}`)),
+      'no hline': d => !d.includes('\\hline'),
+      'placement [t]': d => /\\begin\{table\}\[t\]/.test(d),
+      caption: d => d.includes('\\caption{Localisation error (m) and runtime (ms) per method.}'),
+      'bold headers': d => (d.match(/\\textbf\{/g) ?? []).length >= 3,
+      'conclusion 1.2 m': d => /\\section\{Conclusion\}[\s\S]*1\.2[\s\S]*\\begin\{thebibliography\}/.test(d),
+      'cite in methods': d => /\\section\{Methods\}\s*\n[^\n]*\\cite\{kalman1960\}/.test(d),
+      'intro untouched': d => d.includes('Previous work relies on fingerprinting, which needs an expensive site survey. Our approach removes the survey step.'),
+    },
   },
   {
     id: 'broad-looks',
@@ -146,8 +158,11 @@ async function main() {
           agent: agentName,
           rep,
           wallMs,
-          llmSteps: out.steps.filter(s => s.name === 'llm-call').length,
-          plannerCalls: planner.length,
+          // every step that spent tokens is one LLM call (agent loop or planner)
+          llmCalls: out.steps.filter(s => (s.metadata?.inputTokens ?? 0) > 0).length,
+          plannerCalls: planner.filter(s => (s.metadata?.inputTokens ?? 0) > 0).length,
+          gold: task.gold ? Object.values(task.gold).filter(fn => fn(main)).length : null,
+          goldTotal: task.gold ? Object.keys(task.gold).length : null,
           inputTokens: out.totals.inputTokens,
           outputTokens: out.totals.outputTokens,
           costUsd: Number(out.steps.reduce((a, s) => a + (s.metadata?.costUsd ?? 0), 0).toFixed(5)),
@@ -166,7 +181,7 @@ async function main() {
         fs.writeFileSync(path.join(outDir, `${task.id}-${agentName}-r${rep}.tex`), main)
         rows.push(row)
         console.log(
-          `${task.id.padEnd(14)} ${agentName.padEnd(8)} ${Math.round(wallMs / 1000)}s steps=${row.llmSteps}+${row.plannerCalls}p in=${row.inputTokens} $=${row.costUsd} pages=${row.pages} issues=${row.layoutIssues} changed=${Math.round(row.changedShare * 100)}% req=${row.requirementsPassed ?? '-'}/${row.requirements ?? '-'} rounds=${row.checkRounds ?? '-'}`
+          `${task.id.padEnd(14)} ${agentName.padEnd(8)} ${Math.round(wallMs / 1000)}s calls=${row.llmCalls} (planner ${row.plannerCalls}) gold=${row.gold ?? '-'}/${row.goldTotal ?? '-'} in=${row.inputTokens} $=${row.costUsd} pages=${row.pages} issues=${row.layoutIssues} changed=${Math.round(row.changedShare * 100)}% req=${row.requirementsPassed ?? '-'}/${row.requirements ?? '-'} rounds=${row.checkRounds ?? '-'}`
         )
       }
     }

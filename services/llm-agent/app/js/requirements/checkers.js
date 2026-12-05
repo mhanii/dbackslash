@@ -1,6 +1,6 @@
 // @ts-check
 
-import { resolveAnchor } from '../latex/structure.js'
+import { listAnchors, resolveAnchor } from '../latex/structure.js'
 import { analyzePdf } from '../pdf/facts.js'
 
 /**
@@ -114,6 +114,16 @@ export const CHECKERS = {
     const min = params.min ?? (params.equals ?? 1)
     const max = params.max ?? params.equals ?? Infinity
     return { pass: n >= min && n <= max, evidence: `${n} ${params.name} environment(s), expected ${min}..${max === Infinity ? '∞' : max}` }
+  },
+
+  // Text paragraphs (latex/structure.js par:k) in a file or anchor.
+  async paragraph_count(params, env) {
+    const { text, where } = sourceText(params, env)
+    if (text == null) return { pass: false, evidence: `${where} not found` }
+    const n = listAnchors(text).filter(a => a.kind === 'paragraph').length
+    const min = params.min ?? params.equals ?? 0
+    const max = params.max ?? params.equals ?? Infinity
+    return { pass: n >= min && n <= max, evidence: `${n} paragraph(s) in ${where}, expected ${min}..${max === Infinity ? '∞' : max}` }
   },
 
   async table_dims(params, env) {
