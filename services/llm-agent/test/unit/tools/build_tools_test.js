@@ -38,6 +38,7 @@ describe('tools/index buildTools', function () {
       'get_pdf_page',
       'list_skills',
       'read_skill',
+      'pdf_facts',
       'list_anchors',
       'request_scope',
       'ask_question',

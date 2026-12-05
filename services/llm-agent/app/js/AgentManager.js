@@ -365,18 +365,32 @@ export async function run(runId, input, startedAt, opts = {}) {
       // tool's call/result pair has been persisted into the run trace.
       if (runCtx.pendingQuestion) break
 
-      if (!(result.toolCalls?.length > 0)) break
+      if (!(result.toolCalls?.length > 0)) {
+        // Planned agents with requirement checks: the model's "done" is
+        // verified symbolically; failing requirements come back as feedback.
+        const feedback = plan ? await plan.onStop() : null
+        if (!feedback) break
+        await cm.add({
+          kind: 'user_message',
+          role: 'user',
+          source: { kind: 'planner', ref: 'requirement_check' },
+          content: feedback,
+          addedBy: 'planner',
+          meta: { stepIndex: i },
+        })
+      }
     }
 
-    if (plan) {
-      const now = new Date()
+    if (plan && !signal.aborted) {
+      const summaryStart = new Date()
+      const summary = await plan.summary()
       await appendStep(runId, {
         name: 'planner.summary',
-        startedAt: now,
-        finishedAt: now,
+        startedAt: summaryStart,
+        finishedAt: new Date(),
         input: {},
-        output: plan.summary(),
-        metadata: { ...plan.summary() },
+        output: summary,
+        metadata: { ...summary },
       })
     }
 

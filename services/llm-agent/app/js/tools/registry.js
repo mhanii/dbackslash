@@ -22,6 +22,7 @@ import { searchDocs } from './search_docs.js'
 import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js'
 import { requestScope } from './request_scope.js'
 import { listAnchorsTool } from './scope.js'
+import { pdfFacts } from './pdf_facts.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -282,6 +283,21 @@ export const TOOL_REGISTRY = {
         .describe('Number of manual sections to return (default 5, max 10).'),
     }),
     execute: searchDocs,
+  },
+
+  pdf_facts: {
+    description: loadPrompt('pdf_facts'),
+    usagePrompt:
+      'Compile and get deterministic layout facts about the PDF (overflow, stranded headings, float placement, page count, fonts), for one page or the whole document.',
+    inputSchema: z.object({
+      page: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('1-indexed page; omit for the whole document'),
+    }),
+    execute: pdfFacts,
   },
 
   list_anchors: {

@@ -5,6 +5,7 @@ import Path from 'node:path'
 import crypto from 'node:crypto'
 import { callbackify, promisify } from 'node:util'
 import { execFile, spawn as spawnProcess } from 'node:child_process'
+import { parsePdfXml } from './PdfXml.js'
 
 const execFilePromise = promisify(execFile)
 import Settings from '@overleaf/settings'
@@ -956,6 +957,45 @@ async function getOutputLog(projectId, userId) {
   }
 }
 
+/**
+ * Text layout of the last compiled PDF, for symbolic requirement checks in the
+ * llm-agent (doc/htn-llm-research.md): per-page text spans with their font and
+ * position (pdftohtml -xml), plus the font names pdffonts reports. Returns null
+ * when there is no PDF.
+ */
+async function getPdfText(projectId, userId) {
+  const pdfPath = await findPdfPath(projectId, userId)
+  if (!pdfPath) return null
+  // Without -i, pdftohtml also writes the embedded images next to the XML (we
+  // only want their positions), so work in a throwaway directory.
+  const tmpDir = await fsPromises.mkdtemp(Path.join(os.tmpdir(), 'pdf-text-'))
+  const prefix = Path.join(tmpDir, 'out')
+  try {
+    await execFilePromise(
+      'pdftohtml',
+      ['-xml', '-q', '-nodrm', '-hidden', pdfPath, prefix],
+      { timeout: 30000 }
+    )
+    const xml = await fsPromises.readFile(`${prefix}.xml`, 'utf8')
+    let fontNames = []
+    try {
+      const { stdout } = await execFilePromise('pdffonts', [pdfPath], {
+        timeout: 10000,
+      })
+      fontNames = stdout
+        .split('\n')
+        .slice(2)
+        .map(line => line.trim().split(/\s+/)[0])
+        .filter(Boolean)
+    } catch {
+      // font list is best-effort
+    }
+    return { ...parsePdfXml(xml), fontNames }
+  } finally {
+    await fsPromises.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 async function getPdfPage(projectId, userId, page) {
   const pdfPath = await findPdfPath(projectId, userId)
   if (!pdfPath) return null
@@ -1030,6 +1070,7 @@ export default {
     wordcount,
     getPdfInfo,
     getPdfPage,
+    getPdfText,
     getOutputLog,
   },
 }

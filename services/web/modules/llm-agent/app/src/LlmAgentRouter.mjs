@@ -101,6 +101,11 @@ export default {
       LlmAgentController.agentPdfPage
     )
     webRouter.get(
+      '/internal/project/:project_id/agent/pdf-text',
+      requirePrivateApiAuth(),
+      LlmAgentController.agentPdfText
+    )
+    webRouter.get(
       '/internal/project/:project_id/agent/syntax-check',
       requirePrivateApiAuth(),
       LlmAgentController.agentSyntaxCheck

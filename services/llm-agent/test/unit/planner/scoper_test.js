@@ -89,3 +89,50 @@ describe('planner', function () {
     expect(ctx.scope.regions[0].anchor).to.equal('file')
   })
 })
+
+describe('planner requirement loop', function () {
+  afterEach(restoreFetch)
+
+  it('feeds failing checks back, stops once they pass, and reports a summary', async function () {
+    stubFetch(async () => fakeResponse(200, { lines: DOC.split('\n') }))
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+    let source = DOC
+    const generate = fakeGenerate(
+      JSON.stringify({
+        requirements: [
+          { id: 'r1', text: 'booktabs loaded', check: { kind: 'package_loaded', params: { name: 'booktabs' } } },
+          { id: 'r2', text: 'nicer prose' },
+        ],
+      })
+    )
+    const steps = []
+    const plan = await preparePlan({
+      agent: /** @type {any} */ ({ allowedTools: ['read_file', 'edit_file'], planner: 'req' }),
+      input: /** @type {any} */ ({ userMessage: 'use booktabs' }),
+      ctx,
+      model: null,
+      charge: async name => steps.push(name),
+      generate,
+      checkEnv: async () => ({
+        files: { 'main.tex': source },
+        mainPath: 'main.tex',
+        compile: async () => ({ success: true, errors: [], warnings: [], pageCount: 1 }),
+        pdf: async () => null,
+      }),
+    })
+    // @ts-ignore no scope in req mode
+    expect(ctx.scope).to.equal(undefined)
+    expect(plan.grant()).to.deep.equal(['read_file', 'edit_file'])
+    expect(await plan.stepText()).to.include('[r1] booktabs loaded')
+    expect(await plan.stepText()).not.to.include('nicer prose')
+
+    const feedback = await plan.onStop()
+    expect(feedback).to.include('[r1]').and.to.include('not loaded')
+    source = source.replace('\\begin{document}', '\\usepackage{booktabs}\n\\begin{document}')
+    expect(await plan.onStop()).to.equal(null)
+    const summary = await plan.summary()
+    expect(summary).to.include({ requirements: 1, requirementsPassed: 1, checkRounds: 2 })
+    expect(steps).to.deep.equal(['planner.requirements', 'planner.check', 'planner.check'])
+  })
+})

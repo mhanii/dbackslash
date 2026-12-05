@@ -309,6 +309,18 @@ async function pdfPage(req, res, next) {
   }
 }
 
+async function pdfText(req, res, next) {
+  const projectId = req.params.project_id
+  const userId = req.params.user_id ?? null
+  try {
+    const info = await CompileManager.promises.getPdfText(projectId, userId)
+    if (!info) return res.status(404).json({ error: 'no compiled PDF', code: 'NO_PDF' })
+    res.json(info)
+  } catch (err) {
+    next(err)
+  }
+}
+
 async function outputLog(req, res, next) {
   const projectId = req.params.project_id
   const userId = req.params.user_id ?? null
@@ -333,5 +345,6 @@ export default {
   timeSinceLastSuccessfulCompile,
   pdfInfo,
   pdfPage,
+  pdfText,
   outputLog,
 }

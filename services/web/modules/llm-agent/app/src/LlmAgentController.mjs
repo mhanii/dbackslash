@@ -1219,6 +1219,31 @@ async function agentPdfPage(req, res) {
   res.json({ imageBase64: buf.toString('base64'), mimeType: 'image/png' })
 }
 
+// Text layout of the last compiled PDF (positioned spans with fonts, font
+// names) for the agent's symbolic requirement checks. Proxies CLSI pdf-text.
+async function agentPdfText(req, res) {
+  const { project_id: projectId } = req.params
+  const { userId } = req.query
+  if (!userId) {
+    return res.status(400).json({ error: 'userId query param required' })
+  }
+  let clsiRes
+  try {
+    clsiRes = await fetch(clsiUrl(projectId, userId, 'pdf-text'), {
+      signal: AbortSignal.timeout(30_000),
+    })
+  } catch {
+    return res.status(502).json({ error: 'CLSI unreachable' })
+  }
+  if (clsiRes.status === 404) {
+    return res.status(404).json({ error: 'no compiled PDF', code: 'NO_PDF' })
+  }
+  if (!clsiRes.ok) {
+    return res.status(502).json({ error: 'CLSI error' })
+  }
+  res.json(await clsiRes.json())
+}
+
 // Snapshot of the project's file tree (path + docId for text docs, binary
 // flag for the rest) — the same context shape sendMessage builds for a run.
 // Used by the benchmark harness to seed run input and to locate docs to
@@ -1277,6 +1302,7 @@ export default {
   agentMoveFile: expressify(agentMoveFile),
   internalCompile: expressify(internalCompile),
   agentPdfPage: expressify(agentPdfPage),
+  agentPdfText: expressify(agentPdfText),
   agentSyntaxCheck: expressify(agentSyntaxCheck),
   agentCreateProject: expressify(agentCreateProject),
   agentProjectContext: expressify(agentProjectContext),

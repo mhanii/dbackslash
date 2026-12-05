@@ -1,0 +1,95 @@
+// @ts-check
+import { expect } from 'chai'
+import { countColumns, countRows, runChecks } from '../../../app/js/requirements/checkers.js'
+import { leaves, RequirementTreeSchema } from '../../../app/js/requirements/schema.js'
+
+const MAIN = String.raw`\documentclass{article}
+\usepackage[table]{xcolor}
+\usepackage{booktabs, geometry}
+\begin{document}
+\section{Results}
+\begin{tabular}{|c|c|c|}
+\toprule
+A & B & C \\
+\midrule
+1 & 2 & 3 \\
+4 & 5 & 6 \\
+\bottomrule
+\end{tabular}
+\end{document}`
+
+function env(over = {}) {
+  return {
+    files: { 'main.tex': MAIN },
+    mainPath: 'main.tex',
+    compile: async () => ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 2 }),
+    pdf: async () => ({
+      fonts: { 0: { family: 'Crlt', size: 12 } },
+      fontNames: ['XYZABC+Crlt'],
+      pages: [
+        { number: 1, height: 1000, width: 800, spans: [{ top: 50, left: 100, width: 300, height: 12, font: '0', text: 'Quarterly Results' }], images: [] },
+        { number: 2, height: 1000, width: 800, spans: [{ top: 950, left: 100, width: 300, height: 12, font: '0', text: '1 A footnote' }], images: [] },
+      ],
+    }),
+    ...over,
+  }
+}
+
+const leaf = (id, kind, params) => ({ id, text: id, check: { kind, params }, children: [] })
+
+describe('requirements/checkers', function () {
+  it('counts tabular columns and rows', function () {
+    expect(countColumns('|c|c|c|')).to.equal(3)
+    expect(countColumns('l*{2}{c}p{3cm}@{}')).to.equal(4)
+    expect(countRows('\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule')).to.equal(3)
+  })
+
+  it('checks source, packages and tables', async function () {
+    const r = await runChecks(
+      [
+        leaf('pkg', 'package_loaded', { name: 'booktabs' }),
+        leaf('nopkg', 'package_loaded', { name: 'siunitx' }),
+        leaf('dims', 'table_dims', { rows: 2, cols: 3 }),
+        leaf('nohline', 'source_contains', { text: '\\hline', absent: true }),
+        leaf('sec', 'source_regex', { pattern: 'Results', anchor: 'sec:1' }),
+      ],
+      env()
+    )
+    expect(r.map(x => x.pass)).to.deep.equal([true, false, true, true, true])
+  })
+
+  it('checks the PDF: fonts via metric aliases, page, position', async function () {
+    const r = await runChecks(
+      [
+        leaf('font', 'pdf_font', { family: 'Calibri' }),
+        leaf('times', 'pdf_font', { family: 'Times New Roman' }),
+        leaf('fn', 'pdf_text_on_page', { text: 'A footnote', page: 2 }),
+        leaf('top', 'pdf_text_position', { text: 'Quarterly Results', position: 'top' }),
+        leaf('pages', 'pdf_page_count', { equals: 2 }),
+        leaf('clean', 'compile_clean', {}),
+        leaf('layout', 'pdf_no_issue', { issue: 'overflow' }),
+      ],
+      env()
+    )
+    expect(r.map(x => x.pass)).to.deep.equal([true, false, true, true, true, true, true])
+  })
+
+  it('reports a failing check with evidence instead of throwing', async function () {
+    const r = await runChecks(
+      [leaf('bad', 'source_regex', { pattern: '(' })],
+      env()
+    )
+    expect(r[0].pass).to.equal(false)
+    expect(r[0].evidence).to.include('invalid pattern')
+  })
+
+  it('validates trees and keeps only nodes with checks as leaves', function () {
+    const tree = RequirementTreeSchema.parse({
+      requirements: [
+        { id: 'table', text: 'the table', children: [leaf('dims', 'table_dims', { rows: 10, cols: 3 })] },
+        { id: 'tone', text: 'make it more formal' },
+      ],
+    })
+    expect(leaves(tree.requirements).map(l => l.id)).to.deep.equal(['dims'])
+  })
+})

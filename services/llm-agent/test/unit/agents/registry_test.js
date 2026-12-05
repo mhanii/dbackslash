@@ -19,9 +19,11 @@ describe('agents/registry', function () {
         'bench-rag-refine',
         'bench-react',
         'bench-refine',
+        'bench-req',
         'bench-scoped',
         'bench-selfcritique',
         'default',
+        'htn',
         'readonly',
         'scoped',
       ])
@@ -46,7 +48,7 @@ describe('agents/registry', function () {
     })
 
     it('default agent has access to all editing and inspection tools', function () {
-      expect(AGENT_REGISTRY.default.allowedTools).to.have.lengthOf(14)
+      expect(AGENT_REGISTRY.default.allowedTools).to.have.lengthOf(15)
     })
 
     it('readonly agent excludes all mutation tools', function () {
@@ -65,6 +67,7 @@ describe('agents/registry', function () {
         'check_syntax',
         'compile_and_check',
         'get_pdf_page',
+        'pdf_facts',
         'list_skills',
         'read_skill',
         'ask_question',

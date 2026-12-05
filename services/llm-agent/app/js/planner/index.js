@@ -1,19 +1,31 @@
 // @ts-check
 
 import { describeRegions, emptyScope, fetchDocContent, grantRegion, scopeGuard } from '../tools/scope.js'
-import { arbitrateScope, planScope } from './scoper.js'
+import { arbitrateScope, planScope, renderAnchors } from './scoper.js'
+import { extractRequirements } from '../requirements/extract.js'
+import { leaves } from '../requirements/schema.js'
+import { resolveConflicts } from '../requirements/conflicts.js'
+import { runChecks } from '../requirements/checkers.js'
+import { buildCheckEnv } from '../requirements/env.js'
 
 /**
- * Glue between the planner and the agent loop (AgentManager.run). An agent
- * opts in with `planner: 'scoped'` in its registry entry.
- *
- * The planner runs before the loop, sets ctx.scope (allowed regions) and
- * ctx.guard (rejects writes and tools outside the plan), and gives the loop a
- * `plan_step` context item plus the per-iteration tool grant.
+ * Glue between the planner and the agent loop (AgentManager.run), see
+ * doc/htn-llm-research.md. An agent opts in with `planner` in its registry
+ * entry; each mode switches on independent pieces so they can be measured
+ * separately:
+ *   scoped  plan-scoped tools (allowed regions, tool grant, request_scope)
+ *   req     requirement tree with hard, symbolically checked leaves
+ *   htn     both (the HTN decomposition builds on them)
  */
+export const PLANNER_MODES = {
+  scoped: { scope: true, requirements: false },
+  req: { scope: false, requirements: true },
+  htn: { scope: true, requirements: true },
+}
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
 const MAX_FILES = 12
+const MAX_CHECK_ROUNDS = 3
 const WRITE_TOOLS = new Set(['edit_file', 'create_file', 'delete_file', 'move_file'])
 
 /**
@@ -32,9 +44,7 @@ export function currentGrant(allowedTools, scope) {
   })
 }
 
-/**
- * @param {import('../types.js').RunContext} ctx
- */
+/** @param {import('../types.js').RunContext} ctx */
 async function loadScopableFiles(ctx) {
   const files = []
   for (const f of ctx.context?.files ?? []) {
@@ -49,24 +59,36 @@ async function loadScopableFiles(ctx) {
 /**
  * Text of the plan_step context item.
  *
- * @param {string} request
- * @param {import('../tools/scope.js').Scope} scope
- * @param {string[]} grant
- * @param {Record<string, string>} contents
+ * @param {{request: string, scope?: import('../tools/scope.js').Scope, grant: string[], contents: Record<string, string>, checks?: any[], questions?: string[]}} p
  */
-export function planStepText(request, scope, grant, contents) {
-  return [
-    '<plan_step>',
-    `Task: ${request}`,
-    '',
-    'You may change ONLY these regions (anchor ids from list_anchors; line ranges as of now):',
-    describeRegions(scope, contents),
-    '',
-    `Tools available in this step: ${grant.join(', ')}`,
-    '',
-    'Rules: make one edit per region and keep the text between regions untouched. Edits outside the regions are rejected. If the task truly needs another region (a package in the preamble, a label elsewhere, a new file), call request_scope with the anchor and the reason; do not try to work around the scope.',
-    '</plan_step>',
-  ].join('\n')
+export function planStepText({ request, scope, grant, contents, checks = [], questions = [] }) {
+  const out = ['<plan_step>', `Task: ${request}`, '']
+  if (scope) {
+    out.push(
+      'You may change ONLY these regions (anchor ids from list_anchors; line ranges as of now):',
+      describeRegions(scope, contents),
+      ''
+    )
+  }
+  if (checks.length) {
+    out.push(
+      'When you finish, these requirements are checked automatically against the source, the compile log and the PDF; failing ones come back to you with evidence:',
+      ...checks.map(c => `- [${c.id}] ${c.text}`),
+      ''
+    )
+  }
+  if (questions.length) {
+    out.push('Conflicting requirements (not checked; ask the user if you can, otherwise keep the more specific one):', ...questions.map(q => `- ${q}`), '')
+  }
+  out.push(`Tools available in this step: ${grant.join(', ')}`)
+  if (scope) {
+    out.push(
+      '',
+      'Rules: make one edit per region and keep the text between regions untouched. Edits outside the regions are rejected. If the task truly needs another region (a package in the preamble, a label elsewhere, a new file), call request_scope with the anchor and the reason; do not try to work around the scope.'
+    )
+  }
+  out.push('</plan_step>')
+  return out.join('\n')
 }
 
 /**
@@ -81,83 +103,148 @@ export function planStepText(request, scope, grant, contents) {
  *   signal?: AbortSignal,
  *   charge: (name: string, usage: {inputTokens: number, outputTokens: number, latencyMs: number}, output: object) => Promise<void>,
  *   generate?: any,
+ *   checkEnv?: (ctx: import('../types.js').RunContext) => Promise<import('../requirements/checkers.js').CheckEnv>,
  * }} opts
- * @returns {Promise<{ stepText: () => Promise<string>, grant: () => string[], summary: () => object }>}
  */
-export async function preparePlan({ agent, input, ctx, model, temperature, signal, charge, generate }) {
-  const scope = emptyScope()
-  ctx.scope = scope
+export async function preparePlan({ agent, input, ctx, model, temperature, signal, charge, generate, checkEnv = buildCheckEnv }) {
+  const mode = PLANNER_MODES[/** @type {keyof typeof PLANNER_MODES} */ (agent.planner)] ?? PLANNER_MODES.scoped
   const request = input.userMessage
   const files = await loadScopableFiles(ctx)
-  const selection = input.selection
-    ? {
-        path: ctx.context?.files?.find(f => 'docId' in f && f.docId === input.selection?.docId)?.path,
-        fromLine: (input.selection.fromLine ?? 0) + 1,
-        toLine: (input.selection.toLine ?? 0) + 1,
-      }
-    : null
-
-  let plan
-  try {
-    const res = await planScope({ model, request, selection, files, temperature, abortSignal: signal, generate })
-    plan = res.value
-    await charge('planner.scope', res, { plan })
-  } catch (err) {
-    // A planner failure must not leave the agent unable to act: fall back to
-    // whole-file scope on every scopable file and record why.
-    plan = { regions: files.map(f => ({ path: f.path, anchor: 'file' })), newFiles: [], reason: `fallback: ${err.message}` }
-    await charge('planner.scope', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { plan, error: err.message })
-  }
-
-  const unknown = []
-  for (const { path, anchor } of plan.regions) {
-    const file = files.find(f => f.path === path)
-    if (!file || !grantRegion(scope, path, file.content, anchor)) unknown.push(`${path} ${anchor}`)
-  }
-  for (const p of plan.newFiles ?? []) if (!scope.newFiles.includes(p)) scope.newFiles.push(p)
-
-  scope.arbiter = async ask => {
-    const res = await arbitrateScope({
-      model,
-      request,
-      granted: describeRegions(scope),
-      ask,
-      temperature,
-      abortSignal: signal,
-      generate,
-    })
-    await charge('planner.arbitrate', res, { ask, decision: res.value })
-    return res.value
-  }
-
   const allowed = agent.allowedTools
-  ctx.guard = async (toolName, toolInput, runCtx) => {
-    if (!currentGrant(allowed, scope).includes(toolName)) {
-      scope.outOfScopeRejections++
-      return `Tool ${toolName} is not available in this plan step. Use request_scope if the task needs a region you were not granted.`
+  /** @type {string[]} */
+  const unknown = []
+
+  // ── Scope ────────────────────────────────────────────────────────────────
+  /** @type {import('../tools/scope.js').Scope | undefined} */
+  let scope
+  let plannedRegions = 0
+  if (mode.scope) {
+    scope = emptyScope()
+    ctx.scope = scope
+    const selection = input.selection
+      ? {
+          path: ctx.context?.files?.find(f => 'docId' in f && f.docId === input.selection?.docId)?.path,
+          fromLine: (input.selection.fromLine ?? 0) + 1,
+          toLine: (input.selection.toLine ?? 0) + 1,
+        }
+      : null
+    let plan
+    try {
+      const res = await planScope({ model, request, selection, files, temperature, abortSignal: signal, generate })
+      plan = res.value
+      await charge('planner.scope', res, { plan })
+    } catch (err) {
+      // A planner failure must not leave the agent unable to act: fall back
+      // to whole-file scope on every scopable file and record why.
+      plan = { regions: files.map(f => ({ path: f.path, anchor: 'file' })), newFiles: [], reason: `fallback: ${err.message}` }
+      await charge('planner.scope', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { plan, error: err.message })
     }
-    return scopeGuard(toolName, toolInput, runCtx)
+    plannedRegions = plan.regions.length
+    for (const { path, anchor } of plan.regions) {
+      const file = files.find(f => f.path === path)
+      if (!file || !grantRegion(scope, path, file.content, anchor)) unknown.push(`${path} ${anchor}`)
+    }
+    for (const p of plan.newFiles ?? []) if (!scope.newFiles.includes(p)) scope.newFiles.push(p)
+
+    const s = scope
+    s.arbiter = async ask => {
+      const res = await arbitrateScope({ model, request, granted: describeRegions(s), ask, temperature, abortSignal: signal, generate })
+      await charge('planner.arbitrate', res, { ask, decision: res.value })
+      return res.value
+    }
+    ctx.guard = async (toolName, toolInput, runCtx) => {
+      if (!currentGrant(allowed, s).includes(toolName)) {
+        s.outOfScopeRejections++
+        return `Tool ${toolName} is not available in this plan step. Use request_scope if the task needs a region you were not granted.`
+      }
+      return scopeGuard(toolName, toolInput, runCtx)
+    }
+  }
+
+  // ── Requirements ─────────────────────────────────────────────────────────
+  /** @type {any[]} */
+  let checks = []
+  /** @type {string[]} */
+  const questions = []
+  /** @type {any[]|null} */
+  let lastResults = null
+  let rounds = 0
+  if (mode.requirements) {
+    try {
+      const res = await extractRequirements({ model, request, anchors: renderAnchors(files), temperature, abortSignal: signal, generate })
+      const all = leaves(res.value.requirements)
+      const { conflicts, dropped } = resolveConflicts(all, Object.fromEntries(files.map(f => [f.path, f.content])))
+      checks = all.filter(l => !dropped.has(l.id))
+      for (const c of conflicts.filter(c => c.resolution === 'ask')) {
+        const a = all.find(l => l.id === c.a)
+        const b = all.find(l => l.id === c.b)
+        questions.push(`"${a?.text}" vs "${b?.text}" (same ${c.key}, same scope)`)
+      }
+      await charge('planner.requirements', res, { requirements: res.value.requirements, conflicts })
+    } catch (err) {
+      await charge('planner.requirements', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { error: err.message })
+    }
+  }
+
+  const grant = () => (scope ? currentGrant(allowed, scope) : allowed)
+
+  /** Run the checks once and record them as a run step. */
+  async function check() {
+    const started = Date.now()
+    const env = await checkEnv(ctx)
+    lastResults = await runChecks(checks, env)
+    await charge('planner.check', { inputTokens: 0, outputTokens: 0, latencyMs: Date.now() - started }, { round: rounds, results: lastResults })
+    return lastResults
   }
 
   return {
-    grant: () => currentGrant(allowed, scope),
+    grant,
     stepText: async () => {
       /** @type {Record<string, string>} */
       const contents = {}
-      for (const r of scope.regions) {
+      for (const r of scope?.regions ?? []) {
         if (contents[r.path] != null) continue
         const f = files.find(x => x.path === r.path)
         const live = f ? await fetchDocContent(ctx, f.docId) : null
         if (live != null) contents[r.path] = live
       }
-      return planStepText(request, scope, currentGrant(allowed, scope), contents)
+      return planStepText({ request, scope, grant: grant(), contents, checks, questions })
     },
-    summary: () => ({
-      plannedRegions: plan.regions.length,
-      unknownAnchors: unknown,
-      scopeRequests: scope.log.length,
-      scopeApproved: scope.log.filter(l => l.approved).length,
-      outOfScopeRejections: scope.outOfScopeRejections,
-    }),
+    /**
+     * Called when the model stops issuing tool calls. Returns feedback to
+     * continue with, or null when the run may end (all checks pass, no
+     * checks, or the check rounds are used up).
+     */
+    onStop: async () => {
+      if (checks.length === 0 || rounds >= MAX_CHECK_ROUNDS) return null
+      rounds++
+      const results = await check()
+      const failing = results.filter(r => !r.pass)
+      if (failing.length === 0) return null
+      return [
+        '<requirement_check>',
+        `${failing.length} of ${results.length} requirements fail. Fix them, then finish:`,
+        ...failing.map(f => `- [${f.id}] ${f.text}: ${f.evidence}`),
+        'The checks are generated automatically and can be wrong. If a check contradicts the request itself, do not distort the document to satisfy it: say which check is wrong in your reply and finish.',
+        '</requirement_check>',
+      ].join('\n')
+    },
+    /** Final numbers for the run (re-checks if the last check is stale). */
+    summary: async () => {
+      if (checks.length && (lastResults == null || lastResults.some(r => !r.pass))) {
+        await check()
+      }
+      return {
+        plannedRegions,
+        unknownAnchors: unknown,
+        scopeRequests: scope?.log.length ?? 0,
+        scopeApproved: scope?.log.filter(l => l.approved).length ?? 0,
+        outOfScopeRejections: scope?.outOfScopeRejections ?? 0,
+        requirements: checks.length,
+        requirementsPassed: lastResults ? lastResults.filter(r => r.pass).length : null,
+        checkRounds: rounds,
+        conflictsAsked: questions.length,
+      }
+    },
   }
 }

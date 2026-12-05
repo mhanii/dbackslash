@@ -51,6 +51,7 @@ const DEFAULT_ALLOWED_TOOLS = [
   'get_outline',
   'check_syntax',
   'compile_and_check',
+  'pdf_facts',
   'list_skills',
   'read_skill',
   'search_docs',
@@ -65,6 +66,7 @@ const READONLY_ALLOWED_TOOLS = [
   'check_syntax',
   'compile_and_check',
   'get_pdf_page',
+  'pdf_facts',
   'list_skills',
   'read_skill',
   'search_docs',
@@ -239,6 +241,19 @@ export const AGENT_REGISTRY = {
     planner: 'scoped',
   },
 
+  htn: {
+    name: 'htn',
+    description:
+      'Default assistant driven by the planner: scoped regions and tool grant, plus hard requirement checks verified when it stops (HTN decomposition builds on this).',
+    systemPrompt: withAllowedTools(
+      `${loadPrompt('default')}\n\n${loadPrompt('scoping')}`,
+      SCOPED_ALLOWED_TOOLS
+    ),
+    allowedTools: SCOPED_ALLOWED_TOOLS,
+    maxSteps: 25,
+    planner: 'htn',
+  },
+
   'bench-scoped': {
     name: 'bench-scoped',
     description:
@@ -251,6 +266,17 @@ export const AGENT_REGISTRY = {
     temperature: 0,
     maxSteps: 40,
     planner: 'scoped',
+  },
+
+  'bench-req': {
+    name: 'bench-req',
+    description:
+      'Benchmark requirement checks: bench-refine plus a planner-extracted tree of hard requirements, verified symbolically when the agent stops.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    planner: 'req',
   },
 }
 
