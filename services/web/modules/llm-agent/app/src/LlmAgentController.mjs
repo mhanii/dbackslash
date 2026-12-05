@@ -1219,6 +1219,23 @@ async function agentPdfPage(req, res) {
   res.json({ imageBase64: buf.toString('base64'), mimeType: 'image/png' })
 }
 
+// Snapshot of the project's file tree (path + docId for text docs, binary
+// flag for the rest) — the same context shape sendMessage builds for a run.
+// Used by the benchmark harness to seed run input and to locate docs to
+// extract after a run.
+async function agentProjectContext(req, res) {
+  const { project_id: projectId } = req.params
+  const project = await ProjectGetter.promises.getProject(projectId, {
+    name: 1,
+    compiler: 1,
+    rootFolder: 1,
+  })
+  if (!project) {
+    return res.status(404).json({ error: 'project not found' })
+  }
+  res.json(buildProjectContext(project))
+}
+
 async function agentCreateProject(req, res) {
   const { userId, projectName, docLines } = req.body
   if (!userId || !projectName) {
@@ -1262,4 +1279,5 @@ export default {
   agentPdfPage: expressify(agentPdfPage),
   agentSyntaxCheck: expressify(agentSyntaxCheck),
   agentCreateProject: expressify(agentCreateProject),
+  agentProjectContext: expressify(agentProjectContext),
 }

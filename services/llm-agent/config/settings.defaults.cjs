@@ -34,6 +34,18 @@ module.exports = {
     clsi: {
       url: `http://${process.env.CLSI_HOST || '127.0.0.1'}:${process.env.CLSI_PORT || 3013}`,
     },
+    chroma: {
+      url: `http://${process.env.CHROMA_HOST || '127.0.0.1'}:${process.env.CHROMA_PORT || 8000}`,
+    },
+  },
+
+  // search_docs tool: local embedding model (transformers.js, CPU) + Chroma.
+  rag: {
+    collection: 'latex-docs',
+    embeddingModel: process.env.RAG_EMBEDDING_MODEL || 'Xenova/bge-small-en-v1.5',
+    // Model weights are fetched from the HF hub on first use; node_modules is
+    // read-only in the container, so cache outside it.
+    modelCacheDir: process.env.RAG_MODEL_CACHE_DIR || '/tmp/llm-agent-hf-cache',
   },
 
   llm: {

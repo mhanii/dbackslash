@@ -1,4 +1,5 @@
 volumes:
+  chroma-data:
   clsi-cache:
   filestore-public-files:
   filestore-template-files:
@@ -31,6 +32,14 @@ services:
       - PORTKEY_BASE_URL
       - LLM_MODEL
       - LLM_JUDGE_MODEL
+
+  chroma:
+    # Vector store for the llm-agent `search_docs` tool (see doc/tools.md).
+    image: chromadb/chroma:1.5.9
+    ports:
+      - "127.0.0.1:8000:8000" # host-side indexing / debugging
+    volumes:
+      - chroma-data:/data
 
   clsi:
     build:

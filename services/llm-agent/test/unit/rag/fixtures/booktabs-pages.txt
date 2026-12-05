@@ -1,0 +1,188 @@
+                Publication quality tables in LATEX∗
+                                      Simon Fear
+                                  300A route de Meyrin
+                                         Meyrin
+                                      Switzerland
+                                Printed January 14, 2020
+
+
+                                            Abstract
+           This article describes some additional commands to enhance the quality
+       of tables in LATEX. Guidelines are given as to what constitutes a good table
+       in this context. The 2000 release (Version 1.61) of the booktabs package,
+       described herein, adds some enhancements to the 1995 release (Version 1.00),
+       most notably longtable compatibility.
+           Releases (Versions 1.618, 1.6180, 1.61803 and 1.618033) are only bug
+       patches, support for the colortbl package and better compatability with
+       longtable.1
+
+
+
+
+1      Introduction
+The routines described below are to enable the easy production of tables such
+as should appear in published scientific books and journals. What distinguishes
+these from plain LATEX tables is the default use of additional space above and
+below rules, and rules of varying ‘thickness’. What further distinguishes them
+from the tables many people do produce using LATEX is the absence of vertical
+rules and double rules.
+    I must draw a clear distinction between what I call here a formal table, which
+is a set of values in labelled columns, as distinct from what I will call a tableau.
+The latter is the kind of thing illustrated in the LATEX manual, and increasingly
+common as the output of many database management systems; it will probably
+have icons in abundance, and no doubt use colour too. The layout of such a tableau
+is determined (hopefully) as a one-off, given a jumble of material the designer is
+trying to combine into a meaningful configuration. But the layout of a table
+    ∗ This file has version number v1.61803398, (converging to phi, the golden ratio), last revised
+
+2020/01/12.
+   1 By Danie Els (dnjels@sun.ac.za) in the absence of the author.
+
+
+
+
+                                                 1
+has been established over centuries of experience and should only be altered in
+extraordinary circumstances.
+    By way of illustration, consider this tableau from the LATEX manual (p. 64 old
+edition):
+
+                           gnats          gram      $13.65
+                                          each         .01
+                           gnu            stuffed    92.50
+                           emu                       33.33
+                           armadillo      frozen      8.99
+
+   This is a hotch-potch of information that is probably reasonably clearly pre-
+sented as is (but is the emu stuffed or not?). However, as a published table, this
+should much rather appear along the lines suggested further down the page in the
+manual:
+
+                                   Item
+                       Animal       Description      Price ($)
+                       Gnat         per gram            13.65
+                                    each                 0.01
+                       Gnu          stuffed             92.50
+                       Emu          stuffed             33.33
+                       Armadillo    frozen               8.99
+
+    It takes much less work to lay this out, as a formal table; we don’t have to
+work out a new layout for everything we do. Moreover, we can be almost certain
+that the data cannot be misread, because the reader does not have to learn how
+to read some novel presentation.
+    The above table cannot be produced in pure LATEX, unfortunately. It can be
+laid out as it should be, but despite your best efforts, using plain \hline commands
+produces
+
+                                Item
+                       Animal      Description       Price ($)
+                       Gnat        per gram              13.65
+                                   each                   0.01
+                       Gnu         stuffed               92.50
+                       Emu         stuffed               33.33
+                       Armadillo frozen                   8.99
+
+    Note (if it is not already obvious) that there is not enough space between the
+top line and the capital I of ‘Item’, and so on for all the lines: contrast with the
+previous version. Also, in the first version the top and bottom rules (ie lines) are
+heavier than the middle rule, which is turn heavier than the subrule underneath
+‘Item’. Of course you could redefine \doublerulesep and then use \hline\hline
+to get something near the same effect, and you could use struts to improve the
+
+
+                                           2
+spacing. But you should not have to think of such things. The booktabs style
+defines its commands so that such things are taken care of automatically.
+    In general, I would say that this package is of no interest to those looking for an
+alternative to PicTEX to conjure up fancy tableaux. Rather, it is a style guide for
+authors of scientific papers and books as regards table layout. It is not going too
+far to say that if you cannot create a table using the commands in this package,
+you should redesign it.
+
+1.1     A note on terminology
+In British typesetting, a ‘line’ is always called a ‘rule’. Perhaps confusingly (for
+historic reasons in fact), the ‘thickness’ of rule is often referred to as is its ‘width’
+(whereas just about everyone else would call this ‘depth’ or ‘height’, if they were
+thinking of a horizontal rule). A ‘thick black line’ is called a ‘heavy rule’. I have
+used this terminology in most of the new commands below. If nothing else it
+avoids confusion with \hline.
+
+
+2     The layout of formal tables
+You will not go far wrong if you remember two simple guidelines at all times:
+
+    1. Never, ever use vertical rules.
+    2. Never use double rules.
+These guidelines may seem extreme but I have never found a good argument in
+favour of breaking them. For example, if you feel that the information in the left
+half of a table is so different from that on the right that it needs to be separated
+by a vertical line, then you should use two tables instead. Not everyone follows
+the second guideline: I have worked for a publisher who insisted on a double light
+rule above a row of totals. But this would not have been my choice.
+    There are three further guidelines worth mentioning here as they are generally
+not known outside the circle of professional typesetters and subeditors:
+
+    3. Put the units in the column heading (not in the body of the table).
+    4. Always precede a decimal point by a digit; thus 0.1 not just .1.
+    5. Do not use ‘ditto’ signs or any other such convention to repeat a previous
+       value. In many circumstances a blank will serve just as well. If it won’t,
+       then repeat the value.
+    Whether or not you wish to follow the minor niceties, if you use only the
+following commands in your formal tables your reader will be grateful. I stress
+that the guidelines are not just to keep the pedantic happy. The principal is that
+enforced structure of presentation enforces structured thought in the first instance.
+
+
+
+
+                                           3
+              3     Use of the new commands
+   \toprule   In the simplest of cases a table begins with a \toprule, has a single row of column
+   \midrule   headings, then a dividing rule called here a \midrule; after the columns of data
+\bottomrule   we finish off with a \bottomrule. Most book publishers set the \toprule and
+              \bottomrule heavier (ie thicker, or darker; see section 1.1) than the intermediate
+              \midrule. However, when tables appear in very small typesizes it is sometimes
+              impossible to make this distinction, and moreover quite a few journals routinely
+              use all rules of the same heaviness.
+                  The rule commands here all take a default which may be reset within the doc-
+              ument (preferably, but not necessarily, in the preamble). For the top and bottom
+              rules this default is \heavyrulewidth and for midrules it is \lightrulewidth
+              (fully described below). In very rare cases where you need to do something spe-
+              cial, you may use the optional arguments to the rule commands which have formal
+              syntax as follows:
+                    \toprule[hwd i]
+                    \midrule[hwd i]
+                    \bottomrule[hwd i]
+              where hwd i is a TEXdimension (for example 1pt, .5em, etc.).
+                  All the rule commands described here go after the closing \\ of the preceding
+              row (except \toprule, which comes right after the \tabular{} command); in
+              other words, exactly where plain LATEX allows \hline or \cline.
+ \cmidrule        Frequently we need a sub-rule to extend over only some of the columns, for
+              which we need a \cmidrule (the analogue of LATEX’s \cline command). Gen-
+              erally, this rule should not come to the full width of the columns, and this is
+              especially the case when we need to begin a \cmidrule straight after the end
+              of another one (LATEX’s \clines crash into each other here if you are not extra
+              careful with \extracolsep). Thus, you will generally want to use the optional
+              ‘trimming’ commands.
+                  The trimming commands, if used at all, go in parentheses (like this), with
+              no spaces separating them. The possible specifications are r, r{hwd i}, l and
+              l{hwd i}, or any combination of these, where hwd i is a dimension, and r and
+              l indicate whether the right and/or left ends of the rule should be trimmed.
+              The form without explicit argument is equivalent to r{\cmidrulekern}, where
+              \cmidrulekern defaults to 0.5 em, but can be set by the user in the preamble.2
+                  Here’s an illustrative example: (lr{.75em}) gives you a default left trim and
+              exactly 0.75 em right trim. Equally valid here is (r{.75em}l).3
+                  The full syntax of the command is
+                    \cmidrule[hwd i](htrimi){a–b}
+                 2 User feedback suggested the Version 1.00 default, 0.25 em, was too small. Sorry for any loss
+
+              of backward compatibility. Remember that you can easily set \cmidrulekern in the preamble,
+              or just use (r{.25em}) to recover the original behaviour.
+                 3 As a matter of fact, (lrrlr{.75em}) does the same thing: only the last encountered left and
+
+              the last encountered right specification are applied.
+
+
+
+                                                             4
+

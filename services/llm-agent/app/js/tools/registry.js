@@ -18,6 +18,7 @@ import { listSkills } from './list_skills.js'
 import { readSkill } from './read_skill.js'
 import { grep } from './grep.js'
 import { askQuestion } from './ask_question.js'
+import { searchDocs } from './search_docs.js'
 import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -260,6 +261,25 @@ export const TOOL_REGISTRY = {
         .describe('1-4 questions to present to the user at once.'),
     }),
     execute: askQuestion,
+  },
+
+  search_docs: {
+    description: loadPrompt('search_docs'),
+    usagePrompt:
+      'Semantic search over the LaTeX2e reference manual. Use it to check command syntax and arguments before writing unfamiliar LaTeX.',
+    inputSchema: z.object({
+      query: z
+        .string()
+        .min(1)
+        .describe('Natural-language question or command name, e.g. "\\multiput syntax"'),
+      maxResults: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('Number of manual sections to return (default 5, max 10).'),
+    }),
+    execute: searchDocs,
   },
 }
 

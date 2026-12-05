@@ -110,5 +110,10 @@ export default {
       requirePrivateApiAuth(),
       LlmAgentController.agentCreateProject
     )
+    webRouter.get(
+      '/internal/project/:project_id/agent/context',
+      requirePrivateApiAuth(),
+      LlmAgentController.agentProjectContext
+    )
   },
 }

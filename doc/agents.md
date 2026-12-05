@@ -51,6 +51,28 @@ This keeps agents as data so future runtimes (ReAct, Self-Refine, HITL) can cons
 | `default` | all 10 | 20 | Full-access LaTeX editing assistant. Read, write, compile, inspect. |
 | `readonly` | 6 (no `create_file`, `edit_file`, `delete_file`, `move_file`) | 10 | Exploration / Q&A — locate sections, summarize structure, find issues, inspect compiled output. |
 
+### Benchmark agents
+
+Consumed by the benchmark's `agent` pipeline (`--pipeline agent --agent <name>`), one per OP2a reasoning technique — see [benchmark.md](./benchmark.md) for the technique matrix. All exclude `ask_question` (no user) and skills (would confound the comparison); `search_docs` appears only in the OP2b arms `bench-rag` (= bench-base + retrieval) and `bench-rag-refine` (= bench-refine + retrieval). Single-file variants exclude `create_file`/`delete_file`/`move_file`.
+
+All pin `temperature: 0` so the technique is the only factor varying between arms — see [benchmark.md](./benchmark.md#temperature-must-be-controlled).
+
+All six also share a uniform `maxSteps: 40`. That is deliberate: `maxSteps` is a
+budget, not a technique, so varying it across arms confounds the comparison. At
+the earlier per-agent caps (12–25) a quarter of `bench-selfcritique` runs were
+cut off mid-loop while `bench-base` never hit its cap — penalising the most
+step-hungry technique. Keep the cap uniform and high enough that no arm
+truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
+
+| Name | Technique | Extra tools |
+|---|---|---|
+| `bench-base` | none (baseline) | — |
+| `bench-cot` | plan-first CoT | — |
+| `bench-selfcritique` | self-critique loop | — |
+| `bench-react` | reason–act–observe | `compile_and_check` |
+| `bench-refine` | draft–compile–fix | `compile_and_check` |
+| `bench-multi` | multi-file decomposition | mutations + `compile_and_check` |
+
 ## API
 
 ```js

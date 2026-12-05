@@ -28,7 +28,7 @@ import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
 import { summarise } from './runner/ResultWriter.js'
 
 const argv = minimist(process.argv.slice(2), {
-  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids'],
+  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
   boolean: ['no-judge'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
@@ -59,6 +59,9 @@ async function cmdRun() {
     model,
     temperature: argv.temperature != null ? Number(argv.temperature) : undefined,
     maxTokens: argv.maxTokens != null ? Number(argv.maxTokens) : undefined,
+    agentName: argv.agent,
+    userId:
+      argv.pipeline === 'agent' ? await resolveBenchmarkUserId() : undefined,
   })
   const evaluator = new CompileEvaluator({
     clsiUrl: Settings.apis?.clsi?.url,
@@ -72,7 +75,10 @@ async function cmdRun() {
   if (judgeMaxTokens != null && (!Number.isFinite(judgeMaxTokens) || judgeMaxTokens < 1)) {
     throw new Error('--judge-max-tokens must be a positive integer')
   }
-  const judge = argv['no-judge']
+  // minimist turns `--no-judge` into `{ judge: false }`, not `{ 'no-judge': true }`,
+  // so checking only the latter silently kept the judge (and its cost) enabled.
+  const noJudge = argv['no-judge'] === true || argv.judge === false
+  const judge = noJudge
     ? null
     : new JudgeEvaluator({ provider, model: judgeModel, maxTokens: judgeMaxTokens })
 
@@ -92,7 +98,11 @@ async function cmdRun() {
     pipeline,
     evaluator,
     judge,
-    config: { model, judgeModel: judge ? judgeModel : null },
+    config: {
+      model,
+      judgeModel: judge ? judgeModel : null,
+      ...(argv.agent ? { agentName: argv.agent } : {}),
+    },
     log: msg => process.stderr.write(msg + '\n'),
     batchSize,
   })
@@ -126,6 +136,30 @@ function cmdList() {
   process.stdout.write('Pipelines: ' + listPipelines().join(', ') + '\n')
 }
 
+/**
+ * Owner of the throwaway benchmark projects (agent pipeline only).
+ * Precedence: --user-id flag, BENCHMARK_USER_ID env, else the first user in
+ * the users collection (fine in dev where there is usually exactly one).
+ */
+async function resolveBenchmarkUserId() {
+  const explicit = argv['user-id'] || process.env.BENCHMARK_USER_ID
+  if (explicit) return explicit
+  const { mongoClient } = await import('../mongodb.js')
+  const user = await mongoClient
+    .db()
+    .collection('users')
+    .findOne({}, { projection: { _id: 1, email: 1 }, sort: { _id: 1 } })
+  if (!user) {
+    throw new Error(
+      'no users found — pass --user-id or set BENCHMARK_USER_ID (create an admin at /launchpad first)'
+    )
+  }
+  process.stderr.write(
+    `benchmark projects owner: ${user.email} (${user._id})\n`
+  )
+  return user._id.toString()
+}
+
 function defaultOutputPath() {
   const now = new Date()
   const ts = now.toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -138,6 +172,8 @@ function printUsage() {
               [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
               [--temperature N] [--maxTokens N] [--timeout sec]
+              [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine>]
+              [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)
 
   cli.mjs summarise --input <path.jsonl>
 
@@ -153,7 +189,13 @@ Env:
 `)
 }
 
-main().catch(err => {
-  process.stderr.write(`benchmark cli failed: ${err.stack || err.message || err}\n`)
-  process.exit(1)
-})
+main()
+  .then(() => {
+    // The agent pipeline opens a MongoDB connection that would otherwise
+    // keep the event loop (and the process) alive after the run completes.
+    process.exit(0)
+  })
+  .catch(err => {
+    process.stderr.write(`benchmark cli failed: ${err.stack || err.message || err}\n`)
+    process.exit(1)
+  })

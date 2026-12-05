@@ -102,7 +102,7 @@ export class BenchmarkRunner {
     try {
       output = await this.pipeline.run({
         prompt: task.prompt,
-        metadata: { difficulty: task.difficulty },
+        metadata: { difficulty: task.difficulty, taskId: task.id },
       })
     } catch (err) {
       pipelineError = err.message || String(err)
@@ -193,6 +193,7 @@ export class BenchmarkRunner {
         output: output?.totals.outputTokens ?? 0,
       },
       latencyMs: pipelineMs,
+      truncated: output?.truncated ?? false,
       steps: output?.steps ?? [],
       error: pipelineError ?? output?.error ?? null,
     }

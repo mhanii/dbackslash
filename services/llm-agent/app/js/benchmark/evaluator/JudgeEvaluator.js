@@ -107,13 +107,37 @@ export class JudgeEvaluator {
 
 /**
  * Pull the model's primary file from the pipeline output. Works for single-
- * file pipelines (DirectLLM) and agentic pipelines that produce a tree.
+ * file pipelines (DirectLLM) and agentic pipelines that produce a tree —
+ * multi-file projects are flattened so the judge compares a complete document
+ * against the (single-file) reference solution.
  */
 function pickEntrypointContent(output) {
   if (!output || !Array.isArray(output.files) || output.files.length === 0) return ''
   const root = output.entrypoint ?? 'main.tex'
   const file = output.files.find(f => f.path === root) ?? output.files[0]
-  return file.content ?? ''
+  return flattenInputs(file.content ?? '', output.files, new Set([file.path]))
+}
+
+/**
+ * Inline every \input{...} / \include{...} whose target exists in the output
+ * files, recursively. Unresolvable targets are left in place; the seen-set
+ * breaks inclusion cycles.
+ *
+ * @param {string} content
+ * @param {Array<{path: string, content: string}>} files
+ * @param {Set<string>} seen
+ */
+function flattenInputs(content, files, seen) {
+  return content.replace(
+    /\\(?:input|include)\{([^}]+)\}/g,
+    (match, target) => {
+      const path = target.endsWith('.tex') ? target : `${target}.tex`
+      const file = files.find(f => f.path === path)
+      if (!file || seen.has(file.path)) return match
+      seen.add(file.path)
+      return flattenInputs(file.content ?? '', files, seen)
+    }
+  )
 }
 
 /**

@@ -113,7 +113,7 @@ export function cancelRun(runId) {
  * @param {string} runId
  * @param {import('./types.js').AgentInput} input
  * @param {Date} startedAt
- * @param {{ agentName?: string }} [opts]
+ * @param {{ agentName?: string, model?: string, maxSteps?: number, temperature?: number }} [opts]
  */
 export async function run(runId, input, startedAt, opts = {}) {
   const abortController = new AbortController()
@@ -164,7 +164,8 @@ export async function run(runId, input, startedAt, opts = {}) {
       },
     }
     const tools = buildTools(runCtx, agent.allowedTools)
-    const model = createModel(agent.model)
+    const model = createModel(opts.model ?? agent.model)
+    const temperature = opts.temperature ?? agent.temperature
 
     const maxSteps = opts.maxSteps ?? agent.maxSteps ?? 20
     let finalText = ''
@@ -179,9 +180,7 @@ export async function run(runId, input, startedAt, opts = {}) {
         tools,
         messages,
         abortSignal: signal,
-        ...(agent.temperature != null
-          ? { temperature: agent.temperature }
-          : {}),
+        ...(temperature != null ? { temperature } : {}),
       })
 
       const stepEnd = new Date()
@@ -193,7 +192,7 @@ export async function run(runId, input, startedAt, opts = {}) {
         text: r.text ?? '',
         providerOptions: r.providerOptions ?? null,
       }))
-      const stepModel = agent.model ?? settings.llm?.defaultModel
+      const stepModel = opts.model ?? agent.model ?? settings.llm?.defaultModel
       const stepInputTokens =
         result.usage?.inputTokens ?? result.usage?.promptTokens ?? 0
       const stepOutputTokens =

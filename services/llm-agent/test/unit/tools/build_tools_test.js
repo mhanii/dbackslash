@@ -38,7 +38,8 @@ describe('tools/index buildTools', function () {
       'get_pdf_page',
       'list_skills',
       'read_skill',
-      'ask_question'
+      'ask_question',
+      'search_docs'
     )
   })
 

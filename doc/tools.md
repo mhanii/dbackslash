@@ -43,6 +43,7 @@ Tools that need file metadata (readFile, editFile, getOutline) look up `docId` f
 | `compileAndCheck` | `compile_and_check.js` | `POST /internal/.../agent/compile` | CLSI compile + `pdf-info` + ported log parsers |
 | `checkSyntax` | `check_syntax.js` | `GET /internal/.../agent/syntax-check` | `SyntaxChecker.check()` (Redis + MongoDB) |
 | `getPdfPage` | `get_pdf_page.js` | `GET /internal/.../agent/pdf-page` | CLSI `pdf-page` endpoint |
+| `searchDocs` | `search_docs.js` | (none — no project access) | `rag/embeddings.js` (local model) + `rag/store.js` (Chroma) |
 
 ## Tool Details
 
@@ -193,6 +194,30 @@ getPdfPage({ page: 1 }, ctx) → { imageBase64: "...", mimeType: "image/png" }
 ```
 
 Call `compileAndCheck` first to ensure an up-to-date PDF exists and to find out the total page count. Page number is 1-indexed.
+
+### `searchDocs`
+
+Semantic search (RAG retrieval) over the unofficial LaTeX2e reference manual, <https://tug.org/texinfohtml/latex2e.html>.
+
+```js
+searchDocs({ query: '\\multiput syntax', maxResults: 3 }, ctx)
+→ "## 1. 8.19.2 \\multiput\nEnvironments > picture > \\multiput — https://tug.org/…#g_t_005cmultiput\n\nSynopsis:\n\n```latex\n…"
+```
+
+`maxResults` defaults to 5, capped at 10. Returns `No documentation matched "…"` when the store is empty for the query and an error string (never throws) when Chroma is unreachable or the collection has not been built.
+
+The pipeline lives in `services/llm-agent/app/js/rag/`:
+
+| File | Role |
+|---|---|
+| `sources.js` | The corpora: the LaTeX2e manual (Texinfo HTML) plus CTAN package manuals (PDF) — longtable, tabularx, array, booktabs, multirow, colortbl, xcolor, caption, subcaption, enumitem, fancyhdr, geometry, hyperref, float, tocloft, titlesec, siunitx, natbib, amsmath, graphicx. PDFs come from a pinned mirror (`CTAN_MIRROR`, default ftp.fau.de) because `mirror.ctan.org` redirects to mirrors that time out. Per-source `stopAt` overrides mark where a dtx manual's code starts (e.g. array). |
+| `chunkLatex2e.js` | Pure function `chunkLatex2e(html) → Chunk[]`. **One chunk per manual node** (`div.*-level-extent` = one command/environment), rendered to markdown (fenced examples, definition lists, tables). Nodes are never split — the manual is not continuous prose, so the unit of retrieval is the command; the encoder embeds the head of long nodes (truncation at 512 tokens) and the full text is returned. Skips Top/TOC/Index and nodes that are only a mini-TOC. |
+| `chunkPdfDoc.js` | `parseOutline(pdftohtmlXml)` + `chunkPdfDoc({ text, outline, source, url })`: **one chunk per PDF outline section** (heading → next heading, located in the `pdftotext -layout` text), no splitting. Front matter is skipped and dtx-style manuals stop at their implementation part (`stopAt`, default `The Macros`/`Implementation`/`Index`/…; the stop heading is kept as a sentinel so the last section ends there). `outlineFromText(text)` recovers numbered headings for PDFs without bookmarks (booktabs, float, natbib) — monotone numbering rejects footnotes and list items. Breadcrumb from section numbering, deep link `#page=N`. |
+| `embeddings.js` | `embedDocuments(texts)` / `embedQuery(text)` with a local model (`Xenova/bge-small-en-v1.5` via transformers.js, CPU, 384-dim, CLS pooling + normalise; queries get the bge instruction prefix). Weights are downloaded from the HF hub on first use into `settings.rag.modelCacheDir` (default `/tmp/llm-agent-hf-cache`, so a recreated container re-downloads ~130 MB). |
+| `store.js` | Chroma client (`settings.apis.chroma.url`, `develop` service `chroma`, collection `latex-docs`, cosine space). Embeddings are supplied explicitly, so no Chroma embedding-function package is needed. Metadata per chunk: `source`, `title`, `breadcrumb`, `url`, `anchor`. |
+| `scripts/index-docs.mjs` | Downloads every source into `rag/data/` (gitignored cache), converts PDFs with poppler (`pdftotext`, `pdftohtml` must be on PATH), chunks, embeds and rebuilds the collection. `--source <name>` limits to one corpus. Idempotent. |
+
+`search_docs` is allowed for `default` and `readonly`, and among bench agents only for the OP2b arms `bench-rag` / `bench-rag-refine` — it must not leak into the OP2a technique comparison. The unit tests inject fake `embedQuery`/`queryChunks` via `createSearchDocs(deps)`; nothing in the test suite downloads a model or needs Chroma.
 
 ## Tool Prompts
 

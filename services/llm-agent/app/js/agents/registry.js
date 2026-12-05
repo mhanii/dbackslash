@@ -53,6 +53,7 @@ const DEFAULT_ALLOWED_TOOLS = [
   'compile_and_check',
   'list_skills',
   'read_skill',
+  'search_docs',
   'ask_question',
 ]
 
@@ -66,7 +67,34 @@ const READONLY_ALLOWED_TOOLS = [
   'get_pdf_page',
   'list_skills',
   'read_skill',
+  'search_docs',
   'ask_question',
+]
+
+// Benchmark agents (OP2a): each is one reasoning technique expressed as a
+// prompt + tool subset, driven by the `agent` benchmark pipeline against a
+// throwaway project. Single-file variants exclude create/delete/move so the
+// model is forced to produce everything in main.tex; ask_question and skills
+// are excluded everywhere — there is no user, and skills would confound the
+// technique comparison. search_docs appears only in the bench-rag* arms (OP2b).
+const BENCH_SINGLE_FILE_TOOLS = ['list_files', 'read_file', 'edit_file']
+
+const BENCH_COMPILE_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'compile_and_check']
+
+// OP2b: retrieval over the LaTeX2e manual, layered on the no-compiler
+// baseline and on the best OP2a arm so its effect can be isolated in both.
+const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
+
+const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
+
+const BENCH_MULTI_FILE_TOOLS = [
+  'list_files',
+  'read_file',
+  'edit_file',
+  'create_file',
+  'delete_file',
+  'move_file',
+  'compile_and_check',
 ]
 
 export const AGENT_REGISTRY = {
@@ -89,6 +117,107 @@ export const AGENT_REGISTRY = {
     ),
     allowedTools: READONLY_ALLOWED_TOOLS,
     maxSteps: 10,
+  },
+
+  'bench-base': {
+    name: 'bench-base',
+    description:
+      'Benchmark baseline: single-file, no reasoning scaffold, no compiler feedback.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-base'),
+      BENCH_SINGLE_FILE_TOOLS
+    ),
+    allowedTools: BENCH_SINGLE_FILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-cot': {
+    name: 'bench-cot',
+    description:
+      'Benchmark CoT: single-file, explicit plan-first prompting, no compiler feedback.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-cot'),
+      BENCH_SINGLE_FILE_TOOLS
+    ),
+    allowedTools: BENCH_SINGLE_FILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-selfcritique': {
+    name: 'bench-selfcritique',
+    description:
+      'Benchmark Self-Refine: single-file, draft → self-critique → revise loop, no compiler feedback.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-selfcritique'),
+      BENCH_SINGLE_FILE_TOOLS
+    ),
+    allowedTools: BENCH_SINGLE_FILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-react': {
+    name: 'bench-react',
+    description:
+      'Benchmark ReAct: single-file, explicit reason–act–observe cycles with compiler feedback.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-react'),
+      BENCH_COMPILE_TOOLS
+    ),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-refine': {
+    name: 'bench-refine',
+    description:
+      'Benchmark Reflexion-style: single-file, draft → compile → fix loop driven by compiler errors.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-refine'),
+      BENCH_COMPILE_TOOLS
+    ),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-rag': {
+    name: 'bench-rag',
+    description:
+      'Benchmark RAG (OP2b): single-file, manual lookup via search_docs before drafting, no compiler feedback.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-rag'), BENCH_RAG_TOOLS),
+    allowedTools: BENCH_RAG_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-rag-refine': {
+    name: 'bench-rag-refine',
+    description:
+      'Benchmark RAG + Reflexion (OP2b): single-file, manual lookup via search_docs, draft → compile → fix loop.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-rag-refine'),
+      BENCH_RAG_COMPILE_TOOLS
+    ),
+    allowedTools: BENCH_RAG_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+  },
+
+  'bench-multi': {
+    name: 'bench-multi',
+    description:
+      'Benchmark multi-file: decompose the document into \\input parts, with compiler feedback.',
+    systemPrompt: withAllowedTools(
+      loadPrompt('bench-multi'),
+      BENCH_MULTI_FILE_TOOLS
+    ),
+    allowedTools: BENCH_MULTI_FILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
   },
 }
 

@@ -27,13 +27,24 @@ export class CompileEvaluator {
    * @param {string} opts.clsiUrl       - e.g. http://clsi:3013
    * @param {string} [opts.compiler]    - default 'pdflatex'
    * @param {number} [opts.timeoutSec]  - per-compile budget, default 60
+   * @param {number} [opts.retries]     - attempts on transport failure, default 3
+   * @param {number} [opts.retryDelayMs] - linear backoff base, default 1000
    * @param {(input: RequestInfo, init?: RequestInit) => Promise<Response>} [opts.fetch]
    */
-  constructor({ clsiUrl, compiler = 'pdflatex', timeoutSec = 60, fetch: fetchImpl } = {}) {
+  constructor({
+    clsiUrl,
+    compiler = 'pdflatex',
+    timeoutSec = 60,
+    retries = 3,
+    retryDelayMs = 1000,
+    fetch: fetchImpl,
+  } = {}) {
     if (!clsiUrl) throw new Error('CompileEvaluator requires clsiUrl')
     this.clsiUrl = clsiUrl.replace(/\/$/, '')
     this.compiler = compiler
     this.timeoutSec = timeoutSec
+    this.retries = retries
+    this.retryDelayMs = retryDelayMs
     this.fetch = fetchImpl ?? globalThis.fetch.bind(globalThis)
   }
 
@@ -60,16 +71,30 @@ export class CompileEvaluator {
       },
     }
 
+    // A dropped connection to CLSI is a harness fault, not a model fault, but
+    // it lands in the results as an unscoreable row and silently depresses the
+    // arm's pass rate. Retry transient failures before giving up.
     const startedAt = Date.now()
     let res
-    try {
-      res = await this.fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    } catch (err) {
-      return harnessError(err.message, Date.now() - startedAt)
+    let lastErr
+    for (let attempt = 0; attempt < this.retries; attempt++) {
+      try {
+        res = await this.fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        lastErr = null
+        break
+      } catch (err) {
+        lastErr = err
+        if (attempt < this.retries - 1) {
+          await new Promise(r => setTimeout(r, this.retryDelayMs * (attempt + 1)))
+        }
+      }
+    }
+    if (lastErr || !res) {
+      return harnessError(lastErr?.message ?? 'no response', Date.now() - startedAt)
     }
     const compileMs = Date.now() - startedAt
 

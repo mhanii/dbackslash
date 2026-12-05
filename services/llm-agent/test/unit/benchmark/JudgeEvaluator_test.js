@@ -107,4 +107,33 @@ describe('JudgeEvaluator', function () {
     expect(provider.lastRequest.messages[0].content).to.include('ENTRYPOINT')
     expect(provider.lastRequest.messages[0].content).not.to.include('STYLE')
   })
+
+  it('flattens \\input parts into the judged document', async function () {
+    const provider = new FakeProvider({
+      text: '9', inputTokens: 0, outputTokens: 0, model: 'm', latencyMs: 0,
+    })
+    const judge = new JudgeEvaluator({ provider, model: 'm' })
+    await judge.evaluate({
+      task: TASK,
+      output: {
+        entrypoint: 'main.tex',
+        files: [
+          {
+            path: 'main.tex',
+            content:
+              'PREAMBLE\n\\input{sections/intro}\n\\include{sections/missing}\nEND',
+          },
+          { path: 'sections/intro.tex', content: 'INTRO \\input{main}' },
+        ],
+      },
+      compileResult: { compileSuccess: true },
+    })
+    const judged = provider.lastRequest.messages[0].content
+    expect(judged).to.include('PREAMBLE')
+    expect(judged).to.include('INTRO')
+    // unresolvable target left in place
+    expect(judged).to.include('\\include{sections/missing}')
+    // cycle back to main.tex is not re-inlined
+    expect(judged).to.include('\\input{main}')
+  })
 })
