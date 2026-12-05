@@ -147,10 +147,11 @@ export const FEATURES = {
   },
 
   list: {
-    slots: 'kind ("itemize"|"enumerate"|"description"), depth (nesting levels), labelStyle (custom labels, true)',
+    slots: 'type ("itemize"|"enumerate"|"description"), depth (nesting levels), labelStyle (custom labels, true)',
     derive(f) {
       const d = empty()
-      const kind = oneOf(f.kind, ['itemize', 'enumerate', 'description'])
+      // "kind" is taken: it names the feature itself
+      const kind = oneOf(f.type, ['itemize', 'enumerate', 'description'])
       const depth = int(f.depth)
       if (kind) d.region.push({ text: `${kind} list${depth ? ` nested ${depth} levels` : ''}`, kind: 'env_count', params: { name: kind, min: depth ?? 1 } })
       if (depth && depth > 1) d.hints.push('nested lists are list environments inside \\item, one level per environment')
@@ -186,7 +187,7 @@ export const FEATURES = {
     derive(f) {
       const d = empty()
       d.packages.push(['amsmath', ''])
-      d.region.push(atLeast('has displayed math', String.raw`\\begin\{(?:equation|align|gather|multline)\*?\}|\\\[`, 1))
+      d.region.push(atLeast('has displayed math', String.raw`\\begin\{(?:equation|align|alignat|flalign|gather|multline)\*?\}|\\\[`, 1))
       if (yes(f.aligned)) {
         d.hints.push('aligned multi-line equations with align (amsmath), & at the alignment point')
         d.region.push(has('aligned equations', String.raw`\\begin\{(?:align|aligned|alignat)\*?\}`))

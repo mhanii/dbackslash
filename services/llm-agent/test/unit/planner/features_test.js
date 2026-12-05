@@ -45,4 +45,14 @@ describe('planner/features', function () {
     expect(renderFeatures(order([]))).to.equal('')
     for (const kind of Object.keys(FEATURES)) expect(featuresPrompt()).to.include(`"kind": "${kind}"`)
   })
+
+  it('checks a list by its type slot, and accepts every displayed-math environment', function () {
+    const p = plan()
+    const o = order([{ kind: 'list', type: 'enumerate', depth: 3 }, { kind: 'math' }])
+    applyFeatures(p, [o])
+    expect(o.checks[0]).to.deep.include({ kind: 'env_count', params: { name: 'enumerate', min: 3 } })
+    const display = new RegExp(o.checks[1].params.pattern)
+    for (const env of ['equation', 'align*', 'alignat', 'flalign*', 'gather', 'multline']) expect(display.test(`\\begin{${env}}`), env).to.equal(true)
+    expect(featuresPrompt()).to.include('type ("itemize"')
+  })
 })
