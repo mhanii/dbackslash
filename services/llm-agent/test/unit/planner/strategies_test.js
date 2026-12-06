@@ -14,15 +14,31 @@ describe('planner/strategies', function () {
     })
   })
 
-  it('only htn guesses packages from the text; orders repairs what the compile reports', function () {
+  it('hybrid: htn with the planner naming the preamble itself', function () {
+    const { hybrid, htn, orders } = STRATEGIES
+    expect([hybrid.features, hybrid.taskNetwork, hybrid.proactiveDeps]).to.deep.equal([true, true, true])
+    expect(hybrid.expand).to.equal(htn.expand)
+    expect(hybrid.prompt.tasks).to.equal(htn.prompt.tasks)
+    expect(hybrid.prompt.features).to.equal(htn.prompt.features)
+    expect(hybrid.prompt.implied).to.include('Load packages in the preamble order yourself')
+    expect([hybrid.plannerPreamble, htn.plannerPreamble]).to.deep.equal([true, undefined])
+    expect(htn.prompt.implied).to.include('do not write a preamble order only to load a package')
+    expect(orders.prompt.implied).to.include('the "preamble" when new commands need a package')
+  })
+
+  it('htn and hybrid guess packages from the text; orders repairs what the compile reports', function () {
     expect(Object.fromEntries(Object.values(STRATEGIES).map(s => [s.name, [s.symbolicRepair, s.proactiveDeps, s.taskNetwork]]))).to.deep.equal({
       orders: [true, false, false],
+      // htn, with the planner writing the preamble itself
+      hybrid: [true, true, true],
       htn: [true, true, true],
       // the domain-size variants are htn with a larger feature vocabulary
       'htn-20': [true, true, true],
+      'htn-40': [true, true, true],
       'htn-50': [true, true, true],
+      'htn-75': [true, true, true],
       'htn-100': [true, true, true],
     })
-    expect(['htn-20', 'htn-50', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'extended', 'full'])
+    expect(['htn-20', 'htn-40', 'htn-50', 'htn-75', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'top', 'extended', 'large', 'full'])
   })
 })

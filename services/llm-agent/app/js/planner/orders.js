@@ -609,17 +609,27 @@ export async function callText({ model, system, prompt, temperature, abortSignal
  *
  * @param {import('./htn.js').Primitive[]} primitives
  * @param {{packageOptions: Record<string, string>}} plan
+ * @param {{plannerPreamble?: boolean}} [opts] the planner's preamble order loads packages (hybrid): code only fills gaps
  */
-export function codeSteps(primitives, plan) {
+export function codeSteps(primitives, plan, { plannerPreamble = false } = {}) {
   const packages = primitives
     .filter(p => p.name === 'insert-package')
     .map(p => (plan.packageOptions[p.args[0]] ? `${p.args[0]} [${plan.packageOptions[p.args[0]]}]` : p.args[0]))
-  const keys = primitives.filter(p => p.name === 'insert-bib-entry' || p.name === 'create-bibliography').map(p => p.args[0])
+  // entries of cite tasks are cited by the executor; add-entry ones are not
+  // (a \nocite list, or none): only the cited ones get "Cite them"
+  const entry = p => p.name === 'insert-bib-entry' || p.name === 'create-bibliography'
+  const uncited = p => p.via.length > 0 && p.via.every(v => v.startsWith('add-entry '))
+  const keys = primitives.filter(p => entry(p) && !uncited(p)).map(p => p.args[0])
+  const listed = primitives.filter(p => entry(p) && uncited(p)).map(p => p.args[0])
   const options = primitives.filter(p => p.name === 'insert-class-option').map(p => p.args[0])
   const lines = [
-    packages.length && `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`,
+    packages.length &&
+      (plannerPreamble
+        ? `- loads these packages in the preamble if no order of yours loads them: ${packages.join(', ')}. Load the packages your preamble order's intent names, as it says.`
+        : `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`),
     options.length && `- adds the class option(s) ${options.join(', ')} to \\documentclass.`,
     keys.length && `- adds the bibliography entries for ${keys.join(', ')} (creating the bibliography if there is none). Cite them; do not write these entries or another bibliography.`,
+    listed.length && `- also adds the entries ${listed.join(', ')} to the bibliography. Cite them only where an order's intent says so; do not write these entries.`,
     primitives.some(p => p.name === 'ensure-dependencies') && '- loads any other package your new text needs: never write \\usepackage outside the preamble.',
   ].filter(Boolean)
   return lines.length ? `After your edits, code:\n${lines.join('\n')}` : ''
@@ -777,7 +787,7 @@ export async function executePlan(p) {
    * Small projects are shown once with the regions marked inline (no second
    * copy of them); large ones show the preambles and each region's text.
    */
-  const afterFill = codeSteps(primitives, plan)
+  const afterFill = codeSteps(primitives, plan, { plannerPreamble: !!strategy.plannerPreamble })
   const fillPrompt = async () => {
     const list = await liveFiles()
     if (fits(list)) {

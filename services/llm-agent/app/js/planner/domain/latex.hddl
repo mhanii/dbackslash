@@ -32,6 +32,7 @@
   (:task use-package :parameters (?p - package))
   (:task cite        :parameters (?k - key ?r - region))
   (:task use-class-option :parameters (?o - option))
+  (:task add-entry   :parameters (?k - key))   ; an entry given in bibEntries that no cite task adds (\nocite)
 
   ; An edit writes its region, then makes sure every package the new text
   ; needs is loaded (and moves any \usepackage it wrote to the preamble).
@@ -118,6 +119,26 @@
     :task (cite ?k ?r)
     :precondition (and (not (bib-has ?k)) (entry-given ?k) (not (bib-target ?k)))
     :ordered-subtasks (and (t1 (create-bibliography ?k)) (t2 (edit ?r))))
+
+  ; an entry the plan gives but no cite task adds: the bibliography must still
+  ; hold it (\nocite, an "exactly seven references" request)
+  (:method m-entry-known
+    :parameters (?k - key)
+    :task (add-entry ?k)
+    :precondition (bib-has ?k)
+    :ordered-subtasks (and))
+
+  (:method m-entry-new
+    :parameters (?k - key)
+    :task (add-entry ?k)
+    :precondition (and (not (bib-has ?k)) (entry-given ?k) (bib-target ?k))
+    :ordered-subtasks (and (t1 (insert-bib-entry ?k))))
+
+  (:method m-entry-new-bibliography
+    :parameters (?k - key)
+    :task (add-entry ?k)
+    :precondition (and (not (bib-has ?k)) (entry-given ?k) (not (bib-target ?k)))
+    :ordered-subtasks (and (t1 (create-bibliography ?k))))
 
   (:action write-region        :parameters (?r - region))
   (:action write-new-file      :parameters (?r - region) :effect (file-exists ?r))

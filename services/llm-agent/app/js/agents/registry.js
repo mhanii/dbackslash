@@ -294,6 +294,13 @@ export const AGENT_REGISTRY = {
     planner: 'orders',
   },
 
+  'bench-hybrid': {
+    ...PLANNED_BENCH,
+    name: 'bench-hybrid',
+    description: 'Benchmark htn with the planner writing the preamble itself (see `hybrid`), falling back to bench-refine tools if the plan does not fit.',
+    planner: 'hybrid',
+  },
+
   'bench-htn': {
     ...PLANNED_BENCH,
     name: 'bench-htn',
@@ -301,9 +308,9 @@ export const AGENT_REGISTRY = {
     planner: 'htn',
   },
 
-  // the domain-size experiment: bench-htn with 20, 50, 100 features
+  // the domain-size experiment: bench-htn with 20, 40, 50, 75, 100 features
   ...Object.fromEntries(
-    ['20', '50', '100'].map(n => [
+    ['20', '40', '50', '75', '100'].map(n => [
       `bench-htn-${n}`,
       { ...PLANNED_BENCH, name: `bench-htn-${n}`, description: `bench-htn with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `htn-${n}` },
     ])

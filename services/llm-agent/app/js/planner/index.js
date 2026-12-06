@@ -32,11 +32,15 @@ export const PLANNER_MODES = {
   req: { scope: false, requirements: true },
   orders: { scope: true, requirements: true, strategy: STRATEGIES.orders },
   htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
+  // htn with the planner writing the preamble itself (planner/strategies.js)
+  hybrid: { scope: true, requirements: true, strategy: STRATEGIES.hybrid },
   // the htn plan worked through by the agent loop (planner/agenda.js)
   'htn-agent': { scope: true, requirements: true, strategy: STRATEGIES.htn, agenda: true },
-  // htn with a 20/50/100-feature domain (planner/featureCatalog.js)
+  // htn with a 20/40/50/75/100-feature domain (planner/featureCatalog.js)
   'htn-20': { scope: true, requirements: true, strategy: STRATEGIES['htn-20'] },
+  'htn-40': { scope: true, requirements: true, strategy: STRATEGIES['htn-40'] },
   'htn-50': { scope: true, requirements: true, strategy: STRATEGIES['htn-50'] },
+  'htn-75': { scope: true, requirements: true, strategy: STRATEGIES['htn-75'] },
   'htn-100': { scope: true, requirements: true, strategy: STRATEGIES['htn-100'] },
 }
 

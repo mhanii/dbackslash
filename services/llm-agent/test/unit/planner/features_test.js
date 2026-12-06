@@ -114,12 +114,20 @@ describe('planner/features', function () {
       options: ['twoside'], name: 'Spanish', where: 'here', text: 'DRAFT', fontFamily: 'Times', caption: true, label: 'tab:x',
     }
 
-    it('has 8, 20, 50 and 100 features, each tier containing the smaller ones', function () {
-      const sizes = ['core', 'essential', 'extended', 'full'].map(t => Object.keys(featuresOf(t)))
-      expect(sizes.map(s => s.length)).to.deep.equal([8, 20, 50, 100])
+    it('has 8, 20, 50, 75 and 100 features, each tier containing the smaller ones', function () {
+      const sizes = ['core', 'essential', 'extended', 'large', 'full'].map(t => Object.keys(featuresOf(t)))
+      expect(sizes.map(s => s.length)).to.deep.equal([8, 20, 50, 75, 100])
       for (let i = 1; i < sizes.length; i++) expect(sizes[i]).to.include.members(sizes[i - 1])
       expect(featuresPrompt('core')).to.equal(featuresPrompt())
       expect(featuresPrompt('full')).to.include('"kind": "subequations"')
+    })
+
+    it('the top pick is core plus 32 known features', function () {
+      const top = Object.keys(featuresOf('top'))
+      expect(top).to.have.length(40)
+      expect(top).to.include.members(Object.keys(featuresOf('core')))
+      expect(top.every(k => featuresOf('full')[k])).to.equal(true)
+      expect(featuresPrompt('top')).to.include('"kind": "page-breaks"')
     })
 
     it('every feature derives with valid check patterns', function () {

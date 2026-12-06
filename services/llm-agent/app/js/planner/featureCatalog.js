@@ -6,7 +6,11 @@
  *   core      the original 8 (features.js), what the htn arm uses
  *   essential +12 here (20 in all)
  *   extended  +30 (50)
- *   full      +50 (100)
+ *   large     +25 (75): the full-tier features of general documents (the
+ *             ones htn-100's plans used, and their kind); leaves out document
+ *             types and special domains (slides, letters, chemistry, circuits,
+ *             forms, animation ...)
+ *   full      +25 (100)
  *
  * Same rules as the core features: packages only where the construct
  * certainly needs one, hints that name the LaTeX way to build it, and checks
@@ -290,7 +294,7 @@ export function extraFeatures(h) {
     cv: simple('full', 'sections (true)', { hints: ['a CV with moderncv (\\cventry, \\section) or a plain article with tabular entries'] }),
     // no check: an enumerate of questions is as valid as the exam class
     exam: simple('full', 'questions (how many), points (true)', { hints: ['exams with the exam class: \\begin{questions} \\question[points] ..., \\begin{parts}, \\begin{solution}; or an enumerate of questions'] }),
-    'title-page': simple('full', 'logo (true when an image is on it), separatePage (true)', {
+    'title-page': simple('large', 'logo (true when an image is on it), separatePage (true)', {
       hints: ['a designed title page: \\begin{titlepage} ... \\end{titlepage} (its own page, no number), or \\maketitle with \\title/\\author/\\date; a logo with \\includegraphics inside it'],
       project: [['a title page', String.raw`\\begin\{titlepage\}|\\maketitle`]],
     }),
@@ -299,14 +303,14 @@ export function extraFeatures(h) {
     circuit: simple('full', 'components (true)', { packages: ['circuitikz'], hints: ['circuits with circuitikz: \\begin{circuitikz} \\draw (0,0) to[R=$R_1$] (2,0) ...'], region: [['a circuit', String.raw`\\begin\{circuitikz\}|\\begin\{tikzpicture\}[\s\S]*to\[`]] }),
     feynman: simple('full', 'diagrams (true)', { hints: ['Feynman diagrams with tikz-feynman (\\feynmandiagram under lualatex, or \\begin{feynman} in a tikzpicture) or TikZ by hand'], region: [['a Feynman diagram', String.raw`\\feynmandiagram|\\begin\{feynman\}|\\begin\{tikzpicture\}|\\begin\{fmfgraph`]] }),
     gantt: simple('full', 'tasks (how many)', { packages: ['pgfgantt'], hints: ['Gantt charts with pgfgantt: \\begin{ganttchart}{1}{12} \\gantttitle .. \\ganttbar{Task}{1}{4}'], region: [['a Gantt chart', String.raw`\\begin\{ganttchart\}|\\begin\{tikzpicture\}`]] }),
-    'pie-chart': simple('full', 'slices (how many)', { hints: ['pie charts with pgf-pie (\\pie{30/A, 70/B}) or TikZ arcs'], region: [['a pie chart', String.raw`\\pie\b|\\begin\{tikzpicture\}`]] }),
+    'pie-chart': simple('large', 'slices (how many)', { hints: ['pie charts with pgf-pie (\\pie{30/A, 70/B}) or TikZ arcs'], region: [['a pie chart', String.raw`\\pie\b|\\begin\{tikzpicture\}`]] }),
     'commutative-diagram': simple('full', 'objects (how many)', { packages: ['tikz-cd'], hints: ['commutative diagrams with tikz-cd: \\begin{tikzcd} A \\arrow[r, "f"] & B \\end{tikzcd}'], region: [['a commutative diagram', String.raw`\\begin\{(?:tikzcd|tikzpicture|CD|xy)\}|\\xymatrix`]] }),
     'proof-tree': simple('full', 'rules (true)', { packages: ['bussproofs'], hints: ['natural-deduction proof trees with bussproofs: \\begin{prooftree} \\AxiomC{..} \\UnaryInfC{..} \\end{prooftree}'], region: [['a proof tree', String.raw`\\begin\{prooftree\}|\\infer|\\inferrule|\\AxiomC`]] }),
     'physics-notation': simple('full', 'braket (true), derivatives (true)', { hints: ['physics notation: \\ket, \\bra, \\braket (braket or physics), derivatives \\dv, \\pdv (physics) or \\frac{d}{dx} by hand'] }),
     // mathematics
-    subequations: simple('full', 'count (sub-numbered equations)', { packages: ['amsmath'], hints: ['equations numbered (1a), (1b) with \\begin{subequations} around an align or several equation environments'], region: [['sub-numbered equations', String.raw`\\begin\{subequations\}|\\tag\{|\\begin\{subnumcases\}`]] }),
-    'boxed-math': simple('full', 'present (true)', { hints: ['framed equations: \\boxed{..} inside the math (amsmath), or empheq / tcolorbox for a whole display'], region: [['a framed equation', String.raw`\\boxed\{|\\begin\{empheq\}|\\tcbhighmath|\\begin\{tcolorbox\}|\\tcbox|\\(?:f|color|fcolor|frame)box\s*(?:\{[^}]*\}\s*)*\{\s*\$`]] }),
-    'math-symbols': simple('full', 'blackboard (true, \\mathbb), calligraphic (true, \\mathcal), boldVectors (true)', {
+    subequations: simple('large', 'count (sub-numbered equations)', { packages: ['amsmath'], hints: ['equations numbered (1a), (1b) with \\begin{subequations} around an align or several equation environments'], region: [['sub-numbered equations', String.raw`\\begin\{subequations\}|\\tag\{|\\begin\{subnumcases\}`]] }),
+    'boxed-math': simple('large', 'present (true)', { hints: ['framed equations: \\boxed{..} inside the math (amsmath), or empheq / tcolorbox for a whole display'], region: [['a framed equation', String.raw`\\boxed\{|\\begin\{empheq\}|\\tcbhighmath|\\begin\{tcolorbox\}|\\tcbox|\\(?:f|color|fcolor|frame)box\s*(?:\{[^}]*\}\s*)*\{\s*\$`]] }),
+    'math-symbols': simple('large', 'blackboard (true, \\mathbb), calligraphic (true, \\mathcal), boldVectors (true)', {
       hints: ['math alphabets: \\mathbb{R} (amssymb), \\mathcal{L}, \\mathfrak{g} (amssymb), bold vectors with \\bm{v} (bm) or \\mathbf{v}'],
       more(f, d) {
         if (yes(f.blackboard)) {
@@ -325,22 +329,22 @@ export function extraFeatures(h) {
         for (const n of names) d.project.push(has(`defines ${n}`, String.raw`\\(?:newenvironment|renewenvironment|NewDocumentEnvironment|newtcolorbox|newtheorem|newtcbtheorem|newmdenv|DeclareTColorBox)\*?\s*(\[[^\]]*\])?\s*\{` + n + String.raw`\}|\\declaretheorem(?:\[[^\]]*\])?\{` + n + String.raw`\}`))
       },
     }),
-    conditional: simple('full', 'on ("page parity"|"counter"|"value")', { hints: ['conditional formatting computed by LaTeX: \\ifodd\\value{page}, \\ifthenelse{\\isodd{..}}{..}{..} (ifthen), \\ifnum, \\ifcase, \\IfValueTF; odd/even pages also via \\checkoddpage (changepage) or the shipout hook'], project: [['a conditional', String.raw`\\ifodd|\\ifthenelse|\\ifnum|\\ifcase|\\ifdim|\\IfValueTF|\\checkoddpage|\\ifoddpage|\\ifboolexpr|\\iftoggle|\\ifbool`]] }),
+    conditional: simple('large', 'on ("page parity"|"counter"|"value")', { hints: ['conditional formatting computed by LaTeX: \\ifodd\\value{page}, \\ifthenelse{\\isodd{..}}{..}{..} (ifthen), \\ifnum, \\ifcase, \\IfValueTF; odd/even pages also via \\checkoddpage (changepage) or the shipout hook'], project: [['a conditional', String.raw`\\ifodd|\\ifthenelse|\\ifnum|\\ifcase|\\ifdim|\\IfValueTF|\\checkoddpage|\\ifoddpage|\\ifboolexpr|\\iftoggle|\\ifbool`]] }),
     loop: simple('full', 'count (repetitions)', { hints: ['repetition computed by LaTeX: \\foreach (pgffor), \\multido, \\loop ... \\repeat, \\forloop'], project: [['a loop', String.raw`\\foreach|\\multido|\\loop\b|\\forloop|\\whiledo|\\pgfplotsinvokeforeach|\\int_step`]] }),
     'computed-values': simple('full', 'what (what the document computes)', { hints: ['values computed by LaTeX: \\fpeval{..} (xfp), \\pgfmathparse{..}\\pgfmathresult, \\numexpr, \\FPeval (fp), calc for lengths'], project: [['a computation', String.raw`\\fpeval|\\pgfmathparse|\\pgfmathsetmacro|\\numexpr|\\FPeval|\\FPadd|\\fp_eval|\\inteval|\\pgfmathtruncatemacro|\\calc`]] }),
-    'per-page-counters': simple('full', 'counter (what restarts on every page, e.g. "footnote", "equation")', {
+    'per-page-counters': simple('large', 'counter (what restarts on every page, e.g. "footnote", "equation")', {
       hints: ['a counter that restarts on every page: \\MakePerPage{footnote} (perpage), or \\counterwithin*{..}{page}; a per-page count read back in the header needs zref-perpage or a value saved at shipout'],
       project: [['a per-page counter', String.raw`\\MakePerPage|\\MakeSortedPerPage|perpage|zref|\\counterwithin\*?\{\w+\}\{page\}|\\AddToHook\{shipout|\\AtBeginShipout|\\AddEverypageHook`]],
     }),
     'date-format': simple('full', 'format (as the request gives it)', { hints: ['dates: \\today, or datetime2 (\\DTMsetdatestyle, \\DTMdate, \\DTMnow) for a custom format'], project: [['a date', String.raw`\\today|\\DTM\w+|\\date\{|\\formatdate|\\usdate|\\currenttime`]] }),
     // references and notes
-    'bibliography-filter': simple('full', 'by ("type"|"keyword"|"category"), groups (the groups the request separates, e.g. ["journal", "conference"])', {
+    'bibliography-filter': simple('large', 'by ("type"|"keyword"|"category"), groups (the groups the request separates, e.g. ["journal", "conference"])', {
       hints: [
         'a bibliography split into groups: biblatex \\printbibliography[type=article, heading=subbibliography, title={Journal papers}] once per group (or keyword=/category=); with BibTeX, separate thebibliography lists or the multibib package',
       ],
       project: [['a split bibliography', String.raw`\\printbibliography\s*\[[^\]]*(?:type|keyword|category|nottype|notkeyword)\s*=|\\newcites|\\defbibfilter|\\DeclareBibliographyCategory|\\begin\{thebibliography\}[\s\S]*\\begin\{thebibliography\}`]],
     }),
-    'citation-style': simple('full', 'style ("author-year"|"numeric"|"alphabetic"), parenthetical (true when citations read (Author, 2020))', {
+    'citation-style': simple('large', 'style ("author-year"|"numeric"|"alphabetic"), parenthetical (true when citations read (Author, 2020))', {
       hints: ['citation styles: natbib with \\citep{..} / \\citet{..} for author-year, or biblatex with style=authoryear / numeric / alphabetic; \\bibliographystyle{plainnat} for natbib author-year'],
       more(f, d) {
         if (f.style === 'author-year')
@@ -349,7 +353,7 @@ export function extraFeatures(h) {
     }),
     'cross-file-refs': simple('full', 'document (the other document)', { hints: ['references into another document with xr (\\externaldocument{other}) or xr-hyper'] }),
     endnotes: simple('full', 'count (notes)', { hints: ['endnotes with the endnotes package (\\endnote{..}, \\theendnotes) or enotez'], project: [['endnotes', String.raw`\\endnote|\\theendnotes|\\printendnotes|\\enote`]] }),
-    'lists-of': simple('full', 'algorithms (true), listings (true), localToc (true when a part has its own table of contents)', {
+    'lists-of': simple('large', 'algorithms (true), listings (true), localToc (true when a part has its own table of contents)', {
       hints: ['lists beyond figures and tables: \\listofalgorithms (algorithm) or \\listofalgorithmes (algorithm2e), \\lstlistoflistings (listings), \\localtableofcontents (etoc) or \\minitoc'],
       more(f, d) {
         if (yes(f.algorithms)) d.project.push(has('a list of algorithms', String.raw`\\listofalgorithm`))
@@ -360,41 +364,41 @@ export function extraFeatures(h) {
     // no check: a description list or a table of symbols is as valid
     nomenclature: simple('full', 'symbols (true)', { hints: ['a list of symbols with nomencl (\\makenomenclature, \\nomenclature{$x$}{..}, \\printnomenclature), glossaries symbols, or a description list'] }),
     // page and layout
-    'page-background': simple('full', 'color (the page colour), border (true when every page is framed)', {
+    'page-background': simple('large', 'color (the page colour), border (true when every page is framed)', {
       packages: ['xcolor'],
       hints: ['page backgrounds: \\pagecolor{..} for one colour; frames and per-page backgrounds with \\AddToHook{shipout/background}{..} or eso-pic, drawing a TikZ rectangle from current page.north west to current page.south east'],
       project: [['a page background', String.raw`\\pagecolor|\\AddToHook\{shipout|\\AddToShipoutPicture|\\backgroundsetup|eso-pic|current page|\\fancypagestyle`]],
     }),
-    'page-x-of-y': simple('full', 'where ("header"|"footer")', {
+    'page-x-of-y': simple('large', 'where ("header"|"footer")', {
       hints: ['"Page X of Y": \\thepage of \\pageref{LastPage} (lastpage), or \\pageref*{LastPage} with hyperref; zref-totpages for a counter'],
       project: [['a total page count', String.raw`LastPage|\\totalpages|\\ztotpages|\\pageref\*?\{TotPages\}|lastpage`]],
     }),
-    'page-breaks': simple('full', 'minPages (the least number of pages the request asks for), newPageFor (what starts on a new page)', {
+    'page-breaks': simple('large', 'minPages (the least number of pages the request asks for), newPageFor (what starts on a new page)', {
       hints: ['page breaks with \\newpage / \\clearpage (\\cleardoublepage for a right-hand page); enough content for the pages the request asks for'],
       more(f, d) {
         const n = int(f.minPages)
         if (n && n > 1) d.project.push({ text: `at least ${n} pages`, kind: 'pdf_page_count', params: { min: n } })
       },
     }),
-    'spanning-float': simple('full', 'what ("figure"|"table")', {
+    'spanning-float': simple('large', 'what ("figure"|"table")', {
       hints: ['in two-column documents a float spans both columns with the starred environment: \\begin{figure*} / \\begin{table*} (placed at the top of a page)'],
       region: [['a float spanning both columns', String.raw`\\begin\{(?:figure|table)\*\}|\\begin\{strip\}`]],
     }),
     'qr-code': simple('full', 'content (what it encodes)', { packages: ['qrcode'], hints: ['QR codes with the qrcode package: \\qrcode{https://...}'], region: [['a QR code', String.raw`\\qrcode`]] }),
     'pdf-form': simple('full', 'fields (how many)', { packages: ['hyperref'], hints: ['PDF form fields with hyperref: \\begin{Form} \\TextField{Name} \\CheckBox{..} \\end{Form}'], region: [['form fields', String.raw`\\TextField|\\CheckBox|\\ChoiceMenu|\\PushButton|\\begin\{Form\}`]] }),
     animation: simple('full', 'frames (how many)', { packages: ['animate'], hints: ['animations with the animate package: \\begin{animateinline}[controls]{12} ... \\newframe ... \\end{animateinline}'], region: [['an animation', String.raw`\\begin\{animateinline\}|\\animategraphics`]] }),
-    'line-numbers': simple('full', 'modulo (number every n lines)', { packages: ['lineno'], hints: ['line numbers with lineno: \\linenumbers (or \\begin{linenumbers})'], project: [['line numbers', String.raw`\\linenumbers|\\begin\{linenumbers\}|\\usepackage\s*\[[^\]]*\]\s*\{lineno\}`]] }),
+    'line-numbers': simple('large', 'modulo (number every n lines)', { packages: ['lineno'], hints: ['line numbers with lineno: \\linenumbers (or \\begin{linenumbers})'], project: [['line numbers', String.raw`\\linenumbers|\\begin\{linenumbers\}|\\usepackage\s*\[[^\]]*\]\s*\{lineno\}`]] }),
     // tables
-    'aligned-numbers': simple('full', 'decimal (true when numbers align at the decimal point)', {
+    'aligned-numbers': simple('large', 'decimal (true when numbers align at the decimal point)', {
       packages: ['siunitx'],
       hints: ['numbers aligned at the decimal point: the S column type of siunitx (\\begin{tabular}{l S[table-format=2.3]}), headers in braces; or dcolumn'],
       region: [['decimal alignment', String.raw`\\begin\{(?:tabular|tabularx|longtable|tblr)\*?\}(?:\{[^{}]*\})?\{[^{}]*S(?:\[[^\]]*\])?|D\{\.\}|\\tablenum|si\{`]],
     }),
-    'table-width': simple('full', 'full (true when the table spans the text width)', {
+    'table-width': simple('large', 'full (true when the table spans the text width)', {
       hints: ['tables as wide as the text: tabularx (\\begin{tabularx}{\\textwidth}{l X X}) or tabular* with @{\\extracolsep{\\fill}}; \\resizebox only as a last resort'],
       region: [['a width-filling table', String.raw`\\begin\{(?:tabularx|xltabular|tabulary|tblr|longtblr)\}|\\begin\{tabular\*\}\s*\{\\(?:text|line|column)width\}|\\resizebox\s*\{\\(?:text|line|column)width\}|\\adjustbox\{[^}]*width\s*=\s*\\(?:text|line|column)width`]],
     }),
-    'table-rules': simple('full', 'thickness (true when some rules are thicker), color (true when rules are coloured), around ("row"|"cell", what a frame encloses)', {
+    'table-rules': simple('large', 'thickness (true when some rules are thicker), color (true when rules are coloured), around ("row"|"cell", what a frame encloses)', {
       hints: [
         'rule weight and colour: \\specialrule{1.5pt}{0pt}{0pt} or \\toprule[1.5pt] (booktabs), \\Xhline{2pt} (makecell), \\setlength{\\arrayrulewidth}{..}; colours with \\arrayrulecolor{..} (colortbl). A frame around a row needs vertical rules on its cells (|c|) as well as rules above and below',
       ],
@@ -406,10 +410,10 @@ export function extraFeatures(h) {
     // no check: a borderless tabular aligns text as validly as tabbing
     tabbing: simple('full', 'stops (how many tab stops)', { hints: ['text aligned at tab stops without a table: \\begin{tabbing} with \\= to set stops and \\> to move, rows ending in \\\\'] }),
     // images
-    'image-overlay': simple('full', 'labels (true when text or arrows sit on the image)', { hints: ['annotations over an image: a TikZ node holding the \\includegraphics and nodes placed relative to it, or overpic'], region: [['an overlay', String.raw`\\begin\{(?:tikzpicture|overpic|picture)\}|\\put\(`]] }),
-    'image-crop': simple('full', 'trim (true)', { hints: ['cropping an image: \\includegraphics[trim=l b r t, clip]{..} or viewport'], region: [['a cropped image', String.raw`\\includegraphics\s*\[[^\]]*(?:trim|viewport|\bclip\b)|\\adjincludegraphics`]] }),
+    'image-overlay': simple('large', 'labels (true when text or arrows sit on the image)', { hints: ['annotations over an image: a TikZ node holding the \\includegraphics and nodes placed relative to it, or overpic'], region: [['an overlay', String.raw`\\begin\{(?:tikzpicture|overpic|picture)\}|\\put\(`]] }),
+    'image-crop': simple('large', 'trim (true)', { hints: ['cropping an image: \\includegraphics[trim=l b r t, clip]{..} or viewport'], region: [['a cropped image', String.raw`\\includegraphics\s*\[[^\]]*(?:trim|viewport|\bclip\b)|\\adjincludegraphics`]] }),
     // typography
-    'font-size': simple('full', 'base (the body size the request names, e.g. "11pt"), relative (true when parts use \\large, \\small ...)', {
+    'font-size': simple('large', 'base (the body size the request names, e.g. "11pt"), relative (true when parts use \\large, \\small ...)', {
       hints: ['font sizes: the body size as a class option ([11pt], [12pt]; extsizes for others), parts with \\small, \\large, \\Large ..., an exact size with \\fontsize{11}{13}\\selectfont'],
       more(f, d) {
         const base = typeof f.base === 'string' && /^\d+(\.\d+)?pt$/.test(f.base) ? f.base : null
@@ -417,7 +421,7 @@ export function extraFeatures(h) {
         if (base && base !== '10pt') d.project.push(has(`${base} type`, String.raw`\\documentclass\s*\[[^\]]*\b` + base.replace('.', '\\.') + String.raw`\b|\\fontsize\{` + base.replace('pt', '') + String.raw`(?:pt)?\}|fontsize\s*=\s*` + base.replace('.', '\\.')))
       },
     }),
-    'list-layout': simple('full', 'inline (true when items run in a sentence), spacing (true when item spacing is set), levelStyles (true when each nesting level has its own label or font)', {
+    'list-layout': simple('large', 'inline (true when items run in a sentence), spacing (true when item spacing is set), levelStyles (true when each nesting level has its own label or font)', {
       packages: ['enumitem'],
       hints: ['list layout with enumitem: \\begin{itemize}[itemsep=2pt, leftmargin=*], inline lists with \\begin{enumerate*} (the inline option), a style per level with \\setlist[enumerate,2]{label=\\textit{\\alph*)}}'],
       more(f, d) {
@@ -428,9 +432,9 @@ export function extraFeatures(h) {
         if (yes(f.levelStyles)) d.project.push(has('a style per list level', String.raw`\\setlist\s*\[[^\]]*\d|\\renewcommand\s*\{?\\(?:labelenum|labelitem|theenum)(?:i{1,3}|iv)\b|\\begin\{(?:enumerate|itemize)\}\s*\[`))
       },
     }),
-    'horizontal-rules': simple('full', 'between (what the rule separates)', { hints: ['a horizontal line between blocks: \\noindent\\rule{\\linewidth}{0.4pt}, \\hrule, or \\hrulefill'], region: [['a horizontal rule', String.raw`\\rule\s*(\[[^\]]*\])?\s*\{[^{}]+\}\s*\{\s*\d*\.?\d+\s*(?:pt|mm|bp|em|ex|px)\s*\}|\\hrule\b|\\hrulefill|\\HRule|\\titlerule|\\draw\b[^;]*--`]] }),
-    'text-decoration': simple('full', 'underline (true), strikeout (true), highlight (true)', { hints: ['underline with \\underline or \\uline (ulem, breaks across lines), strike-out with \\sout (ulem) or \\st (soul), highlight with \\hl (soul) or \\colorbox'], region: [['decorated text', String.raw`\\underline|\\uline|\\uuline|\\uwave|\\sout|\\xout|\\st\{|\\hl\{|\\ul\{|\\colorbox|\\highLight|\\hlc\b`]] }),
-    multilingual: simple('full', 'languages (the languages the document mixes)', {
+    'horizontal-rules': simple('large', 'between (what the rule separates)', { hints: ['a horizontal line between blocks: \\noindent\\rule{\\linewidth}{0.4pt}, \\hrule, or \\hrulefill'], region: [['a horizontal rule', String.raw`\\rule\s*(\[[^\]]*\])?\s*\{[^{}]+\}\s*\{\s*\d*\.?\d+\s*(?:pt|mm|bp|em|ex|px)\s*\}|\\hrule\b|\\hrulefill|\\HRule|\\titlerule|\\draw\b[^;]*--`]] }),
+    'text-decoration': simple('large', 'underline (true), strikeout (true), highlight (true)', { hints: ['underline with \\underline or \\uline (ulem, breaks across lines), strike-out with \\sout (ulem) or \\st (soul), highlight with \\hl (soul) or \\colorbox'], region: [['decorated text', String.raw`\\underline|\\uline|\\uuline|\\uwave|\\sout|\\xout|\\st\{|\\hl\{|\\ul\{|\\colorbox|\\highLight|\\hlc\b`]] }),
+    multilingual: simple('large', 'languages (the languages the document mixes)', {
       hints: ['several languages: babel with all of them (\\usepackage[english,spanish]{babel}, last is main) and \\foreignlanguage{..}{..} / \\begin{otherlanguage}{..}'],
       project: [['language switching', String.raw`\\foreignlanguage|\\begin\{otherlanguage\*?\}|\\selectlanguage|\\usepackage\s*\[[^\]]*,[^\]]*\]\s*\{babel\}|\\setotherlanguages?|\\babeltags`]],
     }),
