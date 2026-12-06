@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { preparePlan, requestInConversation } from '../../../app/js/planner/index.js'
-import { attributeFailures, bindOrders, codeSteps, dropDuplicateSingletons, keepEdges, lineDiff, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
+import { attributeFailures, bindOrders, callText, codeSteps, dropDuplicateSingletons, keepEdges, lineDiff, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = [
@@ -393,6 +393,24 @@ describe('planner/orders', function () {
     expect(second).to.match(/Failing before: [^\n]*itshape undefined/)
     expect(second).to.match(/Failing after: [^\n]*italic undefined/)
     expect(state.doc).to.include('font=it}')
+  })
+
+  it('retries an empty reply that hit the output cap once, with a larger cap', async function () {
+    const caps = []
+    const generate = async opts => {
+      caps.push(opts.maxOutputTokens)
+      return caps.length === 1
+        ? { text: '', finishReason: 'length', usage: { inputTokens: 10, outputTokens: 24000 } }
+        : { text: '<region id="w1">x</region>', finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 30000 } }
+    }
+    const r = await callText({ model: null, system: 's', prompt: 'p', maxOutputTokens: 24000, generate })
+    expect(caps).to.deep.equal([24000, 48000])
+    expect(r).to.include({ text: '<region id="w1">x</region>', inputTokens: 20, outputTokens: 54000 })
+    // a reply with text is not retried
+    caps.length = 0
+    const ok = async opts => (caps.push(opts.maxOutputTokens), { text: 'fine', finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 5 } })
+    expect((await callText({ model: null, system: 's', prompt: 'p', maxOutputTokens: 24000, generate: ok })).text).to.equal('fine')
+    expect(caps).to.deep.equal([24000])
   })
 
   it('lineDiff lists removed and added lines, unchanged ones left out', function () {

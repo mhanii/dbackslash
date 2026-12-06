@@ -554,15 +554,31 @@ function preambles(live, orders) {
   return parts.join('\n')
 }
 
-async function callText({ model, system, prompt, temperature, abortSignal, maxOutputTokens, generate = generateText }) {
+/** Largest output budget a retry may ask for (DeepSeek v4 accepts 64k). */
+const MAX_OUTPUT_CAP = 64_000
+
+export async function callText({ model, system, prompt, temperature, abortSignal, maxOutputTokens, generate = generateText }) {
   const started = Date.now()
-  const res = await generate({ model, system, prompt, abortSignal, ...(maxOutputTokens ? { maxOutputTokens } : {}), ...(temperature != null ? { temperature } : {}) })
+  const call = cap => generate({ model, system, prompt, abortSignal, ...(cap ? { maxOutputTokens: cap } : {}), ...(temperature != null ? { temperature } : {}) })
+  let res = await call(maxOutputTokens)
+  let inputTokens = res.usage?.inputTokens ?? 0
+  let outputTokens = res.usage?.outputTokens ?? 0
+  const replies = [res.text ?? '']
+  // A reasoning model can spend the whole budget thinking and return no
+  // text: that is not an answer. Retry once with a larger budget.
+  const hitCap = r => r.finishReason === 'length' || (maxOutputTokens != null && (r.usage?.outputTokens ?? 0) >= maxOutputTokens)
+  if (!(res.text ?? '').trim() && maxOutputTokens && maxOutputTokens < MAX_OUTPUT_CAP && hitCap(res)) {
+    res = await call(Math.min(maxOutputTokens * 2, MAX_OUTPUT_CAP))
+    inputTokens += res.usage?.inputTokens ?? 0
+    outputTokens += res.usage?.outputTokens ?? 0
+    replies.push(res.text ?? '')
+  }
   return {
     text: res.text ?? '',
-    inputTokens: res.usage?.inputTokens ?? 0,
-    outputTokens: res.usage?.outputTokens ?? 0,
+    inputTokens,
+    outputTokens,
     latencyMs: Date.now() - started,
-    trace: { system, prompt, replies: [res.text ?? ''] },
+    trace: { system, prompt, replies },
   }
 }
 
