@@ -25,6 +25,7 @@ import { listAnchors, maskComments } from '../latex/structure.js'
 import { moveFile } from '../tools/move_file.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { sendEdit } from '../tools/edit_file.js'
+import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_changes.js'
 import { checkOrders, renderCheck } from './orders.js'
 import { renderFeatures } from './features.js'
 import { updateReferences } from './latexOps.js'
@@ -247,6 +248,7 @@ async function runFileOps({ ctx, primitives, files, orders }) {
       }
       let n = 0
       for (const f of files) {
+        await autoAcceptTrackChangesBeforeEdit({ path: f.path }, ctx)
         const content = await fetchDocContent(ctx, f.docId)
         if (content == null) continue
         let text = content

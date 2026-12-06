@@ -141,6 +141,17 @@ describe('JudgeEvaluator', function () {
     expect(judged).to.include('\\input{main}')
   })
 
+  it('expands a part that is \\input twice, both times', function () {
+    const text = pickEntrypointContent({
+      entrypoint: 'main.tex',
+      files: [
+        { path: 'main.tex', content: 'A \\input{shared} B \\input{shared} C' },
+        { path: 'shared.tex', content: 'SHARED' },
+      ],
+    })
+    expect(text).to.equal('A SHARED B SHARED C')
+  })
+
   it('shows bibliography databases after the flattened source', function () {
     const text = pickEntrypointContent({
       entrypoint: 'main.tex',

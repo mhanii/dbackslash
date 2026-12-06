@@ -34,6 +34,21 @@ services:
     networks:
       default: null
     restart: unless-stopped
+  chroma:
+    image: chromadb/chroma:1.5.9
+    networks:
+      default: null
+    ports:
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: "8000"
+        target: 8000
+    volumes:
+      - source: chroma-data
+        target: /data
+        type: volume
+        volume: {}
   clsi:
     build:
       context: ..
@@ -140,9 +155,9 @@ services:
       - path: ./dev.env
         required: true
     environment:
-      - NODE_ENV=production
       - OVERLEAF_EDITOR_PROJECT_BLOBS_BUCKET=/buckets/project_blobs
       - OVERLEAF_EDITOR_BLOBS_BUCKET=/buckets/blobs
+      - NODE_ENV=production
     networks:
       default: null
     restart: unless-stopped
@@ -485,6 +500,8 @@ services:
         target: /overleaf/services/web/webpack.config.dev-env.js
         type: bind
 volumes:
+  chroma-data:
+    name: develop_chroma-data
   clsi-cache:
     name: develop_clsi-cache
   clsi-compiles:

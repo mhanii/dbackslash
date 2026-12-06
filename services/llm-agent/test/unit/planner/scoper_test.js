@@ -36,6 +36,13 @@ describe('planner', function () {
     expect(generate.calls[2].prompt).to.include('invalid')
   })
 
+  it('callJson keeps the usage of failed attempts on the error it throws', async function () {
+    const generate = fakeGenerate('not json', 'still not json')
+    const err = await callJson({ model: null, system: 's', prompt: 'p', schema: z.object({ x: z.number() }), attempts: 2, generate }).catch(e => e)
+    expect(err).to.be.an('error')
+    expect(err.usage).to.include({ inputTokens: 20, outputTokens: 10 })
+  })
+
   it('grants write tools only when the plan uses them', function () {
     const scope = emptyScope()
     const allowed = ['read_file', 'edit_file', 'create_file', 'delete_file', 'request_scope']
