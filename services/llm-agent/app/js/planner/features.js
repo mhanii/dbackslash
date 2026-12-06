@@ -310,7 +310,7 @@ const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
  */
 export function backedSlots(raw, request) {
   const text = request.toLowerCase()
-  const said = n => new RegExp(`(?<![\\d.])${n}(?![\\d.]\\d)`).test(text) || (n <= 20 && new RegExp(`\\b${NUMBER_WORDS[n]}\\b`).test(text))
+  const said = n => new RegExp(`(?<![\\d.])${n}(?!\\d|\\.\\d)`).test(text) || (n <= 20 && new RegExp(`\\b${NUMBER_WORDS[n]}\\b`).test(text))
   const feature = { ...raw }
   const dropped = []
   for (const [k, v] of Object.entries(raw)) {
@@ -348,17 +348,17 @@ export function applyFeatures(plan, orders, tier = 'core', request = null) {
   const dropped = []
   for (const o of orders) {
     o.hints = []
-    o.features = (o.features ?? [])
-      .filter(f => f && typeof f === 'object' && features[f.kind])
+    const raw = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
+    // the planner's own checks a feature owns go first, judged on the feature
+    // as written: dropping a guessed slot also drops the check it replaced
+    o.checks = o.checks.filter(c => !raw.some(f => features[f.kind].owns?.(c, f)))
+    o.features = raw
       .map(f => {
         if (request == null) return f
         const b = backedSlots(f, request)
         dropped.push(...b.dropped.map(d => `${o.id}.${d}`))
         return b.feature
       })
-    // the planner's own checks a feature owns go first, before any derived
-    // check is added: a second table must not remove the first one's checks
-    o.checks = o.checks.filter(c => !o.features?.some(f => features[f.kind].owns?.(c, f)))
     for (const raw of o.features) {
       const def = features[raw.kind]
       const d = def.derive(raw)

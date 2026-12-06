@@ -143,6 +143,11 @@ describe('planner/features', function () {
       // given as digits or words, or rows one more than the request (the header row)
       expect(backedSlots({ kind: 'table', rows: 11, cols: 3 }, 'a header and 10 data rows in three columns').dropped).to.deep.equal([])
       expect(backedSlots({ kind: 'table', rows: 2 }, 'version 2.5').dropped).to.deep.equal(['table.rows=2'])
+      expect(backedSlots({ kind: 'table', cols: 2 }, 'a table of 20 rows').dropped).to.deep.equal(['table.cols=2'])
+      // the planner's own table_dims for a guessed shape goes with the guess
+      const o3 = { id: 'w1', checks: [{ kind: 'table_dims', params: { rows: 5, cols: 4 }, text: 'shape' }], features: [{ kind: 'table', rows: 5, cols: 4 }] }
+      applyFeatures(plan(), [o3], 'core', req)
+      expect(o3.checks.filter(c => c.kind === 'table_dims')).to.have.length(0)
       // no request: nothing dropped
       const o2 = order([{ kind: 'table', rows: 5, cols: 4 }])
       expect(applyFeatures(plan(), [o2]).dropped).to.deep.equal([])
