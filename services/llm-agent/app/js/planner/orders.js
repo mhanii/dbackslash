@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import { generateText } from 'ai'
 import { CheckSchema } from '../requirements/schema.js'
-import { runChecks } from '../requirements/checkers.js'
+import { runChecks, SECTIONING } from '../requirements/checkers.js'
 import { renderAnchors } from './scoper.js'
 import { callJson } from './llmJson.js'
 import {
@@ -158,7 +158,7 @@ export function renderCheck(c) {
     case 'source_count':
       return `must match the JavaScript regular expression /${p.pattern}/ ${range()} time(s)`
     case 'env_count':
-      return `must contain ${range()} \\begin{${p.name}} environment(s)`
+      return SECTIONING.test(String(p.name)) ? `must contain ${range()} \\${p.name}{...} command(s)` : `must contain ${range()} \\begin{${p.name}} environment(s)`
     case 'paragraph_count':
       return `must contain ${range()} text paragraph(s) (separated by blank lines, outside environments)`
     case 'package_loaded':
@@ -737,7 +737,10 @@ export async function executePlan(p) {
       return edit ? applyEdit(target, edit) : `cannot insert into ${target}`
     }
     const root = rootPath()
-    const bib = create && root ? createBibliography(contents[root], entry) : null
+    // the style a bibliography feature names ("APA only": apalike); the
+    // executor is told not to write bibliography commands, so code must
+    const style = orders.flatMap(o => o.features ?? []).find(f => f?.kind === 'bibliography' && f.bibStyle)?.bibStyle
+    const bib = create && root ? createBibliography(contents[root], entry, { style }) : null
     if (!bib) return 'no bibliography for this entry kind'
     if (bib.file) {
       const created = await createFile(bib.file, ctx)
@@ -965,10 +968,11 @@ export async function executePlan(p) {
         continue
       }
     }
-    // A repair that left exactly the same failures (with the same evidence)
-    // will not do better on a second try (an unsatisfiable or misjudged
-    // contract): stop.
-    const signature = JSON.stringify(failing.map(f => [f.kind, f.order, f.text, f.evidence]))
+    // A repair that left exactly the same failures (with the same evidence
+    // and the same compile errors) will not do better on a second try (an
+    // unsatisfiable or misjudged contract): stop. Without a PDF the checks
+    // only say "compile failed", so the errors tell a changed build apart.
+    const signature = JSON.stringify([failing.map(f => [f.kind, f.order, f.text, f.evidence]), errors.map(e => [normPath(e.file), e.line, String(e.message).split('\n')[0]])])
     if (repairs >= MAX_REPAIRS || (repairs > 0 && signature === lastFailures)) break
     lastFailures = signature
     repairs++

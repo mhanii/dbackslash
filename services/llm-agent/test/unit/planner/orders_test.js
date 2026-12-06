@@ -337,6 +337,8 @@ describe('planner/orders', function () {
     expect(renderCheck({ kind: 'source_contains', params: { text: '\\hline', absent: true } })).to.include('must NOT contain')
     expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2 } })).to.include('3 rows (or 3 rows plus a header row)')
     expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2, exact: true } })).to.include('exactly 3 rows in total, the header row counted')
+    expect(renderCheck({ kind: 'env_count', params: { name: 'section', equals: 2 } })).to.include('\\section{...} command(s)')
+    expect(renderCheck({ kind: 'env_count', params: { name: 'figure', min: 1 } })).to.include('\\begin{figure} environment(s)')
   })
 
   it('marks regions inline and attributes compile errors to the order that owns the line', function () {
@@ -497,6 +499,41 @@ describe('planner/orders', function () {
     // both repairs broke the build: each was undone, and the second was told why
     expect(steps.filter(s => s === 'planner.repair')).to.have.lengthOf(2)
     expect(generate.calls[3].prompt).to.include('made the build worse and was undone')
+  })
+
+  it('repairs again when the failures read the same but the compile errors changed (from benchmark runs)', async function () {
+    // A6F96BAB (htn-50): no PDF before and after the first repair, so every
+    // check said "compile failed"; the errors had changed, the second round never ran
+    const run = async (...repairs) => {
+      const state = fakeDocUpdater(DOC)
+      const steps = []
+      const generate = fakeGenerate(
+        JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] }] }),
+        '<region id="w1">\nsubfigure in a cell\n</region>',
+        ...repairs
+      )
+      const ctx = makeCtx()
+      ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+      const p = await preparePlan({
+        agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+        input: /** @type {any} */ ({ userMessage: 'say hello' }),
+        ctx,
+        model: null,
+        charge: async name => steps.push(name),
+        generate,
+        checkEnv: async () => ({
+          files: { 'main.tex': state.doc },
+          mainPath: 'main.tex',
+          compile: async () => ({ success: false, errors: [{ file: 'main.tex', line: 3, message: state.doc.includes('subfigure') ? 'subfigure outside float' : 'Misplaced \\noalign' }], warnings: [], pageCount: null }),
+          pdf: async () => null,
+        }),
+      })
+      await p.execute()
+      return steps.filter(s => s === 'planner.repair').length
+    }
+    expect(await run('<region id="w1">\nsubcaptionbox in a cell\n</region>')).to.equal(2)
+    // the same errors after a repair: no second round
+    expect(await run('<region id="w1">\nsubfigure in a cell, again\n</region>')).to.equal(1)
   })
 
   it('after undoing a bad repair, tries again with what it broke', async function () {

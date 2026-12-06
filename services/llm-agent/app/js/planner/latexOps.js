@@ -276,9 +276,10 @@ export function insertBibEntry(content, path, entry) {
  *
  * @param {string} root  root file content
  * @param {string} entry
+ * @param {{style?: string}} [opts] the BibTeX style the plan asks for (default plain)
  * @returns {{file: {path: string, content: string}|null, edits: Edit[]}|null}  edits against root, end to start
  */
-export function createBibliography(root, entry) {
+export function createBibliography(root, entry, { style } = {}) {
   const masked = maskComments(root)
   const end = masked.lastIndexOf('\\end{document}')
   if (end === -1) return null
@@ -292,11 +293,15 @@ export function createBibliography(root, entry) {
   const named = /\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^},]+)/.exec(masked)?.[1]?.trim()
   if (named) return { file: { path: named.endsWith('.bib') ? named : `${named}.bib`, content: `${text}\n` }, edits: [] }
   const file = { path: 'references.bib', content: `${text}\n` }
-  if (!loadedPackages(root).some(p => p.name === 'biblatex')) {
-    return { file, edits: [atEnd('\\bibliographystyle{plain}\n\\bibliography{references}')] }
+  // a body that prints with \printbibliography is biblatex, loaded or not
+  const biblatex = loadedPackages(root).some(p => p.name === 'biblatex')
+  if (!biblatex && !masked.includes('\\printbibliography')) {
+    const bst = /^[\w-]+$/.test(String(style ?? '')) ? style : 'plain'
+    return { file, edits: [atEnd(`\\bibliographystyle{${bst}}\n\\bibliography{references}`)] }
   }
   const begin = beginDocument(masked)
-  const edits = [{ pos: begin, oldText: '\\begin{document}', newText: '\\addbibresource{references.bib}\n\\begin{document}' }]
+  const load = biblatex ? '' : '\\usepackage{biblatex}\n'
+  const edits = [{ pos: begin, oldText: '\\begin{document}', newText: `${load}\\addbibresource{references.bib}\n\\begin{document}` }]
   if (!masked.includes('\\printbibliography')) edits.unshift(atEnd('\\printbibliography'))
   return { file, edits }
 }
