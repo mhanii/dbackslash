@@ -34,6 +34,10 @@ export const PLANNER_MODES = {
   htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
   // the htn plan worked through by the agent loop (planner/agenda.js)
   'htn-agent': { scope: true, requirements: true, strategy: STRATEGIES.htn, agenda: true },
+  // htn with a 20/50/100-feature domain (planner/featureCatalog.js)
+  'htn-20': { scope: true, requirements: true, strategy: STRATEGIES['htn-20'] },
+  'htn-50': { scope: true, requirements: true, strategy: STRATEGIES['htn-50'] },
+  'htn-100': { scope: true, requirements: true, strategy: STRATEGIES['htn-100'] },
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
@@ -327,7 +331,7 @@ async function planWithStrategy({ strategy, input, ctx, model, temperature, sign
     }
     bound = bindOrders(plan, files)
     // features become tasks, checks and hints before decomposition
-    if (strategy.features) applyFeatures(plan, bound.orders)
+    if (strategy.features) applyFeatures(plan, bound.orders, strategy.featureTier)
     expansion = strategy.expand({ plan, bound, files, paths })
     await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { strategy: strategy.name, ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }) })
     const problems = [
