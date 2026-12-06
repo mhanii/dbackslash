@@ -737,7 +737,10 @@ export async function executePlan(p) {
       return edit ? applyEdit(target, edit) : `cannot insert into ${target}`
     }
     const root = rootPath()
-    const bib = create && root ? createBibliography(contents[root], entry) : null
+    // the style a bibliography feature names ("APA only": apalike); the
+    // executor is told not to write bibliography commands, so code must
+    const style = orders.flatMap(o => o.features ?? []).find(f => f?.kind === 'bibliography' && f.bibStyle)?.bibStyle
+    const bib = create && root ? createBibliography(contents[root], entry, { style }) : null
     if (!bib) return 'no bibliography for this entry kind'
     if (bib.file) {
       const created = await createFile(bib.file, ctx)

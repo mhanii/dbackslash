@@ -219,10 +219,12 @@ export const CHECKERS = {
     const name = String(params.name ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const { text, where } = scopedSource(params, env)
     if (text == null) return { pass: false, evidence: `${where} not found` }
-    const n = (text.match(new RegExp(`\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
+    // sectioning units are commands, not environments: \section{..} counts
+    const command = /^(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)$/.test(String(params.name))
+    const n = (text.match(new RegExp(command ? `\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{` : `\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
     const min = params.min ?? (params.equals ?? 1)
     const max = params.max ?? params.equals ?? Infinity
-    return { pass: n >= min && n <= max, evidence: `${n} ${params.name} environment(s), expected ${min}..${max === Infinity ? '∞' : max}` }
+    return { pass: n >= min && n <= max, evidence: `${n} ${params.name} ${command ? 'command' : 'environment'}(s), expected ${min}..${max === Infinity ? '∞' : max}` }
   },
 
   // Text paragraphs (latex/structure.js par:k) in a file or anchor.

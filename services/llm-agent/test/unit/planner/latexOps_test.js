@@ -87,6 +87,10 @@ describe('planner/latexOps', function () {
     const bib = createBibliography(doc, '@book{a, title={A}}')
     expect(bib?.file).to.deep.equal({ path: 'references.bib', content: '@book{a, title={A}}\n' })
     expect(apply(doc, bib?.edits[0])).to.include('\\bibliography{references}\n\\end{document}')
+    expect(apply(doc, bib?.edits[0])).to.include('\\bibliographystyle{plain}')
+    // the plan's style ("APA format only", 37BB0E97); anything that is not a style name falls back to plain
+    expect(apply(doc, createBibliography(doc, '@book{a, title={A}}', { style: 'apalike' })?.edits[0])).to.include('\\bibliographystyle{apalike}\n')
+    expect(apply(doc, createBibliography(doc, '@book{a, title={A}}', { style: 'x}{y' })?.edits[0])).to.include('\\bibliographystyle{plain}')
     const bl = doc.replace('\\begin{document}', '\\usepackage{biblatex}\n\\begin{document}')
     let out = bl
     for (const e of createBibliography(bl, '@book{a, title={A}}')?.edits ?? []) out = apply(out, e)

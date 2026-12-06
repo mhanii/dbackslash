@@ -67,6 +67,17 @@ describe('requirements/checkers', function () {
     expect(countRows('a&b\\\\*[3pt] c&d\\\\ [2pt]')).to.equal(2)
   })
 
+  it('env_count counts sectioning commands, which are not environments (from benchmark runs)', async function () {
+    // MAIN has one \section already
+    const files = { 'main.tex': MAIN.replace('\\end{document}', '\\section{A}\n\\section*[s]{B}\n\\subsection{C}\n\\end{document}') }
+    const [sec, sub, fig] = await runChecks(
+      [leaf('s', 'env_count', { name: 'section', equals: 3 }), leaf('ss', 'env_count', { name: 'subsection' }), leaf('f', 'env_count', { name: 'figure', min: 0, max: 0 })],
+      env({ files })
+    )
+    expect([sec.pass, sec.evidence]).to.deep.equal([true, '3 section command(s), expected 3..3'])
+    expect([sub.pass, fig.pass]).to.deep.equal([true, true])
+  })
+
   it('table_dims passes a table whose rows end with spacing arguments', async function () {
     const files = { 'main.tex': MAIN.replace('\\end{document}', '\\begin{tabular}{ll} a&b\\tabularnewline[2pt] c&d\\\\[2pt]\n\\end{tabular}\n\\end{document}') }
     const [r] = await runChecks([leaf('dims', 'table_dims', { rows: 2, cols: 2, exact: true, any: true })], env({ files }))
