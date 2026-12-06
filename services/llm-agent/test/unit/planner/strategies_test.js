@@ -21,6 +21,7 @@ describe('planner/strategies', function () {
     expect(hybrid.prompt.tasks).to.equal(htn.prompt.tasks)
     expect(hybrid.prompt.features).to.equal(htn.prompt.features)
     expect(hybrid.prompt.implied).to.include('Load packages in the preamble order yourself')
+    expect([hybrid.plannerPreamble, htn.plannerPreamble]).to.deep.equal([true, undefined])
     expect(htn.prompt.implied).to.include('do not write a preamble order only to load a package')
     expect(orders.prompt.implied).to.include('the "preamble" when new commands need a package')
   })

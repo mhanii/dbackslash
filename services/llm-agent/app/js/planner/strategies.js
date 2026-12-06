@@ -31,6 +31,7 @@ import { featuresPrompt } from './features.js'
  *   expand: (p: {plan: any, bound: ReturnType<typeof import('./orders.js').bindOrders>, files: Array<{path: string, content: string}>, paths: Set<string>}) => Expansion,
  *   symbolicRepair: boolean,
  *   proactiveDeps: boolean,
+ *   plannerPreamble?: boolean,
  *   taskNetwork: boolean,
  *   features?: boolean,
  *   featureTier?: string,
@@ -128,6 +129,9 @@ STRATEGIES.hybrid = {
     implied:
       'Include every region the change implies as its own order: the "preamble" whenever new commands need a package (booktabs for \\toprule, xcolor with the table option for \\rowcolor, graphicx, amsmath, hyperref...) or a setting there, and the place a \\label is referenced. Load packages in the preamble order yourself; the use-package task and code\'s automatic loading only catch what an order misses. Bibliography entries go through cite tasks and "bibEntries", not orders.',
   },
+  // the executor loads the packages its preamble order names; code's
+  // insert-package only adds those still missing (codeSteps)
+  plannerPreamble: true,
 }
 
 // The domain-size experiment (doc/htn-llm-research.md): htn with a larger

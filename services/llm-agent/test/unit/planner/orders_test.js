@@ -350,6 +350,13 @@ describe('planner/orders', function () {
     expect(codeSteps([{ name: 'write-region', args: ['w1'], via: [] }], { packageOptions: {} })).to.equal('')
   })
 
+  it('lets the executor load the packages its preamble order names when the planner owns the preamble', function () {
+    const prims = [{ name: 'insert-package', args: ['booktabs'], via: [] }]
+    expect(codeSteps(prims, { packageOptions: {} })).to.include('do not load or redefine them')
+    const hybrid = codeSteps(prims, { packageOptions: {} }, { plannerPreamble: true })
+    expect(hybrid).to.include('if no order of yours loads them').and.not.include('do not load')
+  })
+
   it('drops region checks on \\begin{document} when the region cannot hold it', function () {
     const plan = /** @type {any} */ ({
       orders: [{ id: 'w1', path: 'main.tex', anchor: 'body', intent: 'x', checks: [{ text: 'one document', kind: 'env_count', params: { name: 'document', equals: 1 } }, { text: 'hi', kind: 'source_contains', params: { text: 'Hello' } }] }],
