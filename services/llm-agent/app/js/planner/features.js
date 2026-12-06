@@ -5,7 +5,8 @@
  * data. A plan names the features of each order, with the slots the request
  * fixes: {"kind": "table", "rows": 5, "multipage": true}. Every feature and
  * every slot may say
- *   is       what it means (the planner reads this)
+ *   is       what it means, and any fact the planner needs to decide well
+ *            (the planner reads this)
  *   how      how to build it (the executor reads this when it is used)
  *   use      packages it needs, "name" or "name[options]"
  *   options  class options it needs
@@ -80,13 +81,14 @@ export const FEATURES = [
   },
   {
     kind: 'figure',
+    is: 'images; those the project has no file for are example images that TeX Live ships, never drawn stand-ins',
     use: ['graphicx'],
     how: String.raw`every image is a real \includegraphics; when the project has no image file for it use example-image-a, example-image-b, example-image-c (shipped with TeX Live), never a box, rule or drawing as a stand-in, and never the draft option`,
     slots: {
       images: 'how many',
       layout: { is: '"single", "side-by-side" or "grid"', how: String.raw`images side by side share one figure: subfigures or minipages separated by \hfill, widths summing below \linewidth` },
       subCaptions: {
-        is: 'each image has its own caption',
+        is: 'each image has its own caption, title or description',
         use: ['subcaption'],
         how: String.raw`images with their own captions are subfigure environments (subcaption) inside one figure, each with \includegraphics[width=\linewidth] and a \caption holding all the text the request gives for that image`,
       },
@@ -348,7 +350,7 @@ const knowledge = (/** @type {string|Knowledge} */ slot) => (typeof slot === 'st
  */
 export const describeFeatures = n =>
   FEATURES.slice(0, n)
-    .map(f => `- {"kind": "${f.kind}", ...}: ${Object.entries(f.slots ?? {}).map(([name, slot]) => `${name} (${knowledge(slot).is})`).join(', ')}`)
+    .map(f => `- {"kind": "${f.kind}", ...}: ${f.is ? `${f.is}. Slots: ` : ''}${Object.entries(f.slots ?? {}).map(([name, slot]) => `${name} (${knowledge(slot).is})`).join(', ')}`)
     .join('\n')
 
 /**
