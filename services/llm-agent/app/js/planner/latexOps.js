@@ -182,9 +182,12 @@ export function insertPackage(content, name, options = '') {
 
   const line = `\\usepackage${want.length ? `[${want.join(',')}]` : ''}{${name}}`
   const hyperref = loaded.find(p => p.name === 'hyperref')
-  if (hyperref && !AFTER_HYPERREF.has(name)) {
+  // hyperref itself goes before the packages that must follow it (cleveref)
+  const follower = name === 'hyperref' ? loaded.filter(p => AFTER_HYPERREF.has(p.name)).sort((x, y) => x.index - y.index)[0] : null
+  const before = follower ?? (hyperref && !AFTER_HYPERREF.has(name) ? hyperref : null)
+  if (before) {
     // load before hyperref, which should come (almost) last
-    const lineStart = content.lastIndexOf('\n', hyperref.index - 1) + 1
+    const lineStart = content.lastIndexOf('\n', before.index - 1) + 1
     const first = content.slice(lineStart, content.indexOf('\n', lineStart))
     return { pos: lineStart, oldText: first, newText: `${line}\n${first}` }
   }

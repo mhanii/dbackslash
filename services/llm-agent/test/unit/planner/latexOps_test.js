@@ -21,6 +21,9 @@ describe('planner/latexOps', function () {
     expect(e?.oldText).to.not.equal('')
     expect(apply(DOC, e)).to.include('\\usepackage{amsmath}\n\\usepackage{booktabs}\n\\usepackage[hidelinks]{hyperref}')
     expect(apply(DOC, insertPackage(DOC, 'cleveref'))).to.include('{hyperref}\n\\usepackage{cleveref}\n\\begin{document}')
+    // hyperref added to a document that already loads cleveref goes before it
+    const withCref = '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{cleveref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(withCref, insertPackage(withCref, 'hyperref'))).to.include('\\usepackage{hyperref}\n\\usepackage{cleveref}')
     expect(insertPackage(DOC, 'amsmath')).to.equal(null)
   })
 
