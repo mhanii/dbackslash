@@ -37,7 +37,6 @@ export const PLANNER_MODES = {
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
-const MAX_FILES = 12
 const MAX_CHECK_ROUNDS = 3
 const WRITE_TOOLS = new Set(['edit_file', 'create_file', 'delete_file', 'move_file'])
 
@@ -57,11 +56,16 @@ export function currentGrant(allowedTools, scope) {
   })
 }
 
-/** @param {import('../types.js').RunContext} ctx */
-async function loadScopableFiles(ctx) {
+/**
+ * Every text source of the project. No cap: the HTN world and the reference
+ * updates after a rename or before a delete must see every file (the
+ * planner prompt bounds its own size, MAX_INLINE_CHARS in orders.js).
+ *
+ * @param {import('../types.js').RunContext} ctx
+ */
+export async function loadScopableFiles(ctx) {
   const files = []
   for (const f of ctx.context?.files ?? []) {
-    if (files.length >= MAX_FILES) break
     if ('binary' in f || !SCOPABLE_EXT.test(f.path)) continue
     const content = await fetchDocContent(ctx, f.docId)
     if (content != null) files.push({ path: f.path, docId: f.docId, content })

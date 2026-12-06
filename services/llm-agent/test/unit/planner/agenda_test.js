@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { preparePlan } from '../../../app/js/planner/index.js'
+import { loadScopableFiles, preparePlan } from '../../../app/js/planner/index.js'
 import { buildObjectives, prepareAgendaRun } from '../../../app/js/planner/agenda.js'
 import { bindOrders } from '../../../app/js/planner/orders.js'
 import { requestScope } from '../../../app/js/tools/request_scope.js'
@@ -199,5 +199,13 @@ describe('planner/agenda (htn-agent)', function () {
     const bib = ctx.scope.regions.find(r => r.anchor.startsWith('env:thebibliography'))
     expect(bib?.text).to.include('\\bibitem{b} B.')
     expect(ctx.scope.regions.map(r => r.anchor)).to.include('sec:2')
+  })
+
+  it('loads every text file, so reference checks see a 13th file', async function () {
+    stubFetch(async url => fakeResponse(200, { lines: [`doc ${String(url).match(/doc(\d+)/)?.[1]}`] }))
+    const ctx = makeCtx()
+    ctx.context.files = [...Array.from({ length: 13 }, (_, i) => ({ path: `ch${i}.tex`, docId: `doc${i}` })), { path: 'fig.png', binary: true }]
+    const files = await loadScopableFiles(ctx)
+    expect(files.map(f => f.path)).to.have.length(13).and.include('ch12.tex')
   })
 })
