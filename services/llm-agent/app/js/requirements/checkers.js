@@ -83,30 +83,79 @@ export function toRegExp(pattern, flags, extra = '') {
 
 /** @param {string} spec */
 export function countColumns(spec) {
-  const cleaned = spec
-    .replace(/[@!<>]\{[^{}]*\}/g, '')
-    // widths first: *{9}{p{\dimexpr ...}} only expands once its inside is flat
-    .replace(/[pmbw]\{[^{}]*\}(\{[^{}]*\})?/g, 'p')
-    .replace(/\*\{(\d+)\}\{([^{}]*)\}/g, (_, n, inner) => inner.repeat(Number(n)))
-    .replace(/\{[^{}]*\}/g, '')
-  return (cleaned.match(/[lcrpXSL]/g) ?? []).length
+  let s = spec.replace(/\[[^\]]*\]/g, '') // S[table-format=..] and other options
+  // *{n}{inner}, the inner spec repeated (a nested repeat expands next round)
+  for (let m; (m = /\*\s*\{(\d+)\}\s*\{/.exec(s)); ) {
+    const open = m.index + m[0].length - 1
+    const end = groupEnd(s, open)
+    if (end < 0) return 0
+    s = s.slice(0, m.index) + s.slice(open + 1, end).repeat(Number(m[1])) + s.slice(end + 1)
+  }
+  // drop every braced group (>{..} <{..} @{..} !{..} and widths, nested
+  // braces included) and every command name; each letter left is a column
+  // type, the custom ones of \newcolumntype included
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '{') {
+      const end = groupEnd(s, i)
+      if (end < 0) return 0
+      i = end
+    } else if (s[i] === '\\') {
+      const m = /^\\(?:[A-Za-z]+|.)/.exec(s.slice(i))
+      i += (m?.[0].length ?? 1) - 1
+    } else if (/[@!<>]/.test(s[i])) {
+      // its group follows; nothing to count
+    } else out += s[i]
+  }
+  return (out.match(/[A-Za-z]/g) ?? []).length
 }
 
-/** @param {string} body */
+/** Index of the "}" closing the group opened at s[i] === "{", or -1. */
+function groupEnd(s, i) {
+  let depth = 0
+  for (let k = i; k < s.length; k++) {
+    if (s[k] === '\\') k++
+    else if (s[k] === '{') depth++
+    else if (s[k] === '}' && --depth === 0) return k
+  }
+  return -1
+}
+
+/** s without every `\name{...}` (balanced braces). */
+function dropCommand(s, name) {
+  let out = ''
+  let i = 0
+  const re = new RegExp(`\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\]\\s*)?\\{`, 'g')
+  for (let m; (m = re.exec(s)); ) {
+    const end = groupEnd(s, m.index + m[0].length - 1)
+    if (end < 0) break
+    out += s.slice(i, m.index)
+    i = end + 1
+    re.lastIndex = i
+  }
+  return out + s.slice(i)
+}
+
 /**
- * Rows of a table body as countRows counts them, but a longtable's header
- * and footer blocks (before \\endhead / \\endfoot, repeated per page)
- * count as one header row.
+ * Rows of a table body as countRows counts them. In a longtable the header
+ * is written per page (\endfirsthead, \endhead) and so is the footer
+ * (\endfoot, \endlastfoot): the first header block counts once, without its
+ * \caption line, and the footers not at all.
  * @param {string} body
  */
 export function tableRows(body) {
-  const parts = body.split(/\\end(?:first)?head\b|\\end(?:last)?foot\b/)
-  return parts.length > 1 ? countRows(parts.at(-1)) + 1 : countRows(body)
+  const parts = body.split(/(\\end(?:first)?head\b|\\end(?:last)?foot\b)/)
+  if (parts.length === 1) return countRows(body)
+  const blocks = []
+  for (let k = 0; k + 1 < parts.length; k += 2) blocks.push({ text: parts[k], end: parts[k + 1] })
+  const head = blocks.find(b => b.end === '\\endfirsthead') ?? blocks.find(b => b.end === '\\endhead')
+  const headRows = head ? countRows(dropCommand(dropCommand(head.text, 'caption'), 'label')) : 0
+  return headRows + countRows(parts.at(-1))
 }
 
 export function countRows(body) {
   return body
-    .split(/\\\\(?:\[[^\]]*\])?/)
+    .split(/\\\\(?:\[[^\]]*\])?|\\tabularnewline\b/)
     .map(r =>
       r
         .replace(/\\(hline|toprule|midrule|bottomrule|cline\{[^}]*\}|cmidrule(\([^)]*\))?\{[^}]*\}|rowcolor(\[[^\]]*\])?\{[^}]*\}|endhead|endfirsthead|endfoot|endlastfoot)/g, '')

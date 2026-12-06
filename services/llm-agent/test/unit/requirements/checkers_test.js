@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { countColumns, countRows, runChecks, toRegExp } from '../../../app/js/requirements/checkers.js'
+import { countColumns, countRows, runChecks, tableRows, toRegExp } from '../../../app/js/requirements/checkers.js'
 import { leaves, RequirementTreeSchema } from '../../../app/js/requirements/schema.js'
 
 const MAIN = String.raw`\documentclass{article}
@@ -42,6 +42,24 @@ describe('requirements/checkers', function () {
     expect(countColumns('|c|c|c|')).to.equal(3)
     expect(countColumns('l*{2}{c}p{3cm}@{}')).to.equal(4)
     expect(countRows('\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule')).to.equal(3)
+  })
+
+  it('counts columns whose specs hold braces, options and custom types (from benchmark runs)', function () {
+    const colored = '>{\\columncolor{blue!5}\\raggedright\\arraybackslash}p{0.21\\linewidth} '
+    expect(countColumns(colored.repeat(4))).to.equal(4) // was 48
+    expect(countColumns('ABCD')).to.equal(4) // \newcolumntype letters, was 0
+    expect(countColumns('|>{\\ccA}p{0.22\\textwidth}|>{\\ccB}p{0.22\\textwidth}|')).to.equal(2)
+    expect(countColumns('l S[table-format=2.3] D{.}{.}{2}')).to.equal(3)
+    expect(countColumns('*{2}{*{3}{c}|}')).to.equal(6)
+  })
+
+  it('counts a longtable header once, without its caption, and no footers (from benchmark runs)', function () {
+    // A6F96BAB: caption and rules in the head blocks, two body rows
+    const noHeader = '\\caption{Cells}\\label{t}\n\\endfirsthead\n\\hline\n\\endhead\n\\hline\n\\endfoot\n\\hline\n\\endlastfoot\n a&b\\\\ c&d\\\\'
+    expect(tableRows(noHeader)).to.equal(2) // was 3
+    const withHeader = '\\caption{T}\\tabularnewline\n\\hline\nA&B\\\\\n\\endfirsthead\nA&B\\\\\n\\endhead\nx&y\\\\\n\\endfoot\n1&2\\\\ 3&4\\\\'
+    expect(tableRows(withHeader)).to.equal(3)
+    expect(countRows('a&b\\tabularnewline c&d\\\\')).to.equal(2)
   })
 
   it('checks source, packages and tables', async function () {
