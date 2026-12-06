@@ -264,6 +264,10 @@ The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when
 - **Used twice:** every order gets a `placement` check (whole file, reported for the order's region) with the line and what to write instead; and `applyFeatures` drops a feature's hints and checks that require a construct which fails where the order puts the feature (`cellContents` puts figures in cells, `multipage` makes them longtable cells, `columns` puts content in columns), recorded as `placementConflicts`, showing the rule's alternative instead. A6F96BAB (figures with captions in a multipage table) failed to compile in every htn arm because the figure feature asked for a float with sub-figures there.
 - **Verified:** `app/js/scripts/placement-matrix.mjs` compiles 176 construct × container and boundary cases with pdflatex and compares (0 disagreements). On the 1267 unique final documents of the benchmark runs: 0 reports on the 1022 that compile; 27 of the 245 that fail are reported, and every failure with one of these errors is reported except where the document rebinds `\caption` itself.
 
+**Everything fits the text width (2026-12-06).** Overflow used to be checked only when the planner asked for it: a table 207pt too wide passed all 19 checks (B3AD614A). Every order now gets a `pdf_fits` check from TeX's own overfull reports: 10pt or more, on lines the order wrote (a wide table that was already in the region does not count). On the 80 documents of htn-50 and hybrid-50, the 12 above 10pt scored 8.67 on average, the rest 9.26.
+
+**`refs_resolved` reads named references only.** biblatex with the `ieee` style on the BibTeX backend makes LaTeX print "There were undefined references" when every citation resolves. The check believed it, and the repair added a second bibliography (40F05998).
+
 **Running the arms separately.** Work orders and HTN are two strategies of one pipeline (`planner/strategies.js`). They share the planner prompt skeleton, the executor, the checks and the repair, and differ in three things:
 
 | | `orders` | `htn` |

@@ -64,10 +64,10 @@ function toLines(spans) {
  * An Overfull \hbox (too wide) or \vbox (too high) report: its size in pt.
  * @param {string|undefined} msg
  */
-const overfull = msg => Number(/Overfull \\[hv]box \(([\d.]+)pt too (?:wide|high)\)/.exec(msg ?? '')?.[1] ?? 0)
+export const overfull = msg => Number(/Overfull \\[hv]box \(([\d.]+)pt too (?:wide|high)\)/.exec(msg ?? '')?.[1] ?? 0)
 
 /** Source lines an overfull report names: "at lines 10--12", "at line 45". */
-const reportLines = msg => {
+export const reportLines = msg => {
   const m = /at lines? (\d+)(?:--(\d+))?/.exec(msg ?? '')
   return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null
 }

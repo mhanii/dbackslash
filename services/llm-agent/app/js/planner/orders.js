@@ -15,6 +15,7 @@ import {
 } from '../tools/scope.js'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
 import { placementViolations } from '../latex/placement.js'
+import { overfull, reportLines } from '../pdf/facts.js'
 import { renderFeatures } from './features.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_changes.js'
@@ -77,6 +78,11 @@ export const OrdersSchema = z.object({
 
 const MAX_INLINE_CHARS = 60_000
 const MAX_REPAIRS = 2
+/**
+ * Content this far past the text width is a defect. On the 80 documents of
+ * two TeXpert Hard runs, the 12 above it scored 8.67 on average, the rest 9.26.
+ */
+const MAX_OVERFLOW_PT = 10
 const MAX_SYMBOLIC = 2
 // Caps on reasoning + answer. DeepSeek v4 has no thinking budget that forces
 // an answer (only reasoningEffort high|max), so a lower cap only turns a long
@@ -119,7 +125,7 @@ Project-level "checks" (whole project and PDF): package_loaded {name}, compile_c
 Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", ${strategy.prompt.features ? '"features": [{"kind": "...", ...}], ' : ''}"checks": [{"text": "...", "kind": "...", "params": {}}]}], "tasks": []${extra}, "checks": [...], "reason": "one sentence"}`
 }
 
-const FILL_SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and satisfies every line of its contract. Keep everything in the region that the intent does not ask to change exactly as it is. Do not change anything that is not in an order. Write valid LaTeX for the document's engine and loaded packages.
+const FILL_SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and satisfies every line of its contract. Keep everything in the region that the intent does not ask to change exactly as it is. Do not change anything that is not in an order. Write valid LaTeX for the document's engine and loaded packages. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 Reply with one block per order, containing the COMPLETE new text of that region (not a diff), and nothing else:
 <region id="w1">
@@ -253,7 +259,7 @@ export async function planOrders({ strategy, model, request, files, selection, f
 }
 
 /**
- * @typedef {{id: string, path: string, anchor: string, intent: string, checks: any[], features: any[], hints?: string[], region: import('../tools/scope.js').Region, isNew: boolean}} BoundOrder
+ * @typedef {{id: string, path: string, anchor: string, intent: string, checks: any[], features: any[], hints?: string[], region: import('../tools/scope.js').Region, isNew: boolean, original?: string}} BoundOrder
  */
 
 /**
@@ -282,7 +288,7 @@ export function bindOrders(plan, files) {
       unknown.push(`${o.path} ${o.anchor}`)
       continue
     }
-    bound.push({ ...o, isNew: false, region })
+    bound.push({ ...o, isNew: false, region, original: region.text })
   }
   /** @type {BoundOrder[]} */
   const kept = []
@@ -419,6 +425,31 @@ export function repairHistory(history) {
 }
 
 /**
+ * TeX's reports of boxes too wide for the text, from lines the order wrote:
+ * a wide table that was already in the region is not the order's to fix.
+ *
+ * @param {BoundOrder} o
+ * @param {string} content  the file the region is in
+ * @param {{typesetting?: Array<{message: string, file?: string}>}} compiled
+ * @param {string} mainPath
+ */
+function overflowing(o, content, compiled, mainPath) {
+  const lines = content.split('\n')
+  const lineAt = offset => content.slice(0, offset).split('\n').length
+  const first = lineAt(o.region.from)
+  const last = lineAt(Math.max(o.region.from, o.region.to - 1))
+  const old = new Set((o.original ?? '').split('\n').map(l => l.trim()))
+  return (compiled.typesetting ?? [])
+    .filter(t => {
+      const at = reportLines(t.message)
+      if (!/Overfull \\hbox/.test(t.message) || overfull(t.message) < MAX_OVERFLOW_PT || !at) return false
+      if ((normPath(t.file) || mainPath) !== o.path || at[0] < first || at[0] > last) return false
+      return lines.slice(at[0] - 1, at[1]).some(l => l.trim() && !old.has(l.trim()))
+    })
+    .map(t => t.message.split('\n')[0])
+}
+
+/**
  * Evaluate the contract: project-level checks, then each order's checks
  * (region kinds on the region's live text, the rest on the project).
  *
@@ -464,6 +495,15 @@ export async function checkOrders(orders, projectChecks, env, scope) {
         kind: 'placement',
         pass: v.length === 0,
         evidence: v.length ? v.slice(0, 3).map(x => x.message).join(' | ') : 'no construct placed where it cannot compile',
+        order: o.id,
+      })
+      const wide = overflowing(o, live, await env.compile(), env.mainPath)
+      results.push({
+        id: `${o.id}.fits`,
+        text: 'everything fits the text width',
+        kind: 'pdf_fits',
+        pass: wide.length === 0,
+        evidence: wide.length ? wide.slice(0, 3).join(' | ') : `nothing is more than ${MAX_OVERFLOW_PT}pt too wide`,
         order: o.id,
       })
     }
