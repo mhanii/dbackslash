@@ -187,31 +187,30 @@ function verdict(kind, params, evidence) {
   }
 }
 
-/** The file and lines of a log entry. */
+/**
+ * The file a log entry is about and its lines; `at(n)` quotes line n, because
+ * the executor sees no line numbers.
+ */
 function source(entry, draft) {
-  const path = entry.file?.replace(/^\.\//, '')
-  const file = draft.file(path) ?? draft.files.find(f => f.segments.includes(draft.root))
-  return { file, lines: file ? contentOf(file).split('\n') : [] }
+  const file = draft.file(entry.file?.replace(/^\.\//, '')) ?? draft.files.find(f => f.segments.includes(draft.root))
+  const lines = file ? contentOf(file).split('\n') : []
+  return { file, lines, at: n => (lines[n - 1] == null ? '' : ` at ${file.path}:${n}: ${lines[n - 1].trim().slice(0, 200)}`) }
 }
 
-function compileError(e, draft) {
-  const { file, lines } = source(e, draft)
-  const line = lines[Number(e.line) - 1]
-  return `compile error: ${String(e.message).split('\n')[0]}${e.line && line != null ? ` at ${file.path}:${e.line}: ${line.trim()}` : ''}`
-}
+const compileError = (e, draft) => `compile error: ${String(e.message).split('\n')[0]}${source(e, draft).at(Number(e.line))}`
 
 /** Boxes too wide for the page, on lines that were not in the file before. */
 function overflows(compiled, draft) {
-  return (compiled.typesetting ?? [])
-    .filter(t => {
-      const at = /\\hbox/.test(t.message) && overfull(t.message) >= MAX_OVERFLOW_PT && reportLines(t.message)
-      if (!at) return false
-      const { file, lines } = source(t, draft)
-      const before = new Set(file?.original.split('\n').map(l => l.trim()))
-      return lines.slice(at[0] - 1, at[1]).some(l => l.trim() && !before.has(l.trim()))
-    })
-    .slice(0, 3)
-    .map(t => `everything must fit the text width. Found: ${t.message.split('\n')[0]}`)
+  const found = []
+  for (const t of compiled.typesetting ?? []) {
+    const range = reportLines(t.message)
+    if (!range || !/\\hbox/.test(t.message) || overfull(t.message) < MAX_OVERFLOW_PT) continue
+    const { file, lines, at } = source(t, draft)
+    const before = new Set(file?.original.split('\n').map(l => l.trim()))
+    if (!lines.slice(range[0] - 1, range[1]).some(l => l.trim() && !before.has(l.trim()))) continue
+    found.push(`everything must fit the text width. Found: ${Math.round(overfull(t.message))}pt too wide${at(range[0])}`)
+  }
+  return found.slice(0, 3)
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */

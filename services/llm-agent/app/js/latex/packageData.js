@@ -34,6 +34,7 @@ export const REQUIREMENTS = [
     commands: ['href', 'hypersetup', 'nolinkurl', 'hyperlink', 'hypertarget'],
   },
   { pkg: 'url', commands: ['url'], providers: ['hyperref'] },
+  { pkg: 'biblatex', commands: ['addbibresource', 'printbibliography', 'parencite', 'textcite'] },
   { pkg: 'multirow', commands: ['multirow'] },
   { pkg: 'makecell', commands: ['makecell', 'thead'] },
   { pkg: 'siunitx', commands: ['SI', 'si', 'num', 'qty', 'unit', 'sisetup'] },

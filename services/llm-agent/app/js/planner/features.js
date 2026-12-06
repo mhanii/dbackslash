@@ -171,7 +171,7 @@ export const FEATURES = [
     how: String.raw`a bibliography is a thebibliography with \bibitem; or a .bib file with \bibliographystyle{..} and \bibliography{file} (BibTeX); or a .bib file with \usepackage[style=..]{biblatex} and \addbibresource{file.bib} in the preamble and \printbibliography (biblatex). Use one of them only, never a list styled to look like one`,
     slots: {
       style: '"thebibliography", "bibtex" or "biblatex"; a thebibliography has no style, so when the request asks for one, also a custom one, use bibtex or biblatex',
-      bibStyle: 'the style the request names, e.g. "plain", "ieee"',
+      bibStyle: 'the style the request names, e.g. "plain", "ieee"; for biblatex also the task ["use-package", "biblatex", "style=ieee"]',
     },
   },
   {

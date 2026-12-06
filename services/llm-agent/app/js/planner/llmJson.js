@@ -43,6 +43,7 @@ function tolerantParse(s) {
  * @property {number} inputTokens
  * @property {number} outputTokens
  * @property {number} latencyMs
+ * @property {{system: string, prompt: string, replies: string[]}} trace  the full exchange
  */
 
 /**

@@ -17,7 +17,7 @@ const show = (/** @type {Call} */ { name, args }) => `(${[name, ...args].join(' 
  * @param {Call[]} tasks
  * @param {Record<string, (...args: string[]) => boolean>} facts  a test per predicate, on the project
  * @param {import('./hddl.js').Domain} [domain]
- * @returns {{actions: Call[], error?: undefined} | {error: string}}
+ * @returns {{actions: Call[], error?: undefined} | {actions?: undefined, error: string}}
  */
 export function decompose(tasks, facts, domain = latexDomain()) {
   for (const t of tasks) {

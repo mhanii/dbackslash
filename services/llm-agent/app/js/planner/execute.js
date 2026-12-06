@@ -108,13 +108,16 @@ export function applyReply(reply, draft) {
     for (const once of ['\\documentclass', '\\begin{document}', '\\end{document}']) {
       if (around.includes(once)) text = text.split('\n').filter(l => !l.trim().startsWith(once)).join('\n')
     }
+    /** @type {Array<[string, string]>} */
     let packages = []
     if (segment !== draft.root && /\.tex$/i.test(file.path) && !/\\documentclass/.test(text)) ({ text, packages } = takePackages(text))
     // the space around the region stays, so its neighbours stay apart
     const [, before, after] = /** @type {RegExpExecArray} */ (/^(\s*)[\s\S]*?(\s*)$/.exec(segment.text))
     segment.text = segment.text.trim() ? before + text.trim() + after : `${before}${text.trim()}\n`
     segment.written = true
-    if (/\.tex$/i.test(file.path)) for (const p of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, ...p))
+    if (/\.tex$/i.test(file.path)) {
+      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
+    }
   }
 }
 

@@ -143,7 +143,7 @@ export function fitPlan(raw, draft) {
     ...orders.map(o => ({ name: 'edit', args: [o.id] })),
   ]
   const result = decompose(tasks, projectFacts(draft, raw.bibEntries))
-  if (result.error != null) return { error: result.error }
+  if (!result.actions) return { error: result.error }
 
   for (const file of draft.files) {
     const own = regions.filter(r => r.file === file).map(r => ({ id: r.order.id, from: r.from, to: r.to }))
