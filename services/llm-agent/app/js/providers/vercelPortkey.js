@@ -19,12 +19,16 @@ import Settings from '@overleaf/settings'
  * @param {string} [modelSlug]
  */
 export function createModel(modelSlug) {
+  const slug = modelSlug ?? Settings.llm.defaultModel
+  const direct = Settings.llm?.deepseek
+  if (direct?.apiKey && isDeepSeek(slug)) {
+    return createDeepSeek({ baseURL: direct.baseURL, apiKey: direct.apiKey }).chat(deepSeekModel(slug))
+  }
   const portkey = Settings.llm?.portkey
   if (!portkey?.apiKey) {
     throw new Error('PORTKEY_API_KEY is not configured')
   }
   const baseURL = portkey.baseURL || 'https://api.portkey.ai/v1'
-  const slug = modelSlug ?? Settings.llm.defaultModel
 
   if (typeof slug === 'string' && slug.toLowerCase().includes('deepseek')) {
     const deepseek = createDeepSeek({
@@ -39,4 +43,19 @@ export function createModel(modelSlug) {
     apiKey: portkey.apiKey,
   })
   return openai.chat(slug)
+}
+
+/** @param {unknown} slug */
+export function isDeepSeek(slug) {
+  return typeof slug === 'string' && slug.toLowerCase().includes('deepseek')
+}
+
+/**
+ * The DeepSeek API's own model id for a Portkey slug: '@deepseek/deepseek-v4-flash'
+ * is 'deepseek-v4-flash'.
+ *
+ * @param {string} slug
+ */
+export function deepSeekModel(slug) {
+  return slug.replace(/^@deepseek\//, '')
 }

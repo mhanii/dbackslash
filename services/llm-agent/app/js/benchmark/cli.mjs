@@ -180,7 +180,8 @@ function printUsage() {
   cli.mjs list
 
 Env:
-  PORTKEY_API_KEY      Portkey gateway API key (required)
+  DEEPSEEK_API_KEY     DeepSeek API key: @deepseek/... models go straight to DeepSeek
+  PORTKEY_API_KEY      Portkey gateway API key (when DEEPSEEK_API_KEY is not set)
   PORTKEY_VIRTUAL_KEY  optional virtual-key route
   PORTKEY_CONFIG       optional Portkey config id
   LLM_MODEL            default model if --model is omitted

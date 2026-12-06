@@ -26,6 +26,7 @@ services:
     env_file:
       - dev.env
     environment:
+      - DEEPSEEK_API_KEY
       - PORTKEY_API_KEY
       - PORTKEY_VIRTUAL_KEY
       - PORTKEY_CONFIG
