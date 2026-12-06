@@ -10,6 +10,8 @@ Rubric (integers only):
 
 Do NOT penalise stylistic differences from the reference if the result is equally valid LaTeX. Different package choices, formatting, or wording are fine when they don't change correctness.
 
+The model's project contains no image files. Any placeholder for an image counts as the image the task asks for: the example-image files (mwe), a framed or ruled box, or a drawn stand-in. Judge the figure's structure (its environment, caption, label, size and placement), never the picture itself.
+
 Output format (strict JSON, no markdown fences, no preamble):
 {
   "score": <integer 0-10>,
