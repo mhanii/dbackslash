@@ -58,8 +58,9 @@ export function extraFeatures(h) {
       more(f, d) {
         // biblatex is a package: code loads it, so the bibliography code
         // step sees it and writes \addbibresource, not BibTeX commands
-        if (text(f.style) === 'biblatex') d.packages.push(['biblatex', ''])
         const s = text(f.bibStyle)
+        // the requested style is biblatex's style option
+        if (text(f.style) === 'biblatex') d.packages.push(['biblatex', /^[\w-]+$/.test(s ?? '') ? `style=${s}` : ''])
         if (s) d.project.push(has(`bibliography style ${s}`, String.raw`\\bibliographystyle\{[^}]*` + s.replace(/[^\w-]/g, '') + String.raw`|style\s*=\s*[^,\]]*` + s.replace(/[^\w-]/g, '')))
       },
     }),

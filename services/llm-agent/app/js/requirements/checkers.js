@@ -1,6 +1,6 @@
 // @ts-check
 
-import { listAnchors, resolveAnchor } from '../latex/structure.js'
+import { listAnchors, maskComments, resolveAnchor } from '../latex/structure.js'
 import { analyzePdf } from '../pdf/facts.js'
 import { packageAvailable } from '../planner/latexOps.js'
 
@@ -220,8 +220,8 @@ export const CHECKERS = {
     const { text, where } = scopedSource(params, env)
     if (text == null) return { pass: false, evidence: `${where} not found` }
     // sectioning units are commands, not environments: \section{..} counts
-    const command = /^(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)$/.test(String(params.name))
-    const n = (text.match(new RegExp(command ? `\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{` : `\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
+    const command = SECTIONING.test(String(params.name))
+    const n = (maskComments(text).match(new RegExp(command ? `\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{` : `\\\\begin\\s*\\{${name}\\}`, 'g')) ?? []).length
     const min = params.min ?? (params.equals ?? 1)
     const max = params.max ?? params.equals ?? Infinity
     return { pass: n >= min && n <= max, evidence: `${n} ${params.name} ${command ? 'command' : 'environment'}(s), expected ${min}..${max === Infinity ? '∞' : max}` }
@@ -364,6 +364,9 @@ export const CHECKERS = {
 /** pdf/facts.js issues that exist only with exact page data (SyncTeX). */
 const PAGE_ISSUES = new Set(['stranded_heading', 'lines_before_heading', 'float_after_reference', 'empty_page'])
 /** Checks that can be restricted to a requirement's scope (file/anchor). */
+/** env_count names that are sectioning commands, not environments */
+export const SECTIONING = /^(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)$/
+
 const SCOPABLE = new Set(['source_contains', 'source_regex', 'paragraph_count', 'env_count', 'table_dims', 'source_count'])
 /** Checks about the whole build, which a scope does not change. */
 const PROJECT_WIDE = new Set(['package_loaded', 'compile_clean', 'refs_resolved', 'pdf_page_count', 'pdf_no_issue'])

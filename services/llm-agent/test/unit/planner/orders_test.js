@@ -337,6 +337,8 @@ describe('planner/orders', function () {
     expect(renderCheck({ kind: 'source_contains', params: { text: '\\hline', absent: true } })).to.include('must NOT contain')
     expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2 } })).to.include('3 rows (or 3 rows plus a header row)')
     expect(renderCheck({ kind: 'table_dims', params: { rows: 3, cols: 2, exact: true } })).to.include('exactly 3 rows in total, the header row counted')
+    expect(renderCheck({ kind: 'env_count', params: { name: 'section', equals: 2 } })).to.include('\\section{...} command(s)')
+    expect(renderCheck({ kind: 'env_count', params: { name: 'figure', min: 1 } })).to.include('\\begin{figure} environment(s)')
   })
 
   it('marks regions inline and attributes compile errors to the order that owns the line', function () {

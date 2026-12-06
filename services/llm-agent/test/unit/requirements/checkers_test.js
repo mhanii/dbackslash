@@ -69,7 +69,7 @@ describe('requirements/checkers', function () {
 
   it('env_count counts sectioning commands, which are not environments (from benchmark runs)', async function () {
     // MAIN has one \section already
-    const files = { 'main.tex': MAIN.replace('\\end{document}', '\\section{A}\n\\section*[s]{B}\n\\subsection{C}\n\\end{document}') }
+    const files = { 'main.tex': MAIN.replace('\\end{document}', '\\section{A}\n\\section*[s]{B}\n% \\section{Old}\n\\subsection% note\n{C}\n\\end{document}') }
     const [sec, sub, fig] = await runChecks(
       [leaf('s', 'env_count', { name: 'section', equals: 3 }), leaf('ss', 'env_count', { name: 'subsection' }), leaf('f', 'env_count', { name: 'figure', min: 0, max: 0 })],
       env({ files })

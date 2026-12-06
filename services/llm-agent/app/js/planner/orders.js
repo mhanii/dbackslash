@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import { generateText } from 'ai'
 import { CheckSchema } from '../requirements/schema.js'
-import { runChecks } from '../requirements/checkers.js'
+import { runChecks, SECTIONING } from '../requirements/checkers.js'
 import { renderAnchors } from './scoper.js'
 import { callJson } from './llmJson.js'
 import {
@@ -158,7 +158,7 @@ export function renderCheck(c) {
     case 'source_count':
       return `must match the JavaScript regular expression /${p.pattern}/ ${range()} time(s)`
     case 'env_count':
-      return `must contain ${range()} \\begin{${p.name}} environment(s)`
+      return SECTIONING.test(String(p.name)) ? `must contain ${range()} \\${p.name}{...} command(s)` : `must contain ${range()} \\begin{${p.name}} environment(s)`
     case 'paragraph_count':
       return `must contain ${range()} text paragraph(s) (separated by blank lines, outside environments)`
     case 'package_loaded':

@@ -130,6 +130,10 @@ describe('planner/features', function () {
       const q = plan()
       applyFeatures(q, [order([{ kind: 'bibliography', style: 'bibtex' }])], 'essential')
       expect(q.tasks).to.not.deep.include(['use-package', 'biblatex'])
+      // the requested style becomes biblatex's style option
+      const r = plan()
+      applyFeatures(r, [order([{ kind: 'bibliography', style: 'biblatex', bibStyle: 'authoryear' }])], 'essential')
+      expect(r.packageOptions.biblatex).to.equal('style=authoryear')
     })
 
     it('the top pick is core plus 32 known features', function () {
