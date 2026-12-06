@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import Settings from '@overleaf/settings'
 import { DeepSeekProvider } from '../../../app/js/providers/DeepSeekProvider.js'
+import { providerFromEnv } from '../../../app/js/providers/index.js'
 import { createModel, deepSeekModel, isDeepSeek } from '../../../app/js/providers/vercelPortkey.js'
 
 describe('providers/deepseek', function () {
@@ -64,4 +65,32 @@ describe('providers/deepseek', function () {
     await p.complete({ model: '@deepseek/deepseek-v4-flash', messages: [] }).catch(e => (err = e))
     expect(err?.message).to.include('DeepSeek 401')
   })
+
+  it('providerFromEnv routes the judge by model: DeepSeek direct, others through Portkey', async function () {
+    const saved = { deepseek: Settings.llm.deepseek, portkey: Settings.llm.portkey }
+    const seen = []
+    globalThis.fetch = async url => {
+      seen.push(String(url))
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }], usage: {} }))
+    }
+    try {
+      Settings.llm.deepseek = { apiKey: 'k', baseURL: 'https://ds.test' }
+      Settings.llm.portkey = { apiKey: 'p' }
+      const p = providerFromEnv()
+      const gateway = /** @type {any} */ (p).gateway
+      let viaPortkey = null
+      gateway.complete = async r => ((viaPortkey = r.model), { text: 'ok' })
+      await p.complete({ model: '@deepseek/deepseek-v4-flash', messages: [] })
+      await p.complete({ model: 'gpt-4o', messages: [] })
+      expect(seen).to.deep.equal(['https://ds.test/chat/completions'])
+      expect(viaPortkey).to.equal('gpt-4o')
+      // DeepSeek key only: other models fail with a clear error
+      Settings.llm.portkey = { apiKey: '' }
+      const err = await providerFromEnv().complete({ model: 'gpt-4o', messages: [] }).catch(e => e)
+      expect(err.message).to.include('no provider for model gpt-4o')
+    } finally {
+      Object.assign(Settings.llm, saved)
+    }
+  })
 })
+
