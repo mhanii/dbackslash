@@ -413,6 +413,16 @@ describe('planner/orders', function () {
     expect(caps).to.deep.equal([24000])
   })
 
+  it('keeps the first call\'s usage when the larger retry fails', async function () {
+    let n = 0
+    const generate = async () => {
+      if (++n === 1) return { text: '', finishReason: 'length', usage: { inputTokens: 10, outputTokens: 24000 } }
+      throw new Error('provider 500')
+    }
+    const r = await callText({ model: null, system: 's', prompt: 'p', maxOutputTokens: 24000, generate })
+    expect(r).to.include({ text: '', inputTokens: 10, outputTokens: 24000 })
+  })
+
   it('lineDiff lists removed and added lines, unchanged ones left out', function () {
     expect(lineDiff('main.tex sec:2', 'a\nb\nc', 'a\nB\nc')).to.equal('main.tex sec:2:\n- b\n+ B')
     expect(lineDiff('x', 'same', 'same')).to.equal('')

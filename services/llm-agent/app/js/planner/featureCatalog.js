@@ -109,7 +109,8 @@ export function extraFeatures(h) {
     'page-layout': simple('essential', 'margins (as the request gives them, e.g. "2cm"), paper ("a4paper"|"letterpaper"|"a5paper"), landscape (true)', {
       packages: ['geometry'],
       hints: ['page size and margins with geometry: \\usepackage[a4paper,margin=2cm]{geometry} or \\geometry{..}; landscape with the landscape option'],
-      project: [['the layout is set with geometry', String.raw`\\usepackage\s*(\[[^\]]*\])?\s*\{geometry\}|\\geometry\{|\\newgeometry\{`]],
+      // a grouped load (\\usepackage{geometry,graphicx}) counts too
+      project: [['the layout is set with geometry', String.raw`\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bgeometry\b[^}]*\}|\\geometry\{|\\newgeometry\{`]],
       more(f, d) {
         if (yes(f.landscape)) d.project.push(has('landscape pages', String.raw`landscape`))
       },
@@ -240,7 +241,8 @@ export function extraFeatures(h) {
 
     // ── full (+50) ──
     slides: simple('full', 'count (frames), theme (a beamer theme the request names)', { hints: ['slides with beamer: \\documentclass{beamer}, \\usetheme{..}, one \\begin{frame}{Title} per slide'], project: [['beamer frames', String.raw`\\begin\{frame\}|\\frame\{`]], more: (f, d) => d.project.push(has('the beamer class', docclass('beamer'))) }),
-    poster: simple('full', 'columns (how many)', { hints: ['posters with tikzposter (\\block{..}{..}) or beamerposter, or a large-paper article with multicols'], project: [['a poster layout', String.raw`tikzposter|beamerposter|baposter|a0poster|\\block\{`]] }),
+    // no presence check: a large-paper article with multicols is a poster too
+    poster: simple('full', 'columns (how many)', { hints: ['posters with tikzposter (\\block{..}{..}) or beamerposter, or a large-paper article with multicols'] }),
     letter: simple('full', 'opening (the salutation), closing (the sign-off)', { hints: ['letters with the letter class: \\begin{letter}{address} \\opening{..} ... \\closing{..}, or scrlttr2'], project: [['a letter', String.raw`\\begin\{letter\}|\\opening|scrlttr2|\\documentclass\s*(\[[^\]]*\])?\s*\{letter\}`]] }),
     cv: simple('full', 'sections (true)', { hints: ['a CV with moderncv (\\cventry, \\section) or a plain article with tabular entries'] }),
     exam: simple('full', 'questions (how many), points (true)', { hints: ['exams with the exam class: \\begin{questions} \\question[points] ..., \\begin{parts}, \\begin{solution}'], project: [['exam questions', String.raw`\\question|\\begin\{questions\}|\\begin\{enumerate\}`]] }),

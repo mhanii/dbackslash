@@ -76,11 +76,12 @@ export const OrdersSchema = z.object({
 const MAX_INLINE_CHARS = 60_000
 const MAX_REPAIRS = 2
 const MAX_SYMBOLIC = 2
-// Safety caps on reasoning + answer: a runaway call (seen once at 65k output
-// tokens on a repair) is cut instead of running for minutes.
-const FILL_MAX_TOKENS = 32_000
-const REPAIR_MAX_TOKENS = 24_000
-export const PLAN_MAX_TOKENS = 24_000
+// Caps on reasoning + answer. DeepSeek v4 has no thinking budget that forces
+// an answer (only reasoningEffort high|max), so a lower cap only turns a long
+// call into an empty reply: every planner call gets the provider's maximum.
+const FILL_MAX_TOKENS = 64_000
+const REPAIR_MAX_TOKENS = 64_000
+export const PLAN_MAX_TOKENS = 64_000
 
 /** Check kinds evaluated on an order's region text (not the whole project). */
 export const REGION_KINDS = new Set([
@@ -568,10 +569,16 @@ export async function callText({ model, system, prompt, temperature, abortSignal
   // text: that is not an answer. Retry once with a larger budget.
   const hitCap = r => r.finishReason === 'length' || (maxOutputTokens != null && (r.usage?.outputTokens ?? 0) >= maxOutputTokens)
   if (!(res.text ?? '').trim() && maxOutputTokens && maxOutputTokens < MAX_OUTPUT_CAP && hitCap(res)) {
-    res = await call(Math.min(maxOutputTokens * 2, MAX_OUTPUT_CAP))
-    inputTokens += res.usage?.inputTokens ?? 0
-    outputTokens += res.usage?.outputTokens ?? 0
-    replies.push(res.text ?? '')
+    try {
+      res = await call(Math.min(maxOutputTokens * 2, MAX_OUTPUT_CAP))
+      inputTokens += res.usage?.inputTokens ?? 0
+      outputTokens += res.usage?.outputTokens ?? 0
+      replies.push(res.text ?? '')
+    } catch (err) {
+      // cancelled: stop; otherwise answer with the first (empty) reply, so
+      // the completed call's tokens are still charged
+      if (abortSignal?.aborted) throw err
+    }
   }
   return {
     text: res.text ?? '',
