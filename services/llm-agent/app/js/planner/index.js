@@ -348,6 +348,7 @@ async function planWithStrategy({ strategy, input, ctx, model, temperature, sign
     await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, {
       strategy: strategy.name,
       ...(applied?.dropped.length ? { unbackedSlots: applied.dropped } : {}),
+      ...(applied?.conflicts.length ? { placementConflicts: applied.conflicts } : {}),
       ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }),
     })
     const problems = [

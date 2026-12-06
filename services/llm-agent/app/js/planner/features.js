@@ -19,11 +19,15 @@
  * aid to the plan, not a precondition of it.
  *
  * @typedef {{text: string, kind: string, params: any}} Check
- * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[]}} Derived
+ * @typedef {{item: string|Check, construct: string, inCells?: boolean}} Need
+ *   a hint or check that requires a LaTeX construct (latex/placement.js
+ *   CONSTRUCTS); inCells: it is about the content of table cells
+ * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[], needs: Need[]}} Derived
  * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived, owns?: (check: any, f: Record<string, any>) => boolean, tier?: string}} FeatureDef
  */
 
 import { extraFeatures } from './featureCatalog.js'
+import { allowedIn } from '../latex/placement.js'
 
 const int = v => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null)
 const yes = v => v === true || v === 'true'
@@ -38,17 +42,26 @@ const atLeast = (t, pattern, min) => ({ text: t, kind: 'source_count', params: {
 const SPEC = String.raw`\\begin\{(?:tabular\*?|tabularx|longtable|xltabular)\}(?:\[[^\]]*\])?(?:\{[^{}]*\})?\{(?:[^{}]|\{[^{}]*\})*`
 const HRULES = String.raw`\\hline|\\toprule|\\midrule|\\bottomrule|\\cline`
 
+/** Push a hint or check that requires a construct (see Need). */
+const need = (d, list, item, construct, inCells = false) => {
+  d[list].push(item)
+  d.needs.push({ item, construct, inCells })
+}
+
 /** caption + label slots, shared by tables and figures */
 function captioned(f, d) {
   if (yes(f.caption)) {
-    d.hints.push('a real \\caption inside the float (or inside the longtable), not text styled to look like one')
-    d.region.push(has('has a \\caption', String.raw`\\caption\b`))
+    need(d, 'hints', 'a real \\caption inside the float (or inside the longtable), not text styled to look like one', 'caption')
+    need(d, 'region', has('has a \\caption', String.raw`\\caption\b`), 'caption')
   }
   const label = text(f.label)
   if (label) d.region.push({ text: `has \\label{${label}}`, kind: 'source_contains', params: { text: `\\label{${label}}` } })
 }
 
-const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hints: [], region: [], project: [] })
+/** table-detail cellContents → the feature kind of that content */
+const CELL_CONTENT = { figures: 'figure', lists: 'list', math: 'math' }
+
+const empty = () => /** @type {Derived} */ ({ packages: [], classOptions: [], hints: [], region: [], project: [], needs: [] })
 
 /** @type {Record<string, FeatureDef>} */
 export const FEATURES = {
@@ -65,7 +78,7 @@ export const FEATURES = {
       if (rows || cols) d.region.push({ text: `a ${rows ?? '?'}×${cols ?? '?'} table`, kind: 'table_dims', params: { ...(rows ? { rows, exact: true } : {}), ...(cols ? { cols } : {}), any: true } })
       if (yes(f.multipage)) {
         d.packages.push(['longtable', ''])
-        d.hints.push('a multipage table is a longtable (never inside a table float); its caption goes in the longtable, its header before \\endfirsthead and \\endhead')
+        need(d, 'hints', 'a multipage table is a longtable (never inside a table float); its caption goes in the longtable, its header before \\endfirsthead and \\endhead', 'longtable')
         d.region.push(has('a page-breaking table', String.raw`\\begin\{(?:longtable|xltabular|supertabular|longtblr)\}`))
         if (yes(f.repeatHeader)) d.region.push(has('the header repeats on every page', String.raw`\\endhead`))
       }
@@ -128,15 +141,18 @@ export const FEATURES = {
         if (images && images > 1) {
           // necessary for any side-by-side arrangement: two images in one environment
           const inOne = String.raw`\\begin\{(figure\*?|center)\}(?:(?!\\end\{\1\})[\s\S])*?\\includegraphics(?:(?!\\end\{\1\})[\s\S])*?\\includegraphics`
-          d.region.push(has('the images share one figure', inOne))
+          need(d, 'region', has('the images share one figure', inOne), 'float')
         }
         if (yes(f.subCaptions)) {
           d.packages.push(['subcaption', ''])
-          d.hints.push(
-            'images with their own captions are subfigure environments (subcaption), each with \\includegraphics and a \\caption holding all the caption text the request gives for that image (title and description), inside one figure'
+          need(
+            d,
+            'hints',
+            'images with their own captions are subfigure environments (subcaption), each with \\includegraphics and a \\caption holding all the caption text the request gives for that image (title and description), inside one figure',
+            'subfigure'
           )
-          d.region.push(has('sub-figures with captions', String.raw`\\begin\{subfigure\}|\\subcaptionbox`))
-        } else d.hints.push('images side by side in one figure: minipages or \\includegraphics separated by \\hfill, widths summing below \\linewidth')
+          need(d, 'region', has('sub-figures with captions', String.raw`\\begin\{subfigure\}|\\subcaptionbox`), 'subfigure')
+        } else need(d, 'hints', 'images side by side in one figure: minipages or \\includegraphics separated by \\hfill, widths summing below \\linewidth', 'float')
       }
       captioned(f, d)
       return d
@@ -269,7 +285,7 @@ export const FEATURES = {
 
 // the domain-size experiment: core (the 8 above) and the larger vocabularies
 // of planner/featureCatalog.js, each including the smaller ones
-const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf })
+const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf, need })
 const TIERS = ['core', 'essential', 'extended', 'large', 'full']
 const ALL = { ...FEATURES, ...EXTRA }
 
@@ -342,7 +358,9 @@ export function backedSlots(raw, request) {
  * @param {Array<{id: string, checks: any[], features?: any[], hints?: string[]}>} orders
  * @param {string} [tier] the domain tier (featuresOf); features outside it are dropped
  * @param {string} [request] the user's request: numeric slots it does not back are dropped (backedSlots)
- * @returns {{dropped: string[]}} the dropped slots, "order.kind.slot=n"
+ * @returns {{dropped: string[], conflicts: string[]}} the dropped slots, "order.kind.slot=n", and
+ *   the hints and checks dropped because they require a construct that
+ *   cannot compile where the order puts the feature, "order.kind: construct in container"
  */
 export function applyFeatures(plan, orders, tier = 'core', request = null) {
   const features = featuresOf(tier)
@@ -356,6 +374,9 @@ export function applyFeatures(plan, orders, tier = 'core', request = null) {
     }
   }
   const dropped = []
+  const conflicts = []
+  // columns for the whole document hold every order's content
+  const allInColumns = orders.some(o => (o.features ?? []).some(f => f?.kind === 'columns' && yes(f.wholeDocument)))
   for (const o of orders) {
     o.hints = []
     const raw = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
@@ -369,9 +390,28 @@ export function applyFeatures(plan, orders, tier = 'core', request = null) {
         dropped.push(...b.dropped.map(d => `${o.id}.${d}`))
         return b.feature
       })
+    // where the order puts each feature's content, as its features say:
+    // cellContents puts figures, lists and math in the table's cells, a
+    // multipage table makes those cells longtable cells
+    const inCells = new Set(o.features.flatMap(f => (Array.isArray(f.cellContents) ? f.cellContents.map(c => CELL_CONTENT[c]).filter(Boolean) : [])))
+    const cells = o.features.some(f => yes(f.multipage)) ? 'longtable cell' : 'cell'
+    // columns for part of the document may or may not hold this content: unknown
+    const base = allInColumns ? 'columns' : null
     for (const raw of o.features) {
       const def = features[raw.kind]
       const d = def.derive(raw)
+      // a hint or check requiring a construct that cannot compile there is
+      // dropped, and the placement rule's way to build it is shown instead
+      for (const n of d.needs ?? []) {
+        const where = n.inCells || inCells.has(raw.kind) ? cells : base
+        const a = where ? allowedIn(n.construct, where) : { ok: true }
+        if (a.ok) continue
+        d.hints = d.hints.filter(h => h !== n.item)
+        d.region = d.region.filter(c => c !== n.item)
+        const c = `${o.id}.${raw.kind}: ${n.construct} in ${where}`
+        if (!conflicts.includes(c)) conflicts.push(c)
+        if (a.rule && !d.hints.includes(a.rule.instead)) d.hints.push(a.rule.instead)
+      }
       o.checks.push(...d.region)
       plan.checks.push(...d.project)
       for (const h of d.hints) if (!o.hints.includes(h)) o.hints.push(h)
@@ -387,7 +427,7 @@ export function applyFeatures(plan, orders, tier = 'core', request = null) {
   }
   // packages and class options first, so the executor's text finds them
   plan.tasks = [...tasks, ...plan.tasks]
-  return { dropped }
+  return { dropped, conflicts }
 }
 
 /**

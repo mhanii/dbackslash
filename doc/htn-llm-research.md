@@ -249,6 +249,21 @@ The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when
   1. symbolic: packages named by compile errors ("Undefined control sequence" on a line, "Environment X undefined") and stray `\usepackage`, with no LLM;
   2. then the targeted LLM repair.
 
+**Where a construct can go (`latex/placement.js`, 2026-12-06).** Some LaTeX constructs cannot compile in some containers, whichever feature or model wrote them. Six rules, each a fatal pdflatex error:
+
+| rule | construct | fails inside |
+|---|---|---|
+| `float` | figure, table, algorithm environments | a table cell, minipage, box command argument, note, another float |
+| `subfloat` / `caption` | subfigure, `\subcaptionbox`; `\caption` | anywhere without a float around it or `\captionsetup{type=..}` before it |
+| `longtable-caption` | `\caption`, `\captionof`, `\captionsetup`, sub-figures | a longtable cell (the table's caption is fine as a row of its own) |
+| `longtable-place` | longtable | multicols, a table cell, a two-column page |
+| `cell-alignment` | `\centering`, `\raggedright`, `\raggedleft` (in the cell or the last column's `>{..}`) | the last cell of a row ended by `\\` that more rows or rules follow |
+| `verbatim` | `\verb`, verbatim, lstlisting, minted | a command argument, a tabularx body |
+
+- **Read from the source tree:** environments and command arguments, comments masked, `\iffalse` blocks and verbatim bodies skipped. The document's own commands are judged where they are used (their body replaces the use). What the document defines is not guessed at: definitions place nothing; inside its own environments the float, caption and verbatim rules say nothing; after it rebinds `\caption` the caption rules say nothing. `[H]` with the float package is not a float.
+- **Used twice:** every order gets a `placement` check (whole file, reported for the order's region) with the line and what to write instead; and `applyFeatures` drops a feature's hints and checks that require a construct which fails where the order puts the feature (`cellContents` puts figures in cells, `multipage` makes them longtable cells, `columns` puts content in columns), recorded as `placementConflicts`, showing the rule's alternative instead. A6F96BAB (figures with captions in a multipage table) failed to compile in every htn arm because the figure feature asked for a float with sub-figures there.
+- **Verified:** `app/js/scripts/placement-matrix.mjs` compiles 176 construct × container and boundary cases with pdflatex and compares (0 disagreements). On the 1267 unique final documents of the benchmark runs: 0 reports on the 1022 that compile; 27 of the 245 that fail are reported, and every failure with one of these errors is reported except where the document rebinds `\caption` itself.
+
 **Running the arms separately.** Work orders and HTN are two strategies of one pipeline (`planner/strategies.js`). They share the planner prompt skeleton, the executor, the checks and the repair, and differ in three things:
 
 | | `orders` | `htn` |

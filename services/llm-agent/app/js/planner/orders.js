@@ -14,6 +14,7 @@ import {
   syncRegions,
 } from '../tools/scope.js'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
+import { placementViolations } from '../latex/placement.js'
 import { renderFeatures } from './features.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_changes.js'
@@ -452,6 +453,19 @@ export async function checkOrders(orders, projectChecks, env, scope) {
     }
     for (const r of await runChecks(other.map((c, k) => leaf(`${o.id}.p${k + 1}`, c)), env)) {
       results.push({ ...r, order: o.id })
+    }
+    // constructs in the region placed where pdflatex cannot typeset them,
+    // judged on the whole file so the region's surroundings count
+    if (live != null && live.slice(o.region.from, o.region.to) === o.region.text) {
+      const v = placementViolations(live).filter(x => x.at >= o.region.from && x.at < o.region.to)
+      results.push({
+        id: `${o.id}.placement`,
+        text: 'every construct sits where LaTeX can typeset it',
+        kind: 'placement',
+        pass: v.length === 0,
+        evidence: v.length ? v.slice(0, 3).map(x => x.message).join(' | ') : 'no construct placed where it cannot compile',
+        order: o.id,
+      })
     }
   }
   return results

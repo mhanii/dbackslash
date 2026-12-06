@@ -136,6 +136,37 @@ describe('planner/features', function () {
       expect(r.packageOptions.biblatex).to.equal('style=authoryear')
     })
 
+    it('drops hints and checks whose construct cannot compile where the order puts it (from benchmark runs)', function () {
+      // A6F96BAB: figures with captions in a multipage table's cells; the
+      // figure feature asked for one float with sub-figures, which cannot
+      // compile in longtable cells, and table-detail for \\captionof, which neither can
+      const p = plan()
+      const o = order([
+        { kind: 'table', rows: 2, cols: 6, multipage: true },
+        { kind: 'table-detail', cellContents: ['figures'] },
+        { kind: 'figure', images: 12, layout: 'grid', subCaptions: true, caption: true },
+      ])
+      const { conflicts } = applyFeatures(p, [o], 'top')
+      expect(conflicts).to.deep.equal([
+        'w1.table-detail: captionof in longtable cell',
+        'w1.figure: float in longtable cell',
+        'w1.figure: subfigure in longtable cell',
+        'w1.figure: caption in longtable cell',
+      ])
+      const texts = o.checks.map(c => c.text)
+      expect(texts).to.not.include.members(['the images share one figure', 'sub-figures with captions', 'has a \\caption'])
+      expect(texts).to.include('images inside table cells')
+      expect(o.hints.join('\n')).to.include('\\refstepcounter{figure}').and.not.include('subfigure environments').and.not.include('\\captionof{figure}{..} (caption package)')
+      // in an ordinary tabular, \\captionof compiles: only the float goes
+      const q = order([{ kind: 'table', rows: 2, cols: 2 }, { kind: 'table-detail', cellContents: ['figures'] }, { kind: 'figure', images: 4, layout: 'grid', caption: true }])
+      expect(applyFeatures(plan(), [q], 'top').conflicts).to.deep.equal(['w1.figure: float in cell', 'w1.figure: caption in cell'])
+      expect(q.hints.join('\n')).to.include('\\captionof{figure}{..} (caption package)')
+      // a figure on its own keeps its float and sub-figures
+      const r = order([{ kind: 'figure', images: 2, layout: 'side-by-side', subCaptions: true, caption: true }])
+      expect(applyFeatures(plan(), [r], 'top').conflicts).to.deep.equal([])
+      expect(r.checks.map(c => c.text)).to.include.members(['the images share one figure', 'sub-figures with captions'])
+    })
+
     it('the top pick is core plus 32 known features', function () {
       const top = Object.keys(featuresOf('top'))
       expect(top).to.have.length(40)

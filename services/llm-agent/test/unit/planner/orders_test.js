@@ -126,7 +126,8 @@ describe('planner/orders', function () {
     expect(fillPrompt).to.include('%%>>> BEGIN w1\n\\section{Methods}')
     // the region is shown once (inline), not repeated inside the order
     expect(fillPrompt.split('We use a filter.').length).to.equal(2)
-    expect(await p.summary()).to.include({ plannedRegions: 1, requirementsPassed: 2, repairs: 0 })
+    // two checks of the order, and every order's placement check
+    expect(await p.summary()).to.include({ plannedRegions: 1, requirementsPassed: 3, repairs: 0 })
   })
 
   it('loads the packages the new text needs in code, without a repair', async function () {
@@ -622,6 +623,7 @@ describe('planner/orders', function () {
     expect(out.results.filter(r => r.order === 'w1').map(r => [r.kind, r.pass])).to.deep.equal([
       ['table_dims', true],
       ['source_regex', true],
+      ['placement', true],
     ])
   })
 
@@ -636,4 +638,21 @@ describe('planner/orders', function () {
     expect(res[0]).to.include({ pass: false, order: 'w1' })
     expect(res[0].evidence).to.include('changed outside the plan')
   })
+
+  it('fails a region whose constructs cannot compile where they sit, judged with what surrounds the region', async function () {
+    // the region is one cell's content; the longtable around it is outside the region
+    const doc = '\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\begin{longtable}{p{5cm}}\nx\n\\end{longtable}\n\\end{document}'
+    const files = [{ path: 'main.tex', docId: 'd1', content: doc }]
+    const { orders } = bindOrders(/** @type {any} */ ({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:1', intent: 'x', checks: [], features: [] }] }), files)
+    const scope = { regions: [orders[0].region], newFiles: [], wholeFiles: [], log: [], outOfScopeRejections: 0 }
+    const edited = doc.replace('\nx\n', '\nx \\captionof{figure}{A}\n')
+    orders[0].region.text = edited.slice(orders[0].region.from, orders[0].region.to + edited.length - doc.length)
+    orders[0].region.to += edited.length - doc.length
+    const env = /** @type {any} */ ({ files: { 'main.tex': edited }, mainPath: 'main.tex' })
+    const res = await checkOrders(orders, [], env, /** @type {any} */ (scope))
+    const placement = res.find(r => r.kind === 'placement')
+    expect(placement).to.include({ pass: false, order: 'w1' })
+    expect(placement.evidence).to.include('\\captionof inside \\begin{longtable}').and.include('\\refstepcounter')
+  })
 })
+
