@@ -138,4 +138,7 @@ STRATEGIES.hybrid = {
 // feature vocabulary (planner/featureCatalog.js). Same pipeline otherwise.
 for (const [name, tier] of [['htn-20', 'essential'], ['htn-40', 'top'], ['htn-50', 'extended'], ['htn-75', 'large'], ['htn-100', 'full']]) {
   STRATEGIES[name] = { ...STRATEGIES.htn, name, prompt: { ...STRATEGIES.htn.prompt, features: featuresPrompt(tier) }, featureTier: tier }
+  // the hybrid with the same domain
+  const hybrid = name.replace('htn', 'hybrid')
+  STRATEGIES[hybrid] = { ...STRATEGIES.hybrid, name: hybrid, prompt: { ...STRATEGIES.hybrid.prompt, features: featuresPrompt(tier) }, featureTier: tier }
 }

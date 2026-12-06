@@ -15,7 +15,7 @@
  * @property {string} [model]          - optional model slug; falls back to Settings.llm.defaultModel
  * @property {number} [temperature]
  * @property {number} [maxSteps]       - tool-call iterations cap
- * @property {'scoped'|'req'|'orders'|'hybrid'|'htn'|'htn-agent'|'htn-20'|'htn-40'|'htn-50'|'htn-75'|'htn-100'} [planner] - run a planner before the loop (planner/index.js PLANNER_MODES)
+ * @property {'scoped'|'req'|'orders'|'hybrid'|'htn'|'htn-agent'|'htn-20'|'htn-40'|'htn-50'|'htn-75'|'htn-100'|'hybrid-20'|'hybrid-40'|'hybrid-50'|'hybrid-75'|'hybrid-100'} [planner] - run a planner before the loop (planner/index.js PLANNER_MODES)
  */
 
 export {}

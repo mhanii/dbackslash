@@ -315,6 +315,12 @@ export const AGENT_REGISTRY = {
       { ...PLANNED_BENCH, name: `bench-htn-${n}`, description: `bench-htn with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `htn-${n}` },
     ])
   ),
+  ...Object.fromEntries(
+    ['20', '40', '50', '75', '100'].map(n => [
+      `bench-hybrid-${n}`,
+      { ...PLANNED_BENCH, name: `bench-hybrid-${n}`, description: `bench-hybrid with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `hybrid-${n}` },
+    ])
+  ),
 
   'bench-htn-agent': {
     ...PLANNED_BENCH,
