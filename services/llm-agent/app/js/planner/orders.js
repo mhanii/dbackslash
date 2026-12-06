@@ -609,8 +609,9 @@ export async function callText({ model, system, prompt, temperature, abortSignal
  *
  * @param {import('./htn.js').Primitive[]} primitives
  * @param {{packageOptions: Record<string, string>}} plan
+ * @param {{plannerPreamble?: boolean}} [opts] the planner's preamble order loads packages (hybrid): code only fills gaps
  */
-export function codeSteps(primitives, plan) {
+export function codeSteps(primitives, plan, { plannerPreamble = false } = {}) {
   const packages = primitives
     .filter(p => p.name === 'insert-package')
     .map(p => (plan.packageOptions[p.args[0]] ? `${p.args[0]} [${plan.packageOptions[p.args[0]]}]` : p.args[0]))
@@ -622,7 +623,10 @@ export function codeSteps(primitives, plan) {
   const listed = primitives.filter(p => entry(p) && uncited(p)).map(p => p.args[0])
   const options = primitives.filter(p => p.name === 'insert-class-option').map(p => p.args[0])
   const lines = [
-    packages.length && `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`,
+    packages.length &&
+      (plannerPreamble
+        ? `- loads these packages in the preamble if no order of yours loads them: ${packages.join(', ')}. Load the packages your preamble order's intent names, as it says.`
+        : `- loads these packages in the preamble: ${packages.join(', ')}. Use them; do not load or redefine them.`),
     options.length && `- adds the class option(s) ${options.join(', ')} to \\documentclass.`,
     keys.length && `- adds the bibliography entries for ${keys.join(', ')} (creating the bibliography if there is none). Cite them; do not write these entries or another bibliography.`,
     listed.length && `- also adds the entries ${listed.join(', ')} to the bibliography. Cite them only where an order's intent says so; do not write these entries.`,
@@ -783,7 +787,7 @@ export async function executePlan(p) {
    * Small projects are shown once with the regions marked inline (no second
    * copy of them); large ones show the preambles and each region's text.
    */
-  const afterFill = codeSteps(primitives, plan)
+  const afterFill = codeSteps(primitives, plan, { plannerPreamble: !!strategy.plannerPreamble })
   const fillPrompt = async () => {
     const list = await liveFiles()
     if (fits(list)) {

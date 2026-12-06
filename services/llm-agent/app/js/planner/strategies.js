@@ -15,6 +15,10 @@ import { featuresPrompt } from './features.js'
  *           removals run literally, renames also update references. Failed
  *           builds get the symbolic repair (packages the errors name,
  *           \usepackage after \begin{document}, option clashes).
+ *   hybrid  htn (task network, features, dependency guessing), but the
+ *           planner names the preamble as an order and loads packages there
+ *           itself, as orders does; use-package tasks and the dependency
+ *           guess only fill what it missed.
  *   htn     work orders inside an HTN task network over
  *           planner/domain/latex.hddl: preconditions on the live project,
  *           deterministic primitives (packages, bibliography entries,
@@ -27,6 +31,7 @@ import { featuresPrompt } from './features.js'
  *   expand: (p: {plan: any, bound: ReturnType<typeof import('./orders.js').bindOrders>, files: Array<{path: string, content: string}>, paths: Set<string>}) => Expansion,
  *   symbolicRepair: boolean,
  *   proactiveDeps: boolean,
+ *   plannerPreamble?: boolean,
  *   taskNetwork: boolean,
  *   features?: boolean,
  *   featureTier?: string,
@@ -112,6 +117,21 @@ Every order is written by the executor; no other tasks exist.`,
     // orders carry typed document features (planner/features.js)
     features: true,
   },
+}
+
+// hybrid: htn, with the planner writing the preamble itself (see the top)
+STRATEGIES.hybrid = {
+  ...STRATEGIES.htn,
+  name: 'hybrid',
+  prompt: {
+    ...STRATEGIES.htn.prompt,
+    code: 'class options, bibliography entries, file operations and reference updates, packages no order loads (a fallback), compiling and checking',
+    implied:
+      'Include every region the change implies as its own order: the "preamble" whenever new commands need a package (booktabs for \\toprule, xcolor with the table option for \\rowcolor, graphicx, amsmath, hyperref...) or a setting there, and the place a \\label is referenced. Load packages in the preamble order yourself; the use-package task and code\'s automatic loading only catch what an order misses. Bibliography entries go through cite tasks and "bibEntries", not orders.',
+  },
+  // the executor loads the packages its preamble order names; code's
+  // insert-package only adds those still missing (codeSteps)
+  plannerPreamble: true,
 }
 
 // The domain-size experiment (doc/htn-llm-research.md): htn with a larger

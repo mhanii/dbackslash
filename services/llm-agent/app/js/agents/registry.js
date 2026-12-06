@@ -294,6 +294,13 @@ export const AGENT_REGISTRY = {
     planner: 'orders',
   },
 
+  'bench-hybrid': {
+    ...PLANNED_BENCH,
+    name: 'bench-hybrid',
+    description: 'Benchmark htn with the planner writing the preamble itself (see `hybrid`), falling back to bench-refine tools if the plan does not fit.',
+    planner: 'hybrid',
+  },
+
   'bench-htn': {
     ...PLANNED_BENCH,
     name: 'bench-htn',
