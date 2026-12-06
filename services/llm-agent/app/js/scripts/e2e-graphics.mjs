@@ -379,8 +379,8 @@ function assertRun(doc, expectedFiles, finalFiles) {
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
-  if (!process.env.PORTKEY_API_KEY) {
-    throw new Error('PORTKEY_API_KEY is not set in this container')
+  if (!process.env.PORTKEY_API_KEY && !process.env.DEEPSEEK_API_KEY) {
+    throw new Error('neither DEEPSEEK_API_KEY nor PORTKEY_API_KEY is set in this container')
   }
 
   const user = await findUser(ADMIN_EMAIL)

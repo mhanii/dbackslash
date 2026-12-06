@@ -48,3 +48,12 @@ Set in environment / `develop/.env`:
 ## Reasoning Models
 
 Reasoning models (DeepSeek-R1 family, some Anthropic/OpenAI variants) expose chain-of-thought on a separate field. `AgentManager.run()` captures `result.reasoning` (if present) in the run step's `output.reasoningText` for debugging. It is not sent to the user or used by callers.
+
+## DeepSeek directly (no Portkey)
+
+With `DEEPSEEK_API_KEY` set (in `develop/.env`), DeepSeek is called directly at `https://api.deepseek.com` (`DEEPSEEK_BASE_URL` overrides it):
+
+- `createModel()`: `@deepseek/...` slugs go to `@ai-sdk/deepseek` with the bare id (`@deepseek/deepseek-v4-flash` becomes `deepseek-v4-flash`); other slugs still go through Portkey.
+- `providerFromEnv()` (the benchmark judge, rejudge, qualitative scripts) returns a `DeepSeekProvider` for every model.
+
+Slugs keep their Portkey form everywhere else (agent registry, price table, `--judge-model`), so runs before and after the switch name the same models.
