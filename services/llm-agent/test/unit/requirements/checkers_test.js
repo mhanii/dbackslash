@@ -38,6 +38,17 @@ function env(over = {}) {
 const leaf = (id, kind, params) => ({ id, text: id, check: { kind, params }, children: [] })
 
 describe('requirements/checkers', function () {
+  it('unresolved references are the ones LaTeX names (from benchmark runs)', async function () {
+    // 40F05998: biblatex with the ieee style on BibTeX prints the summary when
+    // every citation resolves; the repair it caused added a second bibliography
+    const summary = { message: 'There were undefined references.' }
+    const run = async warnings => (await runChecks([leaf('r', 'refs_resolved', {})], env({ compile: async () => ({ success: true, errors: [], warnings, typesetting: [], pageCount: 1 }) })))[0].pass
+    expect(await run([summary])).to.equal(true)
+    expect(await run([{ message: "Citation 'zzz' on page 1 undefined on input line 1." }, summary])).to.equal(false)
+    expect(await run([{ message: "Reference `fig:a' on page 1 undefined on input line 23." }])).to.equal(false)
+    for (const page of ['iv', 'A-1', 'B 2']) expect(await run([{ message: `Reference \`fig:a' on page ${page} undefined on input line 23.` }, summary])).to.equal(false)
+  })
+
   it('counts tabular columns and rows', function () {
     expect(countColumns('|c|c|c|')).to.equal(3)
     expect(countColumns('l*{2}{c}p{3cm}@{}')).to.equal(4)

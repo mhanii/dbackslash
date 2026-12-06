@@ -126,8 +126,8 @@ describe('planner/orders', function () {
     expect(fillPrompt).to.include('%%>>> BEGIN w1\n\\section{Methods}')
     // the region is shown once (inline), not repeated inside the order
     expect(fillPrompt.split('We use a filter.').length).to.equal(2)
-    // two checks of the order, and every order's placement check
-    expect(await p.summary()).to.include({ plannedRegions: 1, requirementsPassed: 3, repairs: 0 })
+    // two checks of the order, and every order's placement and width checks
+    expect(await p.summary()).to.include({ plannedRegions: 1, requirementsPassed: 4, repairs: 0 })
   })
 
   it('loads the packages the new text needs in code, without a repair', async function () {
@@ -624,6 +624,7 @@ describe('planner/orders', function () {
       ['table_dims', true],
       ['source_regex', true],
       ['placement', true],
+      ['pdf_fits', true],
     ])
   })
 
@@ -648,11 +649,31 @@ describe('planner/orders', function () {
     const edited = doc.replace('\nx\n', '\nx \\captionof{figure}{A}\n')
     orders[0].region.text = edited.slice(orders[0].region.from, orders[0].region.to + edited.length - doc.length)
     orders[0].region.to += edited.length - doc.length
-    const env = /** @type {any} */ ({ files: { 'main.tex': edited }, mainPath: 'main.tex' })
+    const env = /** @type {any} */ ({ files: { 'main.tex': edited }, mainPath: 'main.tex', compile: async () => ({ success: true, errors: [], warnings: [] }) })
     const res = await checkOrders(orders, [], env, /** @type {any} */ (scope))
     const placement = res.find(r => r.kind === 'placement')
     expect(placement).to.include({ pass: false, order: 'w1' })
     expect(placement.evidence).to.include('\\captionof inside \\begin{longtable}').and.include('\\refstepcounter')
+  })
+
+  it('fails an order whose new lines stick out of the text, not for what was there before (from benchmark runs)', async function () {
+    // B3AD614A: a table 207pt too wide passed, the plan asked for no overflow check
+    const doc = '\\documentclass{article}\n\\begin{document}\n\\section{A}\nold wide line\nx\n\\section{B}\nother\n\\end{document}'
+    const run = async typesetting => {
+      const files = [{ path: 'main.tex', docId: 'd1', content: doc }]
+      const { orders } = bindOrders(/** @type {any} */ ({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:1', intent: 'x', checks: [], features: [] }] }), files)
+      const scope = { regions: [orders[0].region], newFiles: [], wholeFiles: [], log: [], outOfScopeRejections: 0 }
+      const edited = doc.replace('\nx\n', '\nnew table\n')
+      orders[0].region.to += edited.length - doc.length
+      orders[0].region.text = edited.slice(orders[0].region.from, orders[0].region.to)
+      const env = /** @type {any} */ ({ files: { 'main.tex': edited }, mainPath: 'main.tex', compile: async () => ({ success: true, errors: [], warnings: [], typesetting }) })
+      return (await checkOrders(orders, [], env, /** @type {any} */ (scope))).find(r => r.kind === 'pdf_fits')
+    }
+    const box = (pt, line, file = './main.tex') => ({ message: `Overfull \\hbox (${pt}pt too wide) in alignment at lines ${line}--${line}`, file })
+    expect(await run([box(207.6, 5)])).to.include({ pass: false, order: 'w1' })
+    expect((await run([box(207.6, 5)])).evidence).to.include('207.6pt')
+    // a few points, the old line, another section, another file
+    for (const t of [box(3.8, 5), box(207.6, 4), box(207.6, 7), box(207.6, 5, './other.tex')]) expect((await run([t])).pass).to.equal(true)
   })
 })
 

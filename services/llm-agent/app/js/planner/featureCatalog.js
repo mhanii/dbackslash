@@ -52,7 +52,7 @@ export function extraFeatures(h) {
 
   return {
     // ── essential (+12) ──
-    bibliography: simple('essential', 'style ("thebibliography"|"bibtex"|"biblatex"), bibStyle (a bibliography style the request names, e.g. "plain", "ieee")', {
+    bibliography: simple('essential', 'style ("thebibliography"|"bibtex"|"biblatex"; a thebibliography has no style, so when the request asks for a bibliography style, also a custom one, use bibtex or biblatex), bibStyle (a bibliography style the request names, e.g. "plain", "ieee")', {
       hints: ['a bibliography: thebibliography with \\bibitem, or \\bibliography{file} with \\bibliographystyle (BibTeX), or \\printbibliography (biblatex); never a hand-made list styled to look like one'],
       project: [['has a bibliography', String.raw`\\begin\{thebibliography\}|\\bibliography\{|\\printbibliography`]],
       more(f, d) {
