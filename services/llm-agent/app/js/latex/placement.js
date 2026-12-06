@@ -15,7 +15,8 @@ import { maskComments, matchBrace } from './structure.js'
  * @typedef {{kind: 'env', name: string, at: number, body: number, cell?: number, align?: number|null, multi?: boolean, lastAligned?: number|null}} EnvFrame
  *   a tabular frame tracks the current cell's index, a \centering-like
  *   declaration in it, and the column (if any) whose >{..} prefix has one
- * @typedef {EnvFrame | {kind: 'arg', cmd: string, at: number} | {kind: 'group', at: number}} Frame
+ * @typedef {(EnvFrame | {kind: 'arg', cmd: string, at: number} | {kind: 'group', at: number}) & {captype?: boolean}} Frame
+ *   captype: a caption type was set inside the frame
  * @typedef {{rule: string, construct: string, container: string, at: number, line: number, message: string}} Violation
  */
 
@@ -130,11 +131,19 @@ export function placementViolations(content) {
     })
   }
   const inside = test => [...stack].reverse().find(test)
+  const inDefinition = () => !!inside(f => f.kind === 'arg' && DEFINES.test(f.cmd))
+  // \captionsetup{type=..} / \def\@captype: a caption type for the rest of
+  // the innermost open frame (the document, outside any)
+  let docCaptype = false
+  const setCaptype = () => {
+    if (stack.length) stack[stack.length - 1].captype = true
+    else docCaptype = true
+  }
 
   /** a construct starting at `at`; `name` is the environment or command */
   const place = (construct, name, at) => {
     // in a definition nothing is placed
-    if (inside(f => f.kind === 'arg' && DEFINES.test(f.cmd))) return
+    if (inDefinition()) return
     // an environment the document defines (or is) may be a float, a box or
     // collect its body: the rules that depend on that say nothing there
     const own = ownEnvs.has(name) || !!inside(f => f.kind === 'env' && ownEnvs.has(f.name))
@@ -170,11 +179,7 @@ export function placementViolations(content) {
     if (own || !captionKnown) return
     // \captionsetup{type=..} earlier in the innermost environment or
     // argument gives what follows a caption type, as a float does
-    const typed = () => {
-      const scope = inside(f => f.kind !== 'group')
-      const from = scope ? (scope.kind === 'env' ? scope.body : scope.at) : 0
-      return { scope, ok: /\\captionsetup\s*\{[^}]*\btype\s*=|@captype/.test(s.slice(from, at)) }
-    }
+    const typed = () => ({ scope: inside(f => f.kind !== 'group'), ok: docCaptype || stack.some(f => f.captype) })
     if (construct === 'sub' && !inside(f => isEnv(f, FLOAT))) {
       const t = typed()
       if (!t.ok) report('subfloat', shown, t.scope ? describe(t.scope) : 'running text', at)
@@ -260,7 +265,7 @@ export function placementViolations(content) {
           if (FLOAT.test(env)) place('float', env, i)
           if (SUB.test(env)) place('sub', env, i)
           if (LONG.test(env)) place('longtable', env, i)
-          const body = bodyStart(s, after)
+          const body = bodyStart(s, after, env)
           /** @type {EnvFrame} */
           const frame = { kind: 'env', name: env, at: i, body }
           if (ALIGNABLE.test(env)) Object.assign(frame, { cell: 0, align: null, multi: false, lastAligned: lastColumnAligned(s.slice(after, body)) })
@@ -274,7 +279,9 @@ export function placementViolations(content) {
         argsOf = null
         continue
       }
-      if (name === 'twocolumn' || name === 'onecolumn') columnSwitches.push({ at: i, two: name === 'twocolumn' })
+      if ((name === 'twocolumn' || name === 'onecolumn') && !inDefinition()) columnSwitches.push({ at: i, two: name === 'twocolumn' })
+      // a caption type set here holds until this frame closes
+      if (!inDefinition() && ((name === 'captionsetup' && /^\\captionsetup\s*\{[^}]*\btype\s*=/.test(s.slice(i, i + 120))) || (name === 'csname' && /^\\csname\s*@captype\s*\\endcsname/.test(s.slice(i, i + 60))))) setCaptype()
       // \let\a\b: both are names, nothing is placed
       if (name === 'let') {
         const l = /^\\let\s*\\(?:[a-zA-Z@]+|.)\s*=?\s*(?:\\(?:[a-zA-Z@]+|.)|.)/.exec(s.slice(i, i + 120))
@@ -287,6 +294,8 @@ export function placementViolations(content) {
       // \def\name#1#2{body}: the body is the definition's argument
       if (/^[gex]?def$/.test(name)) {
         const d = /^\\[gex]?def\s*\\(?:[a-zA-Z@]+|.)[^{]*/.exec(s.slice(i, i + 200))
+        // \def\@captype{..}, also as \def\csname @captype\endcsname{..}
+        if (d && /@captype/.test(d[0]) && !inDefinition()) setCaptype()
         if (d) {
           i += d[0].length
           argsOf = name
@@ -401,7 +410,7 @@ export function lastColumnAligned(args) {
 }
 
 // what a command body must hold to matter here
-const RELEVANT = /\\(?:caption|captionof|captionsetup|subcaptionbox|verb|centering|raggedright|raggedleft)(?![a-zA-Z@])|\\begin\s*\{(?:figure|table|algorithm|sidewaysfigure|sidewaystable|subfigure|subtable|longtable|xltabular|verbatim|Verbatim|lstlisting|minted)\*?\}/
+const RELEVANT = /\\(?:caption|captionof|captionsetup|subcaptionbox|verb|centering|raggedright|raggedleft|twocolumn|onecolumn)(?![a-zA-Z@])|\\begin\s*\{(?:figure|table|algorithm|sidewaysfigure|sidewaystable|subfigure|subtable|longtable|xltabular|verbatim|Verbatim|lstlisting|minted)\*?\}/
 
 /**
  * The source with each use of a command the document defines (\newcommand,
@@ -413,19 +422,25 @@ const RELEVANT = /\\(?:caption|captionof|captionsetup|subcaptionbox|verb|centeri
  * @param {string} s
  */
 function expandOwnCommands(s) {
+  /** @type {Map<string, Array<{body: string, params: number, optional: string|null, from: number, to: number}>>} */
   const defs = new Map()
-  const DEF = /\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*\\([a-zA-Z@]+)\s*\}?\s*(?:\[\d\]\s*)?(?:\[[^\]]*\]\s*)?(?=\{)|\\[gex]?def\s*\\([a-zA-Z@]+)[^{]*(?=\{)/g
+  const DEF = /\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*\\([a-zA-Z@]+)\s*\}?\s*(?:\[(\d)\]\s*)?(?:\[([^\]]*)\]\s*)?(?=\{)|\\[gex]?def\s*\\([a-zA-Z@]+)((?:#\d)*)(?=\{)/g
   for (const m of s.matchAll(DEF)) {
     const open = (m.index ?? 0) + m[0].length
     const end = matchBrace(s, open)
     if (end < 0) continue
-    const body = s.slice(open + 1, end - 1)
-    const name = m[1] ?? m[2]
-    if (RELEVANT.test(body) && !/^(?:caption|captionof|subcaptionbox)$/.test(name)) defs.set(name, { body, from: m.index ?? 0, to: end })
+    const name = m[1] ?? m[4]
+    const params = m[1] ? Number(m[2] ?? 0) : (m[5] ?? '').length / 2
+    const list = defs.get(name) ?? []
+    list.push({ body: s.slice(open + 1, end - 1), params, optional: m[1] && m[3] != null ? m[3] : null, from: m.index ?? 0, to: end })
+    defs.set(name, list)
   }
+  // only commands one of whose definitions holds a construct of the rules
+  for (const [name, list] of defs) if (/^(?:caption|captionof|subcaptionbox)$/.test(name) || !list.some(d => RELEVANT.test(d.body))) defs.delete(name)
   let text = s
-  /** @type {Array<{at: number, len: number, orig: number, use: boolean}>} pieces of text: copied (use false) or a body (use true) */
+  /** @type {Array<{at: number, len: number, orig: number, use: boolean}>} pieces of text: copied (use false) or a use's expansion (use true) */
   let pieces = [{ at: 0, len: s.length, orig: 0, use: false }]
+  const inAnyDefinition = o => [...defs.values()].some(list => list.some(d => o >= d.from && o < d.to))
   for (let round = 0; round < 2 && defs.size; round++) {
     const names = [...defs.keys()].sort((a, b) => b.length - a.length).map(n => n.replace(/[$@]/g, '\\$&'))
     const USE = new RegExp(String.raw`\\(${names.join('|')})(?![a-zA-Z@])`, 'g')
@@ -434,15 +449,21 @@ function expandOwnCommands(s) {
     let last = 0
     for (const m of text.matchAll(USE)) {
       const i = m.index ?? 0
-      // the name in its own definition, or a use inside a definition
+      if (i < last) continue
       const o = originIn(pieces, i)
-      if ([...defs.values()].some(d => o >= d.from && o < d.to)) continue
+      if (inAnyDefinition(o)) continue
+      // the definition in force at this use; none yet, or one without the
+      // rules' constructs: left as it is
+      const def = defs.get(m[1]).filter(d => d.to <= o).pop()
+      if (!def || !RELEVANT.test(def.body)) continue
+      const call = readArgs(text, i + m[0].length, def)
+      if (!call) continue // arguments that cannot be read: not expanded
       copy(text, last, i, out.length, pieces, next)
       out += text.slice(last, i)
-      const body = ` ${defs.get(m[1]).body.replace(/\n/g, ' ')} `
+      const body = ` ${def.body.replace(/#(\d)/g, (_, k) => call.args[Number(k) - 1] ?? '').replace(/\n/g, ' ')} `
       next.push({ at: out.length, len: body.length, orig: o, use: true })
       out += body
-      last = i + m[0].length
+      last = call.end
     }
     copy(text, last, text.length, out.length, pieces, next)
     out += text.slice(last)
@@ -450,6 +471,47 @@ function expandOwnCommands(s) {
     pieces = next
   }
   return { text, origin: i => originIn(pieces, i) }
+}
+
+/**
+ * The arguments of a use of a document command: an optional [..] when the
+ * definition has a default, then the rest as {..} groups (or one token).
+ * Null when they cannot be read.
+ */
+function readArgs(text, from, def) {
+  const args = []
+  let j = from
+  const skip = () => {
+    while (/\s/.test(text[j] ?? '')) j++
+  }
+  let n = def.params
+  if (def.optional != null) {
+    skip()
+    if (text[j] === '[') {
+      const e = text.indexOf(']', j)
+      if (e < 0) return null
+      args.push(text.slice(j + 1, e))
+      j = e + 1
+    } else {
+      args.push(def.optional)
+      j = from
+    }
+    n--
+  }
+  for (let k = 0; k < n; k++) {
+    skip()
+    if (text[j] === '{') {
+      const e = matchBrace(text, j)
+      if (e < 0) return null
+      args.push(text.slice(j + 1, e - 1))
+      j = e
+    } else if (text[j] && text[j] !== '}') {
+      const t = /^\\(?:[a-zA-Z@]+|.)|^./.exec(text.slice(j))?.[0] ?? ''
+      args.push(t)
+      j += t.length
+    } else return null
+  }
+  return { args, end: n + (def.optional != null ? 1 : 0) ? j : from }
 }
 
 /** Copy pieces of [from, to) of the old text, placed at `at` in the new. */
@@ -469,20 +531,29 @@ function originIn(pieces, i) {
 }
 
 /** Where an environment's body starts: after its [..] and {..} arguments. */
-function bodyStart(s, from) {
+function bodyStart(s, from, env = '') {
+  // environments whose mandatory arguments are known: TeX skips spaces
+  // before each, so a {..} after a space is still an argument; for others
+  // only arguments written right after \begin{..} are taken
+  const required = ENV_ARGS[env]
   let j = from
+  let taken = 0
   for (;;) {
-    if (s[j] === '[') {
-      const e = s.indexOf(']', j)
+    const k = required != null && taken < required ? j + (/^\s*/.exec(s.slice(j))?.[0].length ?? 0) : j
+    if (s[k] === '[' && (required == null || taken < required)) {
+      const e = s.indexOf(']', k)
       if (e < 0) return j
       j = e + 1
-    } else if (s[j] === '{') {
-      const e = matchBrace(s, j)
+    } else if (s[k] === '{' && (required == null || taken < required)) {
+      const e = matchBrace(s, k)
       if (e < 0) return j
       j = e
+      taken++
     } else return j
   }
 }
+/** mandatory {..} arguments of environments with a column spec or a width */
+const ENV_ARGS = { tabular: 1, 'tabular*': 2, tabularx: 2, tabulary: 2, longtable: 1, xltabular: 2, minipage: 1, multicols: 1, 'multicols*': 1, subfigure: 1, subtable: 1, wrapfigure: 2, wraptable: 2 }
 
 /**
  * Container snippets, as the placement rules read them: where a feature's

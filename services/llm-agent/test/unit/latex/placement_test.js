@@ -96,6 +96,24 @@ describe('latex/placement', function () {
     expect(rules(`${float}\\begin{tabular}{p{3cm}}\\onefig{A}\\end{tabular}`)).to.deep.equal(['float'])
   })
 
+  it('review cases: spaced arguments, macro arguments, unused and later definitions, closed caption types', function () {
+    // TeX skips spaces before an environment's arguments
+    expect(rules(`\\begin{longtable} {c}\\caption{T}\\\\x\\\\\\end{longtable}`)).to.deep.equal([])
+    // a command's arguments go where its #n are
+    const myfig = '\\newcommand{\\myfigure}[1]{\\begin{figure}#1\\end{figure}}'
+    expect(rules(`${myfig}\\myfigure{\\caption{A}}`)).to.deep.equal([])
+    expect(rules(`\\newcommand{\\cap}[2][x]{\\begin{figure}#2\\end{figure}}\\cap[y]{\\caption{A}}\\cap{\\caption{B}}`)).to.deep.equal([])
+    // a definition never used switches nothing
+    expect(rules(`\\newcommand{\\startcolumns}{\\twocolumn}\\begin{longtable}{c}x\\\\\\end{longtable}`)).to.deep.equal([])
+    expect(rules(`\\newcommand{\\startcolumns}{\\twocolumn}\\startcolumns\\begin{longtable}{c}x\\\\\\end{longtable}`)).to.deep.equal(['longtable-place'])
+    // a caption type ends with the environment that set it
+    expect(rules(`\\begin{minipage}{4cm}\\captionsetup{type=figure}x\\end{minipage}\\caption{A}`)).to.deep.equal(['caption'])
+    expect(rules(`{\\captionsetup{type=figure}\\caption{A}}`)).to.deep.equal([])
+    // each use is judged with the definition in force there
+    expect(rules(`\\newcommand{\\x}{text}\\x\\renewcommand{\\x}{\\caption{A}}\\begin{figure}\\x\\end{figure}`)).to.deep.equal([])
+    expect(rules(`\\x\\newcommand{\\x}{\\caption{A}}`)).to.deep.equal([])
+  })
+
   it('reports the line, the container and what to write instead', function () {
     const [v] = placementViolations(doc(LT('x\n\\captionof{figure}{A}')))
     expect(v.line).to.equal(5)
