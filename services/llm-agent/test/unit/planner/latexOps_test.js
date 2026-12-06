@@ -24,6 +24,11 @@ describe('planner/latexOps', function () {
     // hyperref added to a document that already loads cleveref goes before it
     const withCref = '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{cleveref}\n\\begin{document}\nx\n\\end{document}'
     expect(apply(withCref, insertPackage(withCref, 'hyperref'))).to.include('\\usepackage{hyperref}\n\\usepackage{cleveref}')
+    // a package sharing a line with \documentclass: insert before the package, never before the class
+    const oneLine = '\\documentclass{article}\\usepackage{cleveref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(oneLine, insertPackage(oneLine, 'hyperref'))).to.match(/^\\documentclass\{article\}\\usepackage\{hyperref\}\n\\usepackage\{cleveref\}/)
+    const oneLineH = '\\documentclass{article}\\usepackage{hyperref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(oneLineH, insertPackage(oneLineH, 'booktabs'))).to.match(/^\\documentclass\{article\}\\usepackage\{booktabs\}\n\\usepackage\{hyperref\}/)
     expect(insertPackage(DOC, 'amsmath')).to.equal(null)
   })
 
