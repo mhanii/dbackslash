@@ -8,13 +8,13 @@
  *   broad     vague requests ("improve how it looks", "add more detail")
  *
  * For each (task, agent) it reports wall time, LLM steps, tokens, cost,
- * compile errors, layout issues from pdf_facts, how much of the document
- * changed, the planner's requirement results, and saves the final main.tex
- * so the outputs can be read side by side.
+ * compile errors, layout issues from pdf_facts and how much of the document
+ * changed, and saves the final main.tex so the outputs can be read side by
+ * side.
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-compare.mjs \
- *     [--agents default,orders,htn] [--only <task>] [--reps 1]
+ *     [--agents default,htn] [--only <task>] [--reps 1]
  */
 
 import fs from 'node:fs'
@@ -27,7 +27,7 @@ import { mongoClient } from '../mongodb.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
-  default: { agents: 'default,orders,htn', reps: 1 },
+  default: { agents: 'default,htn', reps: 1 },
 })
 
 const SEED = String.raw`\documentclass{article}
@@ -150,7 +150,6 @@ async function main() {
         const main = out.files.find(f => f.path === 'main.tex')?.content ?? ''
         const projectId = out.steps[0]?.metadata?.projectId
         const facts = /** @type {any} */ (await pdfFacts({}, /** @type {any} */ ({ projectId, userId })).catch(err => ({ error: err.message })))
-        const summary = out.steps.find(s => s.name === 'planner.summary')?.metadata ?? {}
         const planner = out.steps.filter(s => String(s.name).startsWith('planner.') && s.name !== 'planner.summary')
         const row = {
           task: task.id,
@@ -170,18 +169,13 @@ async function main() {
           layoutIssues: facts?.issues?.length ?? null,
           layoutIssueTypes: facts?.issues ? [...new Set(facts.issues.map(i => i.type))] : null,
           changedShare: Number(changedShare(SEED, main).toFixed(2)),
-          requirements: summary.requirements ?? null,
-          requirementsPassed: summary.requirementsPassed ?? null,
-          checkRounds: summary.checkRounds ?? null,
-          scopeRequests: summary.scopeRequests ?? null,
-          outOfScopeRejections: summary.outOfScopeRejections ?? null,
           error: out.error ?? null,
           projectId,
         }
         fs.writeFileSync(path.join(outDir, `${task.id}-${agentName}-r${rep}.tex`), main)
         rows.push(row)
         console.log(
-          `${task.id.padEnd(14)} ${agentName.padEnd(8)} ${Math.round(wallMs / 1000)}s calls=${row.llmCalls} (planner ${row.plannerCalls}) gold=${row.gold ?? '-'}/${row.goldTotal ?? '-'} in=${row.inputTokens} $=${row.costUsd} pages=${row.pages} issues=${row.layoutIssues} changed=${Math.round(row.changedShare * 100)}% req=${row.requirementsPassed ?? '-'}/${row.requirements ?? '-'} rounds=${row.checkRounds ?? '-'}`
+          `${task.id.padEnd(14)} ${agentName.padEnd(8)} ${Math.round(wallMs / 1000)}s calls=${row.llmCalls} (planner ${row.plannerCalls}) gold=${row.gold ?? '-'}/${row.goldTotal ?? '-'} in=${row.inputTokens} $=${row.costUsd} pages=${row.pages} issues=${row.layoutIssues} changed=${Math.round(row.changedShare * 100)}%`
         )
       }
     }

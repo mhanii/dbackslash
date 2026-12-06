@@ -1,0 +1,99 @@
+; LaTeX project editing domain (doc/htn-llm-research.md).
+;
+; Total-order HDDL. The planner LLM never writes HDDL (LLM-written HDDL is
+; rarely valid: L2HP, arXiv 2511.18165). It writes a plan: orders, features and
+; tasks. planner/plan.js turns that into a network of the tasks below, and
+; planner/htn.js decomposes it, evaluating the preconditions on the project. A
+; task no method applies to goes back to the planner with the reason.
+;
+; Actions: write is done by the executor LLM (all of them in one call, after
+; the others); the rest is code (planner/execute.js ACTIONS).
+
+(define (domain latex-edit)
+  (:requirements :hierarchy :negative-preconditions :typing)
+  (:types file region package option key - object)
+
+  (:predicates
+    (file-exists ?f - file)
+    (package-loaded ?p - package ?o - option)  ; with options ?o, by the document or its class
+    (class-option ?o - option)
+    (bib-has ?k - key)                         ; the project has an entry ?k
+    (bib-takes ?k - key)                       ; it has a bibliography of the kind of ?k's entry
+    (written ?r - region))
+
+  (:task edit             :parameters (?r - region))
+  (:task use-package      :parameters (?p - package ?o - option))
+  (:task use-class-option :parameters (?o - option))
+  (:task add-entry        :parameters (?k - key))
+  (:task rename-file      :parameters (?f - file ?g - file))
+  (:task remove-file      :parameters (?f - file))
+
+  (:method m-edit
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (written ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-edit-done
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (written ?r)
+    :ordered-subtasks (and))
+
+  (:method m-package-load
+    :parameters (?p - package ?o - option)
+    :task (use-package ?p ?o)
+    :precondition (not (package-loaded ?p ?o))
+    :ordered-subtasks (and (t1 (load-package ?p ?o))))
+
+  (:method m-package-loaded
+    :parameters (?p - package ?o - option)
+    :task (use-package ?p ?o)
+    :precondition (package-loaded ?p ?o)
+    :ordered-subtasks (and))
+
+  (:method m-option-set
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (not (class-option ?o))
+    :ordered-subtasks (and (t1 (set-class-option ?o))))
+
+  (:method m-option-is-set
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (class-option ?o)
+    :ordered-subtasks (and))
+
+  (:method m-entry-add
+    :parameters (?k - key)
+    :task (add-entry ?k)
+    :precondition (and (not (bib-has ?k)) (bib-takes ?k))
+    :ordered-subtasks (and (t1 (insert-entry ?k))))
+
+  (:method m-entry-there
+    :parameters (?k - key)
+    :task (add-entry ?k)
+    :precondition (bib-has ?k)
+    :ordered-subtasks (and))
+
+  ; a rename also rewrites every reference to the old name
+  (:method m-rename
+    :parameters (?f - file ?g - file)
+    :task (rename-file ?f ?g)
+    :precondition (and (file-exists ?f) (not (file-exists ?g)))
+    :ordered-subtasks (and (t1 (move-file ?f ?g)) (t2 (update-references ?f ?g))))
+
+  (:method m-remove
+    :parameters (?f - file)
+    :task (remove-file ?f)
+    :precondition (file-exists ?f)
+    :ordered-subtasks (and (t1 (delete-file ?f))))
+
+  (:action write             :parameters (?r - region) :effect (written ?r))
+  (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
+  (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))
+  (:action insert-entry      :parameters (?k - key) :effect (bib-has ?k))
+  (:action move-file         :parameters (?f - file ?g - file) :effect (and (not (file-exists ?f)) (file-exists ?g)))
+  (:action update-references :parameters (?f - file ?g - file))
+  (:action delete-file       :parameters (?f - file) :effect (not (file-exists ?f)))
+)

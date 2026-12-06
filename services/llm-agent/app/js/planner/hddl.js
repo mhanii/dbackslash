@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Parser for the HDDL subset used by planner/domain/latex.hddl: tasks,
+ * Parser for the HDDL subset used by planner/latex.hddl: tasks,
  * total-order methods (:ordered-subtasks) and actions whose preconditions
  * and effects are conjunctions of (possibly negated) atoms. Enough for
  * SHOP-style decomposition (planner/htn.js).
@@ -150,7 +150,7 @@ let cached = null
 export function latexDomain() {
   if (!cached) {
     const here = path.dirname(fileURLToPath(import.meta.url))
-    cached = parseDomain(fs.readFileSync(path.join(here, 'domain', 'latex.hddl'), 'utf8'))
+    cached = parseDomain(fs.readFileSync(path.join(here, 'latex.hddl'), 'utf8'))
   }
   return cached
 }

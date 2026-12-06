@@ -44,3 +44,36 @@ export function basicAuth() {
     ).toString('base64')
   )
 }
+
+/**
+ * Current text of a doc, from document-updater (same source as read_file).
+ *
+ * @param {import('../types.js').RunContext} ctx
+ * @param {string} docId
+ * @returns {Promise<string|null>}
+ */
+export async function fetchDocContent(ctx, docId) {
+  const base = `${docUpdaterUrl()}/project/${ctx.projectId}/doc/${docId}`
+  let res = await fetch(`${base}/peek`, { signal: AbortSignal.timeout(30_000) })
+  if (res.status === 404) {
+    res = await fetch(base, { signal: AbortSignal.timeout(30_000) })
+  }
+  if (!res.ok) return null
+  const { lines } = /** @type {{lines: string[]}} */ (await res.json())
+  return Array.isArray(lines) ? lines.join('\n') : ''
+}
+
+/**
+ * Every text file of the project with its current content.
+ *
+ * @param {import('../types.js').RunContext} ctx
+ */
+export async function fetchDocs(ctx) {
+  const docs = []
+  for (const f of ctx.context?.files ?? []) {
+    if ('binary' in f) continue
+    const content = await fetchDocContent(ctx, f.docId)
+    if (content != null) docs.push({ path: f.path, docId: f.docId, content })
+  }
+  return docs
+}
