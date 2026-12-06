@@ -319,10 +319,12 @@ export function applyFeatures(plan, orders, tier = 'core') {
   for (const o of orders) {
     o.hints = []
     o.features = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
+    // the planner's own checks a feature owns go first, before any derived
+    // check is added: a second table must not remove the first one's checks
+    o.checks = o.checks.filter(c => !o.features?.some(f => features[f.kind].owns?.(c, f)))
     for (const raw of o.features) {
       const def = features[raw.kind]
       const d = def.derive(raw)
-      if (def.owns) o.checks = o.checks.filter(c => !def.owns?.(c, raw))
       o.checks.push(...d.region)
       plan.checks.push(...d.project)
       for (const h of d.hints) if (!o.hints.includes(h)) o.hints.push(h)

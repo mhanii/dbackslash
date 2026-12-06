@@ -41,8 +41,9 @@ export const PLANNER_MODES = {
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
-const MAX_FILES = 12
 const MAX_CHECK_ROUNDS = 3
+// a failed planner call carries the usage of its paid attempts (llmJson.js)
+const NO_USAGE = { inputTokens: 0, outputTokens: 0, latencyMs: 0 }
 const WRITE_TOOLS = new Set(['edit_file', 'create_file', 'delete_file', 'move_file'])
 
 /**
@@ -61,11 +62,16 @@ export function currentGrant(allowedTools, scope) {
   })
 }
 
-/** @param {import('../types.js').RunContext} ctx */
-async function loadScopableFiles(ctx) {
+/**
+ * Every text source of the project. No cap: the HTN world and the reference
+ * updates after a rename or before a delete must see every file (the
+ * planner prompt bounds its own size, MAX_INLINE_CHARS in orders.js).
+ *
+ * @param {import('../types.js').RunContext} ctx
+ */
+export async function loadScopableFiles(ctx) {
   const files = []
   for (const f of ctx.context?.files ?? []) {
-    if (files.length >= MAX_FILES) break
     if ('binary' in f || !SCOPABLE_EXT.test(f.path)) continue
     const content = await fetchDocContent(ctx, f.docId)
     if (content != null) files.push({ path: f.path, docId: f.docId, content })
@@ -162,7 +168,7 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
       // A planner failure must not leave the agent unable to act: fall back
       // to whole-file scope on every scopable file and record why.
       plan = { regions: files.map(f => ({ path: f.path, anchor: 'file' })), newFiles: [], reason: `fallback: ${err.message}` }
-      await charge('planner.scope', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { plan, error: err.message })
+      await charge('planner.scope', err.usage ?? NO_USAGE, { plan, error: err.message })
     }
     plannedRegions = plan.regions.length
     for (const { path, anchor } of plan.regions) {
@@ -207,7 +213,7 @@ export async function preparePlan({ agent, input, ctx, model, temperature, signa
       }
       await charge('planner.requirements', res, { requirements: res.value.requirements, conflicts })
     } catch (err) {
-      await charge('planner.requirements', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { error: err.message })
+      await charge('planner.requirements', err.usage ?? NO_USAGE, { error: err.message })
     }
   }
 
@@ -326,7 +332,7 @@ async function planWithStrategy({ strategy, input, ctx, model, temperature, sign
       plan = res.value
       await charge('planner.orders', res, { plan, attempt })
     } catch (err) {
-      await charge('planner.orders', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { error: err.message })
+      await charge('planner.orders', err.usage ?? NO_USAGE, { error: err.message })
       return null
     }
     bound = bindOrders(plan, files)

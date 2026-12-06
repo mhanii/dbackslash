@@ -16,6 +16,7 @@ import {
 import { maskComments, resolveAnchor } from '../latex/structure.js'
 import { renderFeatures } from './features.js'
 import { sendEdit } from '../tools/edit_file.js'
+import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_changes.js'
 import { createFile } from '../tools/create_file.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
@@ -349,6 +350,9 @@ export async function applyWrites(ctx, scope, writes, files) {
   for (const [path, list] of byPath) {
     const file = files.find(f => f.path === path)
     if (!file) continue
+    // like the agent's edit_file: accept the previous turn's pending changes
+    // first, so rejecting this turn's change cannot undo them too
+    await autoAcceptTrackChangesBeforeEdit({ path }, ctx)
     let content = await fetchDocContent(ctx, file.docId)
     if (content == null) {
       for (const w of list) fail(w, `${path}: could not read`)
@@ -432,6 +436,15 @@ export async function checkOrders(orders, projectChecks, env, scope) {
   for (const o of orders) {
     const local = o.checks.filter(c => REGION_KINDS.has(c.kind))
     const other = o.checks.filter(c => !REGION_KINDS.has(c.kind))
+    // a region changed outside the plan (a collaborator) no longer holds its
+    // saved text: its checks fail instead of passing on the old text
+    const live = env.files[o.path]
+    if (live != null && local.length && live.slice(o.region.from, o.region.to) !== o.region.text) {
+      local.forEach((c, k) =>
+        results.push({ id: `${o.id}.${k + 1}`, text: c.text || c.kind, pass: false, evidence: `the region ${o.path} ${o.region.anchor} was changed outside the plan; re-read it`, order: o.id })
+      )
+      local.length = 0
+    }
     const regionEnv = { ...env, files: { [o.path]: o.region.text }, mainPath: o.path }
     const onRegion = c => ({ ...c, params: { ...(c.params ?? {}), path: o.path, anchor: undefined } })
     for (const r of await runChecks(local.map((c, k) => leaf(`${o.id}.${k + 1}`, onRegion(c))), regionEnv)) {
@@ -661,6 +674,7 @@ export async function executePlan(p) {
   /** Apply a deterministic edit as a tracked change and keep regions live. */
   const applyEdit = async (path, edit) => {
     const f = files.find(x => x.path === path)
+    await autoAcceptTrackChangesBeforeEdit({ path }, ctx)
     const content = await live(path)
     if (!f || content == null) return `cannot read ${path}`
     if (content.slice(edit.pos, edit.pos + edit.oldText.length) !== edit.oldText) return 'stale position'

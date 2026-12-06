@@ -74,8 +74,10 @@ export function toRegExp(pattern, flags, extra = '') {
   }
   f = [...new Set((f + extra).replace(/[^dgimsuy]/g, ''))].join('')
   // PCRE/Python: a "]" first in a class is literal ([^]]*, []]); in
-  // JavaScript [^] is "any character" and [] matches nothing
-  src = src.replace(/(?<!\\)\[(\^?)\]/g, '[$1\\]')
+  // JavaScript [^] is "any character" and [] matches nothing. Only a
+  // complete class is rewritten (a later "]" before any "["), so the
+  // JavaScript idiom [^]* stays as it is
+  src = src.replace(/(?<!\\)\[(\^?)\](?=[^\][]*\])/g, '[$1\\]')
   return new RegExp(src, f)
 }
 

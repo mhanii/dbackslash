@@ -88,7 +88,8 @@ function summariseArm(rows) {
   const cost = rows.map(r =>
     calcCostUsd(r.config.model, r.tokens.input, r.tokens.output)
   )
-  const judged = rows.filter(r => r.judge && r.judge.score >= 0)
+  // a failed judge (score null) is not a score
+  const judged = rows.filter(r => typeof r.judge?.score === 'number' && r.judge.score >= 0)
   return {
     n: rows.length,
     meanErrors: mean(errors),

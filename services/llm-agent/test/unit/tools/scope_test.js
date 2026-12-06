@@ -153,4 +153,12 @@ describe('tools/scope', function () {
     expect(locateEdit(scope, 'b.tex', 'New.', 'New.')).to.deep.equal({ ok: true, pos: 0 })
     expect(scope.newFiles).to.deep.equal(['b.tex'])
   })
+
+  it('grows an empty region over the first text written into it, so later edits stay in scope', function () {
+    const scope = emptyScope()
+    scope.regions.push({ path: 'new.tex', anchor: 'file', from: 0, to: 0, text: '' })
+    applyEditToRegions(scope, 'new.tex', '', 0, '', 'Hello world.')
+    expect(scope.regions[0]).to.include({ from: 0, to: 12, text: 'Hello world.' })
+    expect(locateEdit(scope, 'new.tex', 'Hello world.', 'world')).to.deep.equal({ ok: true, pos: 6 })
+  })
 })

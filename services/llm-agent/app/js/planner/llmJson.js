@@ -107,5 +107,8 @@ export async function callJson({
       .map(i => `${i.path.join('.')}: ${i.message}`)
       .join('; ')
   }
-  throw new Error(`planner reply invalid after ${attempts} attempts: ${lastError}`)
+  // the attempts were paid for: the caller charges them before falling back
+  throw Object.assign(new Error(`planner reply invalid after ${attempts} attempts: ${lastError}`), {
+    usage: { inputTokens, outputTokens, latencyMs: Date.now() - started },
+  })
 }

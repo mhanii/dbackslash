@@ -207,7 +207,10 @@ export function applyEditToRegions(scope, path, contentBefore, pos, oldText, new
     contentBefore.slice(0, pos) + newText + contentBefore.slice(pos + oldText.length)
   for (const r of scope.regions) {
     if (r.path !== path) continue
-    if (pos + oldText.length <= r.from) {
+    if (r.from === r.to && pos === r.from && !oldText) {
+      // text inserted into an empty region (a new file's first write) is its content
+      r.to += delta
+    } else if (pos + oldText.length <= r.from) {
       r.from += delta
       r.to += delta
     } else if (r.from <= pos && pos + oldText.length <= r.to) {

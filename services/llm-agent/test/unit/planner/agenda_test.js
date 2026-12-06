@@ -1,9 +1,10 @@
 // @ts-check
 import { expect } from 'chai'
-import { preparePlan } from '../../../app/js/planner/index.js'
-import { buildObjectives } from '../../../app/js/planner/agenda.js'
+import { loadScopableFiles, preparePlan } from '../../../app/js/planner/index.js'
+import { buildObjectives, prepareAgendaRun } from '../../../app/js/planner/agenda.js'
 import { bindOrders } from '../../../app/js/planner/orders.js'
 import { requestScope } from '../../../app/js/tools/request_scope.js'
+import { editFile } from '../../../app/js/tools/edit_file.js'
 import { emptyScope } from '../../../app/js/tools/scope.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
@@ -144,5 +145,67 @@ describe('planner/agenda (htn-agent)', function () {
     await new Promise(r => setTimeout(r, 10))
     expect(scope.log[0]).to.include({ pending: false, approved: true })
     expect(scope.regions.map(r => r.anchor)).to.deep.equal(['preamble'])
+  })
+
+  it('rechecks passed objectives at the end, so a final fix cannot undo them', async function () {
+    const state = fakeDocUpdater(DOC)
+    const { plan, ctx } = await agendaPlan(
+      state,
+      { orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'add a table', checks: [{ text: 'a tabular', kind: 'source_contains', params: { text: '\\begin{tabular}' } }] }], tasks: [['edit', 'w1']] },
+      () => ({ success: true, errors: [], warnings: [], pageCount: 1 })
+    )
+    expect(await editFile({ path: 'main.tex', oldText: 'We use a filter.', newText: 'We use a filter.\n\\begin{tabular}{l}a\\end{tabular}' }, ctx)).to.equal('Change applied.')
+    expect(await ctx.agenda.markDone('w1')).to.include('All objectives are done')
+    expect(await plan.onStop()).to.equal(null)
+    // a later "fix" removes the table
+    expect(await editFile({ path: 'main.tex', oldText: '\n\\begin{tabular}{l}a\\end{tabular}', newText: '' }, ctx)).to.equal('Change applied.')
+    const res = await plan.onStop()
+    expect(res).to.include('[w1] a tabular')
+  })
+
+  it('moves a renamed file\'s bound region to the new path', async function () {
+    stubFetch(async url => (String(url).includes('move-file') ? fakeResponse(200, {}) : fakeResponse(200, { lines: DOC.split('\n') })))
+    const ctx = makeCtx()
+    ctx.context.files = [{ path: 'old.tex', docId: 'doc111' }]
+    const files = [{ path: 'old.tex', docId: 'doc111', content: DOC }]
+    const orders = bindOrders(/** @type {any} */ ({ orders: [{ id: 'w1', path: 'old.tex', anchor: 'sec:2', intent: 'x', checks: [], features: [] }] }), files).orders
+    const run = await prepareAgendaRun(/** @type {any} */ ({
+      ctx, request: 'r', allowed: ['edit_file', 'mark_done'], plan: { tasks: [], checks: [] }, orders,
+      primitives: [{ name: 'move-file', args: ['old.tex', 'new.tex'], via: [] }], files,
+      arbiter: () => async () => ({ approved: false }), charge: async () => {}, checkEnv: async () => ({ files: {}, mainPath: 'new.tex' }),
+    }))
+    expect(run).to.not.equal(null)
+    expect(orders[0].region.path).to.equal('new.tex')
+    expect(ctx.scope.regions.map(r => r.path)).to.deep.equal(['new.tex'])
+  })
+
+  it('re-resolves a bibliography two objectives share after the first one changes it', async function () {
+    const BIB = DOC.replace('\\end{document}', '\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}\n\\end{document}')
+    const state = fakeDocUpdater(BIB)
+    const { ctx } = await agendaPlan(
+      state,
+      {
+        orders: [
+          { id: 'w1', path: 'main.tex', anchor: 'sec:1', intent: 'cite b', checks: [] },
+          { id: 'w2', path: 'main.tex', anchor: 'sec:2', intent: 'cite c', checks: [] },
+        ],
+        tasks: [['cite', 'b', 'w1'], ['cite', 'c', 'w2'], ['edit', 'w1'], ['edit', 'w2']],
+        bibEntries: { b: '\\bibitem{b} B.', c: '\\bibitem{c} C.' },
+      },
+      () => ({ success: true, errors: [], warnings: [], pageCount: 1 })
+    )
+    expect(await editFile({ path: 'main.tex', oldText: '\\bibitem{a} A.', newText: '\\bibitem{a} A.\n\\bibitem{b} B.' }, ctx)).to.equal('Change applied.')
+    expect(await ctx.agenda.markDone('w1')).to.include('Next objective: w2')
+    const bib = ctx.scope.regions.find(r => r.anchor.startsWith('env:thebibliography'))
+    expect(bib?.text).to.include('\\bibitem{b} B.')
+    expect(ctx.scope.regions.map(r => r.anchor)).to.include('sec:2')
+  })
+
+  it('loads every text file, so reference checks see a 13th file', async function () {
+    stubFetch(async url => fakeResponse(200, { lines: [`doc ${String(url).match(/doc(\d+)/)?.[1]}`] }))
+    const ctx = makeCtx()
+    ctx.context.files = [...Array.from({ length: 13 }, (_, i) => ({ path: `ch${i}.tex`, docId: `doc${i}` })), { path: 'fig.png', binary: true }]
+    const files = await loadScopableFiles(ctx)
+    expect(files.map(f => f.path)).to.have.length(13).and.include('ch12.tex')
   })
 })

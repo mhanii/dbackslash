@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { preparePlan, requestInConversation } from '../../../app/js/planner/index.js'
-import { attributeFailures, bindOrders, callText, codeSteps, dropDuplicateSingletons, keepEdges, lineDiff, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
+import { attributeFailures, bindOrders, callText, checkOrders, codeSteps, dropDuplicateSingletons, keepEdges, lineDiff, markRegions, parseRegionBlocks, renderCheck } from '../../../app/js/planner/orders.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = [
@@ -548,5 +548,17 @@ describe('planner/orders', function () {
       ['table_dims', true],
       ['source_regex', true],
     ])
+  })
+
+  it('fails a region\'s checks when someone else changed the region, instead of reading its old text', async function () {
+    const doc = '\\documentclass{article}\n\\begin{document}\n\\section{A}\nTABLE here.\n\\end{document}'
+    const files = [{ path: 'main.tex', docId: 'd1', content: doc }]
+    const { orders } = bindOrders(/** @type {any} */ ({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:1', intent: 'x', checks: [{ text: 'has TABLE', kind: 'source_contains', params: { text: 'TABLE' } }], features: [] }] }), files)
+    const scope = { regions: [orders[0].region], newFiles: [], wholeFiles: [], log: [], outOfScopeRejections: 0 }
+    const env = /** @type {any} */ ({ files: { 'main.tex': doc.replace('TABLE here.', 'gone.') }, mainPath: 'main.tex' })
+    const res = await checkOrders(orders, [], env, /** @type {any} */ (scope))
+    expect(res).to.have.length(1)
+    expect(res[0]).to.include({ pass: false, order: 'w1' })
+    expect(res[0].evidence).to.include('changed outside the plan')
   })
 })

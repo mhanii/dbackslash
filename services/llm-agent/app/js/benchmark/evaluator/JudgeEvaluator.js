@@ -139,8 +139,8 @@ export function pickEntrypointContent(output) {
 
 /**
  * Inline every \input{...} / \include{...} whose target exists in the output
- * files, recursively. Unresolvable targets are left in place; the seen-set
- * breaks inclusion cycles.
+ * files, recursively. Unresolvable targets are left in place; the set of
+ * files on the current inclusion chain breaks cycles.
  *
  * @param {string} content
  * @param {Array<{path: string, content: string}>} files
@@ -153,8 +153,8 @@ function flattenInputs(content, files, seen) {
       const path = target.endsWith('.tex') ? target : `${target}.tex`
       const file = files.find(f => f.path === path)
       if (!file || seen.has(file.path)) return match
-      seen.add(file.path)
-      return flattenInputs(file.content ?? '', files, seen)
+      // only the current chain: a file \input twice expands twice, a cycle stops
+      return flattenInputs(file.content ?? '', files, new Set([...seen, file.path]))
     }
   )
 }
