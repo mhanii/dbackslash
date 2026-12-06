@@ -1,6 +1,7 @@
 import { expect } from 'chai'
+import Settings from '@overleaf/settings'
 import { DeepSeekProvider } from '../../../app/js/providers/DeepSeekProvider.js'
-import { deepSeekModel, isDeepSeek } from '../../../app/js/providers/vercelPortkey.js'
+import { createModel, deepSeekModel, isDeepSeek } from '../../../app/js/providers/vercelPortkey.js'
 
 describe('providers/deepseek', function () {
   const realFetch = globalThis.fetch
@@ -13,6 +14,33 @@ describe('providers/deepseek', function () {
     expect(deepSeekModel('deepseek-chat')).to.equal('deepseek-chat')
     expect(isDeepSeek('@deepseek/deepseek-v4-flash')).to.equal(true)
     expect(isDeepSeek('gpt-4o')).to.equal(false)
+  })
+
+  describe('createModel', function () {
+    let saved
+    beforeEach(function () {
+      saved = { deepseek: Settings.llm.deepseek, portkey: Settings.llm.portkey }
+      Settings.llm.portkey = { apiKey: 'p' }
+    })
+    afterEach(function () {
+      Object.assign(Settings.llm, saved)
+    })
+    const url = m => m.config.url({ path: '/chat/completions' })
+
+    it('sends DeepSeek slugs straight to DeepSeek with the bare id when the key is set', function () {
+      Settings.llm.deepseek = { apiKey: 'k', baseURL: 'https://ds.test' }
+      const m = /** @type {any} */ (createModel('@deepseek/deepseek-v4-flash'))
+      expect([m.provider, m.modelId, url(m)]).to.deep.equal(['deepseek.chat', 'deepseek-v4-flash', 'https://ds.test/chat/completions'])
+    })
+
+    it('keeps other models on Portkey, and DeepSeek too without the key', function () {
+      Settings.llm.deepseek = { apiKey: 'k', baseURL: 'https://ds.test' }
+      const o = /** @type {any} */ (createModel('gpt-4o'))
+      expect([o.provider, url(o)]).to.deep.equal(['openai.chat', 'https://api.portkey.ai/v1/chat/completions'])
+      Settings.llm.deepseek = { apiKey: '' }
+      const d = /** @type {any} */ (createModel('@deepseek/deepseek-v4-flash'))
+      expect([d.modelId, url(d)]).to.deep.equal(['@deepseek/deepseek-v4-flash', 'https://api.portkey.ai/v1/chat/completions'])
+    })
   })
 
   it('calls the DeepSeek chat endpoint with the bare model id and reads the reply', async function () {
