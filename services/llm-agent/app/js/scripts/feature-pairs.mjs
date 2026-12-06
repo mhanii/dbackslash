@@ -24,6 +24,7 @@ const t = (before, spec, body, env = 'tabular') => `${before}\\begin{${env}}{${s
 const body = 'a&b\\\\ a&b\\\\ a&b\\\\ a&b\\\\'
 const header = 'h&h\\\\'
 const long = 'a&b\\\\\n'.repeat(120)
+const oddEven = `${EVEN_HEAD}\n${t('', 'll', `FIRST&b\\\\\\endfirsthead EVEN&b\\\\\\endevenhead ODD&b\\\\\\endhead ${long}`, 'longtable')}\\clearpage `
 
 /** colours: the colours that must all show; mark: the red square must be whole; heads: the table header on each page */
 const CASES = {
@@ -37,7 +38,8 @@ const CASES = {
   'rows-multirow-bottom': { tex: t(ROWS, 'p{2cm}p{2cm}', MULTI.bottom), mark: true },
   'columns-multirow-bottom': { tex: t('', COLS, MULTI.bottom), mark: true },
   'cross-multirow-bottom': { tex: t(COUNT, CROSS, MULTI.bottom), mark: true },
-  'header-second-box': { tex: `${EVEN_HEAD}\n${t('', 'll', `FIRST&b\\\\\\endfirsthead EVEN&b\\\\\\endevenhead ODD&b\\\\\\endhead ${long}`, 'longtable')}\\clearpage ${t('', 'll', `PLAIN&b\\\\\\endhead ${long}`, 'longtable')}`, heads: ['FIRST', 'EVEN', 'ODD', 'PLAIN', 'PLAIN', 'PLAIN'] },
+  'header-second-box': { tex: `${oddEven}${t('', 'll', `PLAIN&b\\\\\\endhead ${long}`, 'longtable')}`, heads: ['FIRST', 'EVEN', 'ODD', 'PLAIN', 'PLAIN', 'PLAIN'] },
+  'header-second-box-twice': { tex: oddEven + oddEven, heads: ['FIRST', 'EVEN', 'ODD', 'FIRST', 'ODD', 'EVEN'] },
   'rowcolors-over-columncolor': { tex: t(ROWS, COLS, body), colours: ['yellow', 'green', 'blue', 'orange'], hidden: true },
   'cross-header-rowcolor': { tex: t(COUNT, CROSS, `\\rowcolor{cyan}${header}${body}`), colours: ['cyan'], hidden: true },
   'rows-multirow-top': { tex: t(ROWS, 'p{2cm}p{2cm}', MULTI.top), mark: true, hidden: true },
@@ -80,11 +82,11 @@ for (const [k, c] of Object.entries(CASES)) {
   const px = pixels(k)
   const seen = fs.readFileSync(path.join(dir, `${k}.txt`), 'utf8').split('\f').slice(0, -1).map(p => /FIRST|EVEN|ODD|PLAIN/.exec(p)?.[0])
   const shows =
-    errors === 0 &&
     (c.colours ?? []).every(n => (px[RGB[n]] ?? 0) > 100) &&
     (!c.mark || px[RGB.red] >= whole * 0.95) &&
     (!c.heads || c.heads.join() === seen.join())
-  if (shows === !c.hidden) continue
+  // a case that does not compile cleanly proves nothing, hidden or not
+  if (errors === 0 && shows === !c.hidden) continue
   bad++
   console.log(`DISAGREE ${k}: expected ${c.hidden ? 'something hidden' : 'everything visible'}, ${errors} error(s), headers ${seen.join()}, pixels ${JSON.stringify(px)}`)
 }

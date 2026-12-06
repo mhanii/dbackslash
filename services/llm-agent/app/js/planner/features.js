@@ -71,9 +71,10 @@ const crossColored = order => order.filter(f => f.kind === 'table').length === 1
 /**
  * A table header that differs on odd and even pages. longtable typesets its
  * header once, so \ifodd\value{page} in it prints the same text everywhere:
- * this keeps a second header and picks one as each page starts.
+ * this keeps a second header and picks one as each page starts. Safe to
+ * repeat: every table that needs it gets the same hint.
  */
-export const EVEN_HEAD = String.raw`\makeatletter \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \makeatother`
+export const EVEN_HEAD = String.raw`\makeatletter \ifdefined\LTevenhead\else \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \fi \makeatother`
 
 /** table-detail cellContents → the feature kind of that content */
 const CELL_CONTENT = { figures: 'figure', lists: 'list', math: 'math' }
