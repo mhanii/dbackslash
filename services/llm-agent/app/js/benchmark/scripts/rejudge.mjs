@@ -17,7 +17,7 @@ for (let i = 0; i < rows.length; i += 8) {
         const j = await judge.evaluate({ task: { prompt: r.prompt, reference: r.reference }, output: r.output, compileResult: r.compile })
         scores.push(j.score)
       }
-      out.push({ taskId: r.taskId, original: r.judge.score, scores })
+      out.push({ taskId: r.taskId, original: r.judge?.score ?? null, scores })
     })
   )
 }

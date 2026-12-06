@@ -94,4 +94,12 @@ describe('planner/features', function () {
     applyFeatures(plan(), [one])
     expect(one.checks.some(c => c.kind === 'env_count')).to.equal(true)
   })
+
+  it('keeps the dimension checks of every table in an order, and drops only the planner\'s own', function () {
+    const o = order([{ kind: 'table', rows: 3, cols: 2 }, { kind: 'table', rows: 5, cols: 4 }])
+    o.checks.push({ kind: 'table_dims', params: { rows: 9, cols: 9 }, text: 'planner guess' })
+    applyFeatures(plan(), [o])
+    const dims = o.checks.filter(c => c.kind === 'table_dims').map(c => [c.params.rows, c.params.cols])
+    expect(dims).to.deep.equal([[3, 2], [5, 4]])
+  })
 })

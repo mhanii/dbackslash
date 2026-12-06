@@ -72,9 +72,10 @@ export function summarise(rows, config) {
     b.inputTokensTotal += r.tokens?.input ?? 0
     b.outputTokensTotal += r.tokens?.output ?? 0
     totalDurationMs += r.latencyMs ?? 0
+    // a judged run (even one whose every judge call failed) reports judge totals
+    if (r.judge) judgeAnyPresent = true
     if (r.judge?.judgeFailed) judgeFailures++
     if (r.judge && typeof r.judge.score === 'number') {
-      judgeAnyPresent = true
       judgeScoreCountAll++
       b.judgeAll.sum += r.judge.score
       b.judgeAll.n++

@@ -94,7 +94,8 @@ const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
 const SCOPE_TOOLS = ['list_anchors', 'request_scope']
 const SCOPED_ALLOWED_TOOLS = [...DEFAULT_ALLOWED_TOOLS, ...SCOPE_TOOLS]
 const BENCH_SCOPED_TOOLS = [...BENCH_COMPILE_TOOLS, ...SCOPE_TOOLS]
-const BENCH_AGENDA_TOOLS = [...BENCH_SCOPED_TOOLS, 'mark_done']
+// create_file: new-file objectives; the objective's scope still decides which files
+const BENCH_AGENDA_TOOLS = [...BENCH_SCOPED_TOOLS, 'create_file', 'mark_done']
 
 const BENCH_MULTI_FILE_TOOLS = [
   'list_files',

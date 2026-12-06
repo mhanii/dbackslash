@@ -243,4 +243,8 @@ describe('agents/registry', function () {
       expect(defaultAgent()).to.equal(AGENT_REGISTRY.default)
     })
   })
+
+  it('bench-htn-agent can create the new files its objectives plan', function () {
+    expect(AGENT_REGISTRY['bench-htn-agent'].allowedTools).to.include('create_file')
+  })
 })

@@ -90,14 +90,16 @@ export async function prepareAgendaRun(p) {
   const activate = async o => {
     o.status = 'current'
     const stale = []
-    for (const r of [...o.scope.regions]) {
-      const f = files.find(x => x.path === r.path)
+    for (const path of new Set(o.scope.regions.map(r => r.path))) {
+      const f = files.find(x => x.path === path)
       const live = f ? await fetchDocContent(ctx, f.docId) : null
       if (live == null) continue
       f.content = live
-      const before = o.scope.regions.length
-      syncRegions(o.scope, r.path, live)
-      if (o.scope.regions.length < before) stale.push({ r, live })
+      // every region syncRegions drops is re-resolved, not only the one
+      // being visited (two objectives can share a bibliography)
+      const before = o.scope.regions.filter(r => r.path === path)
+      syncRegions(o.scope, path, live)
+      for (const r of before) if (!o.scope.regions.includes(r)) stale.push({ r, live })
     }
     for (const { r, live } of stale) {
       const region = grantRegion(o.scope, r.path, live, r.anchor)
@@ -192,11 +194,14 @@ export async function prepareAgendaRun(p) {
       if (o) return `<agenda>\nObjective ${o.id} is not done: continue with it and call mark_done when its work is complete.\n</agenda>`
       const started = Date.now()
       const env = await checkEnv(ctx)
-      finalResults = await checkOrders([], projectChecks, env, finalScope)
+      // final fixes can reach every region: recheck the objectives that
+      // passed, so a fix cannot silently undo checked work
+      const passed = objectives.filter(x => x.status === 'done' && !x.failing.length).map(x => x.order)
+      finalResults = await checkOrders(passed, projectChecks, env, finalScope)
       await charge('planner.check', { ...free, latencyMs: Date.now() - started }, { final: true, results: finalResults })
       const failing = finalResults.filter(r => !r.pass)
       if (!failing.length) return null
-      return ['<requirement_check>', 'The finished document fails these project checks; fix them, then reply:', ...failing.map(f => `- ${f.text}: ${f.evidence}`), '</requirement_check>'].join('\n')
+      return ['<requirement_check>', 'The finished document fails these checks; fix them, then reply:', ...failing.map(f => `- ${f.order ? `[${f.order}] ` : ''}${f.text}: ${f.evidence}`), '</requirement_check>'].join('\n')
     },
     summary: async () => ({
       executor: 'htn-agent',
@@ -227,7 +232,11 @@ async function runFileOps({ ctx, primitives, files, orders }) {
       const res = await moveFile({ oldPath: from, newPath: to }, ctx)
       if (res === 'Moved.') {
         for (const f of files) if (f.path === from) f.path = to
-        for (const o of orders) if (o.path === from) o.path = to
+        for (const o of orders) {
+          if (o.path === from) o.path = to
+          // the bound region too: the objective's scope is built from it
+          if (o.region?.path === from) o.region.path = to
+        }
       } else failedMoves.add(`${from}\n${to}`)
       ops.push({ step, result: res })
     } else if (pr.name === 'update-references') {
