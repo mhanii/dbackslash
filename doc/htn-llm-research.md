@@ -218,7 +218,7 @@ Decisions that keep it small:
 
 **Limits:**
 - Features are ordered by their use on TeXpert, and part of their advice was written after TeXpert failures, so part of the score may be specific to it.
-- The edits of existing documents above have not been measured again on this version.
+- Edits of an existing document were measured again on this version (`e2e-scoped-edits.mjs`, 4 scenarios × 3): 12/12 clean, all checks, 4.5k input tokens, 4.3 s. They caught a lost `\bibitem` key that TeXpert cannot show.
 - The planner does not see a feature's `how`, so its intent can contradict it. F094789B (7): the planner dictated a layout with plain text instead of real sub-captions, and the executor followed it.
 
 ## 7. Removed modes

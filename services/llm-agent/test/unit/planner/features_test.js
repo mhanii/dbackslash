@@ -16,6 +16,8 @@ describe('planner/features', function () {
     expect(describeFeatures(8).split('\n')).to.have.lengthOf(8)
     expect(describeFeatures(8)).to.include('"table"').and.not.include('"plot"')
     expect(describeFeatures(50)).to.include('"plot"')
+    // a fact the planner decides with, not only the executor
+    expect(describeFeatures(8)).to.match(/"figure".*example images.*Slots: images/)
   })
 
   it('brings the packages, class options and advice of a feature and its used slots', function () {
