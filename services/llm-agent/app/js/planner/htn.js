@@ -147,7 +147,7 @@ export function decompose(network, world, domain = latexDomain()) {
  * The task network of a plan: its explicit tasks, plus an edit (or new-file)
  * for every order no task mentions.
  *
- * @param {{tasks?: string[][], orders: Array<{id: string, anchor: string}>}} plan
+ * @param {{tasks?: string[][], orders: Array<{id: string, anchor: string}>, packageOptions?: Record<string, string>}} plan
  * @param {(id: string) => boolean} isNew
  * @returns {Call[]}
  */
@@ -155,6 +155,14 @@ export function networkOf(plan, isNew) {
   const calls = (plan.tasks ?? [])
     .filter(t => Array.isArray(t) && t.length)
     .map(t => ({ name: String(t[0]), args: t.slice(1).map(String) }))
+  // ["use-package", "xcolor", "table"]: the options as a third element mean
+  // what packageOptions means (planners write it so)
+  for (const c of calls) {
+    if (c.name !== 'use-package' || c.args.length !== 2) continue
+    const [name, options] = c.args
+    if ('packageOptions' in plan) plan.packageOptions = { ...plan.packageOptions, [name]: plan.packageOptions?.[name] || options }
+    c.args = [name]
+  }
   const mentioned = new Set(calls.flatMap(c => c.args))
   for (const o of plan.orders) {
     if (!mentioned.has(o.id)) calls.push({ name: isNew(o.id) ? 'new-file' : 'edit', args: [o.id] })
