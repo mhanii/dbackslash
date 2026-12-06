@@ -301,9 +301,9 @@ export const AGENT_REGISTRY = {
     planner: 'htn',
   },
 
-  // the domain-size experiment: bench-htn with 20, 50, 75, 100 features
+  // the domain-size experiment: bench-htn with 20, 40, 50, 75, 100 features
   ...Object.fromEntries(
-    ['20', '50', '75', '100'].map(n => [
+    ['20', '40', '50', '75', '100'].map(n => [
       `bench-htn-${n}`,
       { ...PLANNED_BENCH, name: `bench-htn-${n}`, description: `bench-htn with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `htn-${n}` },
     ])

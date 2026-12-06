@@ -17,6 +17,7 @@ describe('agents/registry', function () {
         'bench-htn',
         'bench-htn-100',
         'bench-htn-20',
+        'bench-htn-40',
         'bench-htn-50',
         'bench-htn-75',
         'bench-htn-agent',

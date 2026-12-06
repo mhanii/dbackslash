@@ -122,6 +122,14 @@ describe('planner/features', function () {
       expect(featuresPrompt('full')).to.include('"kind": "subequations"')
     })
 
+    it('the top pick is core plus 32 known features', function () {
+      const top = Object.keys(featuresOf('top'))
+      expect(top).to.have.length(40)
+      expect(top).to.include.members(Object.keys(featuresOf('core')))
+      expect(top.every(k => featuresOf('full')[k])).to.equal(true)
+      expect(featuresPrompt('top')).to.include('"kind": "page-breaks"')
+    })
+
     it('every feature derives with valid check patterns', function () {
       for (const [kind, def] of Object.entries(featuresOf('full'))) {
         const d = def.derive({ kind, ...SLOTS })
