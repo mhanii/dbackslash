@@ -21,8 +21,9 @@ describe('planner/strategies', function () {
       // the domain-size variants are htn with a larger feature vocabulary
       'htn-20': [true, true, true],
       'htn-50': [true, true, true],
+      'htn-75': [true, true, true],
       'htn-100': [true, true, true],
     })
-    expect(['htn-20', 'htn-50', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'extended', 'full'])
+    expect(['htn-20', 'htn-50', 'htn-75', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'extended', 'large', 'full'])
   })
 })

@@ -270,7 +270,7 @@ export const FEATURES = {
 // the domain-size experiment: core (the 8 above) and the larger vocabularies
 // of planner/featureCatalog.js, each including the smaller ones
 const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf })
-const TIERS = ['core', 'essential', 'extended', 'full']
+const TIERS = ['core', 'essential', 'extended', 'large', 'full']
 const ALL = { ...FEATURES, ...EXTRA }
 
 /**
