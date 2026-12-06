@@ -149,7 +149,7 @@ export function fitPlan(raw, draft) {
     const own = regions.filter(r => r.file === file).map(r => ({ id: r.order.id, from: r.from, to: r.to }))
     // a repair may also change the preamble, when no order has it
     const preamble = resolveAnchor(contentOf(file), 'preamble')
-    if (preamble && !own.some(r => r.from < preamble.to)) own.push({ id: 'preamble', from: preamble.from, to: preamble.to })
+    if (preamble && !own.some(r => r.from < preamble.to)) own.push({ id: `preamble:${file.path}`, from: preamble.from, to: preamble.to })
     draft.cut(file, own)
   }
   for (const r of regions) if (r.isNew) draft.addFile(r.order.path, r.order.id)

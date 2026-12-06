@@ -130,10 +130,10 @@ export const hasEntry = (text, key) => new RegExp(`\\\\bibitem\\s*(\\[[^\\]]*\\]
  */
 export const takesEntry = (path, text, entry) => (/^\s*@/.test(entry) ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
 
-/** @param {string} text @param {string} entry */
-export function addEntry(text, entry) {
+/** @param {string} text @param {string} key @param {string} entry  BibTeX, or a \bibitem, which may be only its text */
+export function addEntry(text, key, entry) {
   if (/^\s*@/.test(entry)) return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
-  return splice(text, maskComments(text).lastIndexOf('\\end{thebibliography}'), 0, `${entry.trim()}\n`)
+  return splice(text, maskComments(text).lastIndexOf('\\end{thebibliography}'), 0, `${entry.includes('\\bibitem') ? '' : `\\bibitem{${key}} `}${entry.trim()}\n`)
 }
 
 // ── references to files ──

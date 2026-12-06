@@ -30,7 +30,7 @@ const ACTIONS = {
   'insert-entry': (draft, plan, key) => {
     const entry = plan.bibEntries[key]
     const target = draft.files.flatMap(f => f.segments.filter(s => takesEntry(f.path, s.text, entry))).at(-1)
-    if (target) target.text = addEntry(target.text, entry)
+    if (target) target.text = addEntry(target.text, key, entry)
   },
   'update-references': (draft, _, from, to) => {
     for (const s of draft.segments) s.text = renameReferences(s.text, from, to)
@@ -54,7 +54,7 @@ function onRoot(draft, change) {
 
 const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and meets its checks. Keep everything in the region that the intent does not ask to change exactly as it is. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
-When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite the region "preamble" if it is marked.
+When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite a "preamble:<file>" region if it is marked.
 
 Reply with one block per region you write, containing the COMPLETE new text of that region (not a diff), and nothing else:
 <region id="w1">
@@ -80,8 +80,9 @@ ${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${
 export function writePrompt(request, draft, plan, failures = [], worse = []) {
   const large = draft.segments.reduce((n, s) => n + s.text.length, 0) > MAX_CHARS
   const show = s => {
-    if (s.id && (s.id !== 'preamble' || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
-    return large && s.id !== 'preamble' ? '%% (not shown)\n' : s.text
+    const preamble = s.id?.startsWith('preamble:')
+    if (s.id && (!preamble || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
+    return large && !preamble ? '%% (not shown)\n' : s.text
   }
   const files = draft.files.filter(f => !large || f.segments.some(s => s.id)).map(f => `<file path="${f.path}">\n${f.segments.map(show).join('')}\n</file>`)
   return [
@@ -131,6 +132,8 @@ export function applyReply(reply, draft) {
  */
 export async function executePlan({ request, plan, draft, llm, record, build }) {
   for (const { name, args } of plan.actions) await ACTIONS[name](draft, plan, ...args)
+  // a new document has no \documentclass until it is written: its settings follow then
+  const late = draft.root ? [] : plan.actions.filter(a => ['load-package', 'set-class-option'].includes(a.name))
 
   /** @type {{failures: string[], checked: number, badness: number, snapshot: ReturnType<typeof draft.snapshot>}|undefined} */
   let best
@@ -142,6 +145,7 @@ export async function executePlan({ request, plan, draft, llm, record, build }) 
     const started = Date.now()
     const reply = await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 })
     applyReply(reply.text ?? '', draft)
+    for (const { name, args } of late) await ACTIONS[name](draft, plan, ...args)
     const unsaved = await draft.save()
     const verdict = await judge(draft, plan, build)
     verdict.failures.push(...unsaved)

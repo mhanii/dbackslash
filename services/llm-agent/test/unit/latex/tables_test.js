@@ -10,6 +10,11 @@ describe('latex/tables', function () {
     expect(size('\\begin{tabularx}{\\textwidth}{*{2}{>{\\centering\\arraybackslash}X} l}\\toprule a & b & c \\\\ \\cmidrule(lr){1-2} d & e & f \\tabularnewline \\bottomrule\\end{tabularx}')).to.deep.equal(['2x3'])
   })
 
+  it('takes a cell in braces for a cell, not for an argument of the table', function () {
+    expect(size('\\begin{tabular}{c}{One}\\\\{Two}\\\\\\end{tabular}')).to.deep.equal(['2x1'])
+    expect(size('\\begin{tabular*}{5cm}[t]{cc}{One} & 1\\\\{Two} & 2\\\\\\end{tabular*}')).to.deep.equal(['2x2'])
+  })
+
   it('counts merged cells as the columns they span', function () {
     expect(size('\\begin{tabular}{ccc}\\multicolumn{3}{c}{Title} \\\\ \\rowcolor{red} \\multicolumn{2}{c}{a} & b \\\\\\end{tabular}')).to.deep.equal(['2x3'])
   })

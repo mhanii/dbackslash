@@ -3,7 +3,9 @@
 import { maskComments } from './structure.js'
 
 const GROUP = String.raw`\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}`
-const TABLE = new RegExp(String.raw`\\begin\s*\{(tabular\*?|tabularx|longtable|xltabular|tblr|longtblr)\}\s*(?:\[[^\]]*\]\s*)?(?:${GROUP}\s*)?(?:\[[^\]]*\]\s*)?(?:${GROUP})?([\s\S]*?)\\end\s*\{\1\}`, 'g')
+// the width some tables take before their columns
+const WIDTH = String.raw`(?:(?<=\{(?:tabular\*|tabularx|xltabular)\}\s*(?:\[[^\]]*\]\s*)?)${GROUP}\s*)?`
+const TABLE = new RegExp(String.raw`\\begin\s*\{(tabular\*?|tabularx|longtable|xltabular|tblr|longtblr)\}\s*(?:\[[^\]]*\]\s*)?${WIDTH}(?:\[[^\]]*\]\s*)?(?:${GROUP})?([\s\S]*?)\\end\s*\{\1\}`, 'g')
 // not cells: rules, colours and captions, with their arguments
 const DECORATION = new RegExp(String.raw`\\(?:hline|hhline|Xhline|cline|toprule|midrule|bottomrule|cmidrule|specialrule|addlinespace|rowcolor|caption|label)\*?\s*(?:\([^)]*\)|\[[^\]]*\]|${GROUP}|\s)*`, 'g')
 

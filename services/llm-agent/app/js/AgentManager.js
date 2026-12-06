@@ -170,12 +170,11 @@ export async function run(runId, input, startedAt, opts = {}) {
     const maxSteps = opts.maxSteps ?? agent.maxSteps ?? 20
 
     // Planned agents (planner/index.js) need no loop, unless no plan fits.
-    const features = agent.features && (opts.features ?? agent.features)
-    const planned = features
+    const planned = agent.features != null
       ? await runPlanner({
           input,
           ctx: runCtx,
-          features,
+          features: opts.features ?? agent.features,
           llm: {
             model,
             abortSignal: signal,

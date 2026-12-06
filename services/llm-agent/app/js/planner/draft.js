@@ -7,7 +7,7 @@ import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_cha
 
 /**
  * The project while a plan runs, in memory. A file is a list of segments: the
- * regions that may change (with an id: an order's, or "preamble") and the text
+ * regions that may change (with an id: an order's, or "preamble:<file>") and the text
  * between them. Changing the project means changing a segment's text; nothing
  * reaches the user's document until save(), which sends every changed segment
  * as a tracked change.

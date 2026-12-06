@@ -68,6 +68,24 @@ describe('planner', function () {
     expect(prompts[1]).to.include('\\usepackage[table]{xcolor}').and.include('%%>>> BEGIN w1\n\\section{Methods}').and.include('\\rowcolors{').and.include('at least 1 text paragraph')
   })
 
+  it('gives a new document the packages and class options of the plan once it is written', async function () {
+    const { docs } = await run({}, [
+      { orders: [order('w1', 'new')], tasks: [['use-package', 'geometry', 'margin=2cm'], ['use-class-option', 'twoside']] },
+      region('w1', '\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}'),
+    ])
+    expect(docs['main.tex']).to.include('\\documentclass[twoside]{article}\n\\usepackage[margin=2cm]{geometry}')
+  })
+
+  it('repairs the preamble of the document the reply names', async function () {
+    const { docs } = await run(
+      { 'a.tex': DOC, 'b.tex': DOC },
+      [{ orders: [{ ...order('w1', 'par:1'), path: 'b.tex' }] }, region('w1', '\\foo'), region('preamble:b.tex', '\\documentclass{article}\n\\newcommand{\\foo}{x}')],
+      { compile: d => (d['b.tex'].includes('\\newcommand') ? {} : { success: false, errors: [{ message: 'Undefined control sequence.', file: 'b.tex', line: 4 }] }) }
+    )
+    expect(docs['b.tex']).to.include('\\newcommand{\\foo}{x}')
+    expect(docs['a.tex']).to.equal(DOC)
+  })
+
   it('sends a plan that does not fit back once, then leaves the request to the agent', async function () {
     const bad = { orders: [order('w1', 'sec:9')] }
     const fixed = await run({ 'main.tex': DOC }, [bad, { orders: [order('w1', 'par:1')] }, region('w1', 'Hi.')])
@@ -87,7 +105,7 @@ describe('planner', function () {
   it('repairs with the failures, also in the preamble', async function () {
     const { docs, prompts, reply } = await run(
       { 'main.tex': DOC },
-      [{ orders: [order('w1', 'par:2')] }, region('w1', '\\oops'), region('preamble', '\\documentclass{article}\n\\newcommand{\\oops}{!}')],
+      [{ orders: [order('w1', 'par:2')] }, region('w1', '\\oops'), region('preamble:main.tex', '\\documentclass{article}\n\\newcommand{\\oops}{!}')],
       { compile: d => (d['main.tex'].includes('newcommand') ? {} : { errors: [{ message: 'Undefined control sequence.', line: 7 }] }) }
     )
     expect(prompts[2]).to.include('compile error: Undefined control sequence. at main.tex:7: \\oops').and.include('%%>>> BEGIN preamble')

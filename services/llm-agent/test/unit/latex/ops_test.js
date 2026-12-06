@@ -63,9 +63,10 @@ describe('latex/ops', function () {
     expect(takesEntry('main.tex', text, item)).to.equal(true)
     expect(takesEntry('main.tex', text, bib)).to.equal(false)
     expect(takesEntry('refs.bib', '', bib)).to.equal(true)
-    expect(addEntry(text, item)).to.equal('\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}')
-    expect(addEntry('', bib)).to.equal(`${bib}\n`)
-    expect(hasEntry(addEntry('@misc{x,}', bib), 'b')).to.equal(true)
+    expect(addEntry(text, 'a', item)).to.equal('\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}')
+    expect(addEntry(text, 'a', 'A.')).to.equal(addEntry(text, 'a', item))
+    expect(addEntry('', 'b', bib)).to.equal(`${bib}\n`)
+    expect(hasEntry(addEntry('@misc{x,}', 'b', bib), 'b')).to.equal(true)
     expect(hasEntry(text, 'a')).to.equal(false)
   })
 
