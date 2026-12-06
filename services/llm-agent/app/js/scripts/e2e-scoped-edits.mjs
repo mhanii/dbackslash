@@ -87,7 +87,7 @@ const region = (doc, id) => {
 
 /**
  * Each scenario: request, gold anchors (resolved on SEED), hard checks on the
- * final main.tex. Anchor ids were checked against SEED with list_anchors.
+ * final main.tex. Anchor ids were checked against SEED with listAnchors (latex/structure.js).
  */
 const SCENARIOS = [
   {

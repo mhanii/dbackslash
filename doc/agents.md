@@ -75,17 +75,13 @@ truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
 
 ### Planned agents (HTN research line, see [htn-llm-research.md](./htn-llm-research.md))
 
-An agent with `planner: '<mode>'` runs `planner/index.js` before the loop. `orders` and `htn` skip the agent loop entirely (`htn-agent` keeps it); they differ only in the execution strategy (`planner/strategies.js`). To benchmark one strategy against the other, switch the agent name; there is no code to change.
+An agent with `features: n` in its registry entry runs the planner (`planner/index.js`) instead of the agent loop: one call plans, code does packages and files, one call writes every region, and the result is compiled, checked and repaired at most twice. The planner knows the first `n` features of `planner/features.js`. When no plan fits the project, the agent loop runs with the rest of the entry.
 
-| Product | Benchmark | `planner` | What runs |
-|---|---|---|---|
-| `scoped` | `bench-scoped` | `scoped` | agent loop with plan-scoped edit regions |
-| — | `bench-req` | `req` | agent loop + symbolic requirement checks when it stops |
-| `orders` | `bench-orders` | `orders` | 1 planner call (work orders) → 1 executor call → compile/check → targeted repair |
-| `htn` | `bench-htn` | `htn` | as `orders`, with the plan decomposed over `planner/domain/latex.hddl`: packages, bib entries, file ops, reference updates in code; symbolic repair first |
-| — | `bench-htn-agent` | `htn-agent` | the `htn` plan as a to-do list for the agent loop (`planner/agenda.js`): code runs file ops only; one objective per order (plus a preamble objective), each with its own regions and tools; `mark_done` runs the objective's checks; `request_scope` is answered in the background |
+| Product | Benchmark | `features` |
+|---|---|---|
+| `htn` | `bench-htn` | 50 (benchmark: `--features N` overrides it) |
 
-The planned product agents share one base, and so do the planned benchmark agents (`PLANNED_PRODUCT`, `PLANNED_BENCH` in the registry). The base is what runs when the plan does not fit (fallback to the agent loop). A new strategy needs an entry in `STRATEGIES`, a mode in `PLANNER_MODES` and two registry entries.
+Modes that were removed, with their scores: [htn-llm-research.md, section 7](./htn-llm-research.md#7-removed-modes).
 
 ## API
 
