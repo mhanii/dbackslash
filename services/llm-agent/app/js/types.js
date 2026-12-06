@@ -113,6 +113,9 @@
  * @property {boolean} [autoAcceptTrackChangesOnEdit] - Whether edit_file should accept pending agent changes before its first edit per doc. Enabled for follow-up turns only.
  * @property {{questions: Array<AgentQuestion>, text: string}} [pendingQuestion] - Set by the ask_question tool to signal AgentManager to terminate the run with a question output.
  * @property {(event: {toolCallId?: string, toolName: string, status: 'running'|'completed'|'error', input?: unknown, error?: string}) => Promise<void>} [onToolEvent]
+ * @property {import('./tools/scope.js').Scope} [scope] - Plan-scoped runs only: the regions/files the agent may change (doc/htn-llm-research.md).
+ * @property {(toolName: string, input: any, ctx: RunContext) => Promise<string|null>} [guard] - Run-level pre-check on every tool call; a non-null return rejects the call.
+ * @property {{markDone: (id: string) => Promise<string>}} [agenda] - htn-agent runs only: the to-do list mark_done advances (planner/agenda.js).
  */
 
 /**

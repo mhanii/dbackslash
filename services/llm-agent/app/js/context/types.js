@@ -7,7 +7,7 @@
  * @typedef {'system_prompt'|'current_file'|'selection'|
  *          'user_message'|'assistant_message'|
  *          'tool_call'|'tool_output'|'reasoning'|
- *          'chat_history_message'} ContextItemKind
+ *          'chat_history_message'|'plan_step'} ContextItemKind
  */
 
 /** @type {Set<ContextItemKind>} */
@@ -15,6 +15,7 @@ export const SINGLETON_KINDS = new Set([
   'system_prompt',
   'current_file',
   'selection',
+  'plan_step',
 ])
 
 /**

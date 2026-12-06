@@ -16,6 +16,7 @@ import { buildTools } from './tools/index.js'
 import { createModel } from './providers/vercelPortkey.js'
 import { calcCostUsd } from './cost/priceTable.js'
 import { ContextManager } from './context/ContextManager.js'
+import { preparePlan } from './planner/index.js'
 import {
   seedSystemPrompt,
   seedChatHistory,
@@ -113,7 +114,7 @@ export function cancelRun(runId) {
  * @param {string} runId
  * @param {import('./types.js').AgentInput} input
  * @param {Date} startedAt
- * @param {{ agentName?: string }} [opts]
+ * @param {{ agentName?: string, model?: string, maxSteps?: number, temperature?: number }} [opts]
  */
 export async function run(runId, input, startedAt, opts = {}) {
   const abortController = new AbortController()
@@ -164,24 +165,88 @@ export async function run(runId, input, startedAt, opts = {}) {
       },
     }
     const tools = buildTools(runCtx, agent.allowedTools)
-    const model = createModel(agent.model)
+    const model = createModel(opts.model ?? agent.model)
+    const temperature = opts.temperature ?? agent.temperature
+    const plannerModel = opts.model ?? agent.model ?? settings.llm?.defaultModel
+
+    // Planned agents (doc/htn-llm-research.md): the planner fixes the edit
+    // scope and tool grant before the loop. Its LLM calls are recorded as
+    // their own steps and billed to the run like any other step.
+    const plan = agent.planner
+      ? await preparePlan({
+          agent,
+          input,
+          ctx: runCtx,
+          model,
+          temperature,
+          signal,
+          charge: async (name, usage, output) => {
+            const costUsd = calcCostUsd(
+              plannerModel,
+              usage.inputTokens,
+              usage.outputTokens
+            )
+            totalOutputTokens += usage.outputTokens
+            totalCostUsd += costUsd
+            const finishedAt = new Date()
+            await appendStep(runId, {
+              name,
+              startedAt: new Date(finishedAt.getTime() - usage.latencyMs),
+              finishedAt,
+              // planner/executor calls keep their full exchange (system,
+              // prompt, raw replies) so every run can be inspected
+              input: usage.trace ? { system: usage.trace.system, prompt: usage.trace.prompt } : {},
+              output: usage.trace ? { ...output, replies: usage.trace.replies } : output,
+              metadata: {
+                model: plannerModel,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                costUsd,
+                latencyMs: usage.latencyMs,
+              },
+            })
+            await incrementUsage(runId, {
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              costUsd,
+            })
+          },
+        })
+      : null
+    let planStepShown = ''
 
     const maxSteps = opts.maxSteps ?? agent.maxSteps ?? 20
     let finalText = ''
 
-    for (let i = 0; i < maxSteps; i++) {
+    // Work-order plans (htn) execute without the agent loop.
+    const direct = plan?.execute ? await plan.execute() : null
+    if (direct) finalText = direct.text
+
+    for (let i = 0; !direct && i < maxSteps; i++) {
       if (signal.aborted) break
+      if (plan) {
+        const text = await plan.stepText()
+        if (text !== planStepShown) {
+          await cm.add({
+            kind: 'plan_step',
+            role: 'user',
+            source: { kind: 'planner', ref: agent.planner },
+            content: text,
+            addedBy: 'planner',
+          })
+          planStepShown = text
+        }
+      }
       const stepStart = new Date()
       const messages = await cm.render()
 
       const result = await generateText({
         model,
         tools,
+        ...(plan ? { activeTools: plan.grant() } : {}),
         messages,
         abortSignal: signal,
-        ...(agent.temperature != null
-          ? { temperature: agent.temperature }
-          : {}),
+        ...(temperature != null ? { temperature } : {}),
       })
 
       const stepEnd = new Date()
@@ -193,7 +258,7 @@ export async function run(runId, input, startedAt, opts = {}) {
         text: r.text ?? '',
         providerOptions: r.providerOptions ?? null,
       }))
-      const stepModel = agent.model ?? settings.llm?.defaultModel
+      const stepModel = opts.model ?? agent.model ?? settings.llm?.defaultModel
       const stepInputTokens =
         result.usage?.inputTokens ?? result.usage?.promptTokens ?? 0
       const stepOutputTokens =
@@ -306,7 +371,33 @@ export async function run(runId, input, startedAt, opts = {}) {
       // tool's call/result pair has been persisted into the run trace.
       if (runCtx.pendingQuestion) break
 
-      if (!(result.toolCalls?.length > 0)) break
+      if (!(result.toolCalls?.length > 0)) {
+        // Planned agents with requirement checks: the model's "done" is
+        // verified symbolically; failing requirements come back as feedback.
+        const feedback = plan ? await plan.onStop() : null
+        if (!feedback) break
+        await cm.add({
+          kind: 'user_message',
+          role: 'user',
+          source: { kind: 'planner', ref: 'requirement_check' },
+          content: feedback,
+          addedBy: 'planner',
+          meta: { stepIndex: i },
+        })
+      }
+    }
+
+    if (plan && !signal.aborted) {
+      const summaryStart = new Date()
+      const summary = await plan.summary()
+      await appendStep(runId, {
+        name: 'planner.summary',
+        startedAt: summaryStart,
+        finishedAt: new Date(),
+        input: {},
+        output: summary,
+        metadata: { ...summary },
+      })
     }
 
     let output

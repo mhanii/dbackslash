@@ -3,3 +3,5 @@ app/js/benchmark/data/*
 !app/js/benchmark/data/.gitkeep
 app/js/benchmark/runs/*
 !app/js/benchmark/runs/.gitkeep
+app/js/rag/data/*
+!app/js/rag/data/.gitkeep

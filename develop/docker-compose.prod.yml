@@ -89,6 +89,11 @@ services:
       - WEB_API_PASSWORD=${WEB_API_PASSWORD}
       - V1_HISTORY_USER=staging
       - V1_HISTORY_PASS=${V1_HISTORY_PASS}
+      # Web stores these in editor.buckets and uses them to build filestore
+      # URLs for history-tracked blobs. Must match the values on filestore
+      # (and the storage paths history-v1 writes to).
+      - OVERLEAF_EDITOR_BLOBS_BUCKET=/buckets/blobs
+      - OVERLEAF_EDITOR_PROJECT_BLOBS_BUCKET=/buckets/project_blobs
     restart: unless-stopped
     depends_on:
       volume-init:
@@ -98,13 +103,6 @@ services:
     networks:
       - default
       - dokploy-network
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=${DOKPLOY_NETWORK:-dokploy-network}
-      - traefik.http.routers.overleaf-web.rule=Host(`${OVERLEAF_DOMAIN}`)
-      - traefik.http.routers.overleaf-web.entrypoints=websecure
-      - traefik.http.routers.overleaf-web.tls.certresolver=letsencrypt
-      - traefik.http.services.overleaf-web.loadbalancer.server.port=3000
 
   clsi:
     env_file:
@@ -134,23 +132,26 @@ services:
     networks:
       - default
       - dokploy-network
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=${DOKPLOY_NETWORK:-dokploy-network}
-      - traefik.http.routers.overleaf-output.rule=Host(`${OVERLEAF_OUTPUT_DOMAIN}`)
-      - traefik.http.routers.overleaf-output.entrypoints=websecure
-      - traefik.http.routers.overleaf-output.tls.certresolver=letsencrypt
-      - traefik.http.services.overleaf-output.loadbalancer.server.port=8080
 
   filestore:
     environment:
       - NODE_ENV=production
+      # Filestore proxies /history/project/.../hash/... reads from the blob
+      # store that history-v1 writes. Without these paths it returns 500
+      # ERR_INVALID_ARG_TYPE and CLSI compilation fails for any project
+      # with binary resources (images, embedded assets).
+      - OVERLEAF_EDITOR_PROJECT_BLOBS_BUCKET=/buckets/project_blobs
+      - OVERLEAF_EDITOR_BLOBS_BUCKET=/buckets/blobs
+    volumes:
+      - history-v1-buckets:/buckets
     restart: unless-stopped
     depends_on:
       volume-init:
         condition: service_completed_successfully
 
   history-v1:
+    env_file:
+      - .env
     environment:
       - NODE_ENV=production
     restart: unless-stopped
@@ -163,18 +164,34 @@ services:
     restart: unless-stopped
 
   document-updater:
+    env_file:
+      - .env
     environment: { NODE_ENV: production }
     restart: unless-stopped
 
   project-history:
-    environment: { NODE_ENV: production }
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      # history-v1 reads STAGING_PASSWORD; project-history reads V1_HISTORY_PASSWORD.
+      # Keep the Dokploy env panel's single V1_HISTORY_PASS as the source.
+      - V1_HISTORY_USER=staging
+      - V1_HISTORY_PASSWORD=${V1_HISTORY_PASS}
     restart: unless-stopped
 
   real-time:
+    env_file:
+      - .env
     environment: { NODE_ENV: production }
     restart: unless-stopped
+    networks:
+      - default
+      - dokploy-network
 
   chat:
+    env_file:
+      - .env
     environment: { NODE_ENV: production }
     restart: unless-stopped
 

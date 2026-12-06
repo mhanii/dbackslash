@@ -10,10 +10,26 @@ import { TOOL_REGISTRY } from '../../../app/js/tools/registry.js'
 
 describe('agents/registry', function () {
   describe('AGENT_REGISTRY', function () {
-    it('contains default and readonly agents', function () {
+    it('contains default, readonly, and bench agents', function () {
       expect(Object.keys(AGENT_REGISTRY).sort()).to.deep.equal([
+        'bench-base',
+        'bench-cot',
+        'bench-htn',
+        'bench-htn-agent',
+        'bench-multi',
+        'bench-orders',
+        'bench-rag',
+        'bench-rag-refine',
+        'bench-react',
+        'bench-refine',
+        'bench-req',
+        'bench-scoped',
+        'bench-selfcritique',
         'default',
+        'htn',
+        'orders',
         'readonly',
+        'scoped',
       ])
     })
 
@@ -36,7 +52,7 @@ describe('agents/registry', function () {
     })
 
     it('default agent has access to all editing and inspection tools', function () {
-      expect(AGENT_REGISTRY.default.allowedTools).to.have.lengthOf(13)
+      expect(AGENT_REGISTRY.default.allowedTools).to.have.lengthOf(15)
     })
 
     it('readonly agent excludes all mutation tools', function () {
@@ -55,9 +71,11 @@ describe('agents/registry', function () {
         'check_syntax',
         'compile_and_check',
         'get_pdf_page',
+        'pdf_facts',
         'list_skills',
         'read_skill',
         'ask_question',
+        'search_docs',
       ]
       expect(AGENT_REGISTRY.readonly.allowedTools.sort()).to.deep.equal(
         [...readonlyTools].sort()
@@ -93,6 +111,112 @@ describe('agents/registry', function () {
     })
   })
 
+  describe('bench agents', function () {
+    const singleFileAgents = [
+      'bench-base',
+      'bench-cot',
+      'bench-selfcritique',
+      'bench-react',
+      'bench-refine',
+      'bench-rag',
+      'bench-rag-refine',
+    ]
+
+    it('every bench agent shares the same maxSteps budget', function () {
+      // maxSteps is a budget, not a technique. Differing caps confound the
+      // comparison: the most step-hungry arm gets truncated while the cheapest
+      // never reaches its cap.
+      const caps = new Set(
+        Object.entries(AGENT_REGISTRY)
+          .filter(([name]) => name.startsWith('bench-'))
+          .map(([, agent]) => agent.maxSteps)
+      )
+      expect([...caps]).to.have.lengthOf(1)
+    })
+
+    it('every bench agent pins temperature to 0', function () {
+      // The benchmark compares reasoning techniques. Leaving temperature at the
+      // provider default makes runs non-reproducible and confounds the
+      // comparison — the same task then passes or fails between identical runs.
+      for (const [name, agent] of Object.entries(AGENT_REGISTRY)) {
+        if (!name.startsWith('bench-')) continue
+        expect(agent.temperature, `${name}.temperature`).to.equal(0)
+      }
+    })
+
+    it('single-file bench agents cannot create, delete, or move files', function () {
+      for (const name of singleFileAgents) {
+        for (const t of ['create_file', 'delete_file', 'move_file']) {
+          expect(
+            AGENT_REGISTRY[name].allowedTools,
+            `${name} must not allow ${t}`
+          ).to.not.include(t)
+        }
+      }
+    })
+
+    it('bench-multi can create, delete, and move files', function () {
+      for (const t of ['create_file', 'delete_file', 'move_file']) {
+        expect(AGENT_REGISTRY['bench-multi'].allowedTools).to.include(t)
+      }
+    })
+
+    it('only feedback-loop bench agents get the compiler', function () {
+      const withCompiler = ['bench-react', 'bench-refine', 'bench-multi']
+      const withoutCompiler = ['bench-base', 'bench-cot', 'bench-selfcritique']
+      for (const name of withCompiler) {
+        expect(
+          AGENT_REGISTRY[name].allowedTools,
+          `${name} needs compile_and_check`
+        ).to.include('compile_and_check')
+      }
+      for (const name of withoutCompiler) {
+        expect(
+          AGENT_REGISTRY[name].allowedTools,
+          `${name} must not have compile_and_check`
+        ).to.not.include('compile_and_check')
+      }
+    })
+
+    it('no bench agent can ask the user questions or use skills', function () {
+      const benchAgents = [...singleFileAgents, 'bench-multi']
+      for (const name of benchAgents) {
+        for (const t of ['ask_question', 'list_skills', 'read_skill']) {
+          expect(
+            AGENT_REGISTRY[name].allowedTools,
+            `${name} must not allow ${t}`
+          ).to.not.include(t)
+        }
+      }
+    })
+
+    it('only the OP2b rag arms get search_docs', function () {
+      for (const [name, agent] of Object.entries(AGENT_REGISTRY)) {
+        if (!name.startsWith('bench-')) continue
+        const expected = name.startsWith('bench-rag')
+        expect(
+          agent.allowedTools.includes('search_docs'),
+          `${name} search_docs`
+        ).to.equal(expected)
+      }
+    })
+
+    it('bench-rag is bench-base plus search_docs; bench-rag-refine is bench-refine plus search_docs', function () {
+      const base = AGENT_REGISTRY['bench-base'].allowedTools
+      const refine = AGENT_REGISTRY['bench-refine'].allowedTools
+      expect([...AGENT_REGISTRY['bench-rag'].allowedTools].sort()).to.deep.equal(
+        [...base, 'search_docs'].sort()
+      )
+      expect(
+        [...AGENT_REGISTRY['bench-rag-refine'].allowedTools].sort()
+      ).to.deep.equal([...refine, 'search_docs'].sort())
+      expect(AGENT_REGISTRY['bench-rag'].systemPrompt).to.include('search_docs')
+      expect(AGENT_REGISTRY['bench-rag-refine'].systemPrompt).to.include(
+        'compile_and_check'
+      )
+    })
+  })
+
   describe('getAgent', function () {
     it('returns the registered agent by name', function () {
       expect(getAgent('default')).to.equal(AGENT_REGISTRY.default)
@@ -107,8 +231,10 @@ describe('agents/registry', function () {
   describe('listAgents', function () {
     it('returns all registered agents', function () {
       const list = listAgents()
-      expect(list).to.have.lengthOf(2)
-      expect(list.map(a => a.name).sort()).to.deep.equal(['default', 'readonly'])
+      expect(list).to.have.lengthOf(Object.keys(AGENT_REGISTRY).length)
+      expect(list.map(a => a.name).sort()).to.deep.equal(
+        Object.keys(AGENT_REGISTRY).sort()
+      )
     })
   })
 
@@ -116,5 +242,9 @@ describe('agents/registry', function () {
     it('returns the default agent', function () {
       expect(defaultAgent()).to.equal(AGENT_REGISTRY.default)
     })
+  })
+
+  it('bench-htn-agent can create the new files its objectives plan', function () {
+    expect(AGENT_REGISTRY['bench-htn-agent'].allowedTools).to.include('create_file')
   })
 })

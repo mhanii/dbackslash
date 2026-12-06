@@ -18,7 +18,12 @@ import { listSkills } from './list_skills.js'
 import { readSkill } from './read_skill.js'
 import { grep } from './grep.js'
 import { askQuestion } from './ask_question.js'
+import { searchDocs } from './search_docs.js'
 import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js'
+import { requestScope } from './request_scope.js'
+import { listAnchorsTool } from './scope.js'
+import { pdfFacts } from './pdf_facts.js'
+import { markDone } from './mark_done.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -260,6 +265,73 @@ export const TOOL_REGISTRY = {
         .describe('1-4 questions to present to the user at once.'),
     }),
     execute: askQuestion,
+  },
+
+  search_docs: {
+    description: loadPrompt('search_docs'),
+    usagePrompt:
+      'Semantic search over the LaTeX2e reference manual. Use it to check command syntax and arguments before writing unfamiliar LaTeX.',
+    inputSchema: z.object({
+      query: z
+        .string()
+        .min(1)
+        .describe('Natural-language question or command name, e.g. "\\multiput syntax"'),
+      maxResults: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('Number of manual sections to return (default 5, max 10).'),
+    }),
+    execute: searchDocs,
+  },
+
+  pdf_facts: {
+    description: loadPrompt('pdf_facts'),
+    usagePrompt:
+      'Compile and get deterministic layout facts about the PDF (overflow, stranded headings, float placement, page count, fonts), for one page or the whole document.',
+    inputSchema: z.object({
+      page: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('1-indexed page; omit for the whole document'),
+    }),
+    execute: pdfFacts,
+  },
+
+  list_anchors: {
+    description: loadPrompt('list_anchors'),
+    usagePrompt:
+      'List the anchors (preamble, sec:k, env:<name>:k, par:k) of a LaTeX file with their current line ranges.',
+    inputSchema: z.object({
+      path: z.string().describe('File path'),
+    }),
+    execute: listAnchorsTool,
+  },
+
+  request_scope: {
+    description: loadPrompt('request_scope'),
+    usagePrompt:
+      'Ask the planner to let you edit a region outside your current scope (give the anchor and why).',
+    inputSchema: z.object({
+      path: z.string().describe('File path'),
+      anchor: z
+        .string()
+        .describe('Anchor id from list_anchors, "file" for the whole file, or "new" to create the file'),
+      reason: z.string().describe('One sentence: why the task needs this region'),
+    }),
+    execute: requestScope,
+  },
+
+  mark_done: {
+    description: loadPrompt('mark_done'),
+    usagePrompt: 'Finish the current to-do objective (its checks and a compile run first).',
+    inputSchema: z.object({
+      id: z.string().describe('Id of the current objective, from the plan step'),
+    }),
+    execute: markDone,
   },
 }
 

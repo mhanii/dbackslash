@@ -2,6 +2,7 @@
 import { expect } from 'chai'
 import { editFile } from '../../../app/js/tools/edit_file.js'
 import { fakeResponse, makeCtx, stubFetch, restoreFetch } from './helpers.js'
+import { emptyScope, grantRegion } from '../../../app/js/tools/scope.js'
 
 describe('editFile', function () {
   afterEach(restoreFetch)
@@ -78,5 +79,45 @@ describe('editFile', function () {
     expect(result).to.include('ghost.tex')
     expect(result).to.include('list_files')
     expect(called).to.be.false
+  })
+
+  it('writes the first text of an empty file in scope at position 0', async function () {
+    const sent = []
+    stubFetch(async (url, opts) => {
+      if (String(url).includes('agent-replace')) {
+        sent.push(JSON.parse(opts.body))
+        return fakeResponse(204, null)
+      }
+      return fakeResponse(200, { lines: [''] })
+    })
+    const ctx = /** @type {any} */ (makeCtx())
+    ctx.scope = emptyScope()
+    grantRegion(ctx.scope, 'main.tex', '', 'file')
+    expect(await editFile({ path: 'main.tex', oldText: '', newText: 'Hello' }, ctx)).to.equal('Change applied.')
+    expect(sent[0]).to.include({ old_text: '', new_text: 'Hello', pos: 0 })
+    restoreFetch()
+  })
+
+  it('accepts an edit that quotes unchanged text around an empty region, sending only the change', async function () {
+    const doc = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
+    const sent = []
+    stubFetch(async (url, opts) => {
+      if (String(url).includes('agent-replace')) {
+        sent.push(JSON.parse(opts.body))
+        return fakeResponse(204, null)
+      }
+      return fakeResponse(200, { lines: doc.split('\n') })
+    })
+    const ctx = /** @type {any} */ (makeCtx())
+    ctx.scope = emptyScope()
+    grantRegion(ctx.scope, 'main.tex', doc, 'body')
+    const res = await editFile({ path: 'main.tex', oldText: '\\begin{document}\n\\end{document}', newText: '\\begin{document}\n\\section{A}\n\\end{document}' }, ctx)
+    expect(res).to.equal('Change applied.')
+    const after = doc.slice(0, sent[0].pos) + sent[0].new_text + doc.slice(sent[0].pos + sent[0].old_text.length)
+    expect(after).to.equal('\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\end{document}')
+    expect(sent[0].old_text).to.equal('\n')
+    // touching \\documentclass is still out of scope
+    expect(await editFile({ path: 'main.tex', oldText: '\\documentclass{article}', newText: '\\documentclass{book}' }, ctx)).to.include('Out of scope')
+    restoreFetch()
   })
 })

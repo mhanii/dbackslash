@@ -156,6 +156,7 @@ describe('LlmAgentController', function () {
         status: 'success',
         outputFiles: [],
       }),
+      markErrors: vi.fn().mockResolvedValue(undefined),
     }
     vi.doMock('../../../app/src/AgentCompileCoordinator.mjs', () => ({
       default: AgentCompileCoordinator,
@@ -990,6 +991,40 @@ describe('LlmAgentController', function () {
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining('/output/output.log'),
         expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+    })
+
+    it('marks a build that produced a PDF with errors for a clean rebuild', async function () {
+      const logContent =
+        'This is pdfTeX, Version 3.141592653\n' +
+        './main.tex:5: Undefined control sequence.\n' +
+        'l.5 \\badcommand\n'
+      AgentCompileCoordinator.compile.mockResolvedValueOnce({
+        status: 'success',
+        clsiServerId: 'clsi-9',
+        outputFiles: [
+          {
+            path: 'output.log',
+            url: '/project/p/user/u/build/b/output/output.log',
+            build: 'b',
+          },
+        ],
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(streamingResponse(logContent))
+      )
+
+      await LlmAgentController.internalCompile(
+        makeCompileReq(),
+        makeRes(),
+        vi.fn()
+      )
+
+      expect(AgentCompileCoordinator.markErrors).toHaveBeenCalledWith(
+        PROJECT_ID,
+        USER_ID,
+        'clsi-9'
       )
     })
 

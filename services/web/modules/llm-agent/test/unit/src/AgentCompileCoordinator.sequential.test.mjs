@@ -286,6 +286,120 @@ describe('AgentCompileCoordinator (real Redis)', function () {
   })
 })
 
+describe('AgentCompileCoordinator clean build after a failure', function () {
+  let CM
+  let Coordinator
+  beforeEach(async function () {
+    vi.resetModules()
+    CM = {
+      promises: {
+        compile: vi.fn(),
+        deleteAuxFiles: vi.fn().mockResolvedValue(undefined),
+      },
+    }
+    vi.doMock(
+      '../../../../../app/src/Features/Compile/CompileManager.mjs',
+      () => ({ default: CM })
+    )
+    vi.doMock(
+      '../../../../../app/src/Features/Editor/EditorRealTimeController.mjs',
+      () => ({ default: { emitToRoom: vi.fn() } })
+    )
+    ;({ default: Coordinator } =
+      await import('../../../app/src/AgentCompileCoordinator.mjs'))
+  })
+
+  it('clears aux files before the compile that follows a failed one, once', async function () {
+    const projectId = randomProjectId()
+    const result = status => ({
+      status,
+      outputFiles: [],
+      clsiServerId: 'clsi-7',
+    })
+    CM.promises.compile
+      .mockResolvedValueOnce(result('success'))
+      .mockResolvedValueOnce(result('failure'))
+      .mockResolvedValueOnce(result('failure'))
+      .mockResolvedValueOnce(result('success'))
+      .mockResolvedValueOnce(result('success'))
+    const run = async () => {
+      await Coordinator.compile(projectId, USER_ID, {})
+      // the result store is shared for a minute: compiles here run in turn
+      await redis.del(`agent:compile:result:${projectId}`)
+    }
+    await run() // success: nothing to clear
+    expect(CM.promises.deleteAuxFiles).not.toHaveBeenCalled()
+    await run() // failure: marks the build dirty
+    expect(CM.promises.deleteAuxFiles).not.toHaveBeenCalled()
+    await run() // cleared first, fails again
+    await run() // cleared first, succeeds
+    await run() // clean state: no clearing
+    expect(CM.promises.deleteAuxFiles).toHaveBeenCalledTimes(2)
+    expect(CM.promises.deleteAuxFiles).toHaveBeenCalledWith(
+      projectId,
+      USER_ID,
+      'clsi-7'
+    )
+    expect(CM.promises.deleteAuxFiles.mock.invocationCallOrder[0]).toBeLessThan(
+      CM.promises.compile.mock.invocationCallOrder[2]
+    )
+  })
+
+  it('clears aux files after a build that produced a PDF with errors', async function () {
+    const projectId = randomProjectId()
+    CM.promises.compile.mockResolvedValue({
+      status: 'success',
+      outputFiles: [],
+      clsiServerId: 'clsi-3',
+    })
+    await Coordinator.compile(projectId, USER_ID, {})
+    await Coordinator.markErrors(projectId, USER_ID, 'clsi-3')
+    await redis.del(`agent:compile:result:${projectId}`)
+    await Coordinator.compile(projectId, USER_ID, {})
+    expect(CM.promises.deleteAuxFiles).toHaveBeenCalledWith(
+      projectId,
+      USER_ID,
+      'clsi-3'
+    )
+  })
+
+  it('clears the shared build when per-user compiles are disabled', async function () {
+    const Settings = (await import('@overleaf/settings')).default
+    const before = Settings.disablePerUserCompiles
+    Settings.disablePerUserCompiles = true
+    try {
+      const projectId = randomProjectId()
+      CM.promises.compile.mockResolvedValue({ status: 'failure', outputFiles: [] })
+      await Coordinator.compile(projectId, USER_ID, {})
+      await redis.del(`agent:compile:result:${projectId}`)
+      await Coordinator.compile(projectId, 'another-user', {})
+      expect(CM.promises.deleteAuxFiles).toHaveBeenCalledWith(
+        projectId,
+        undefined,
+        undefined
+      )
+    } finally {
+      Settings.disablePerUserCompiles = before
+    }
+  })
+
+  it('still compiles when clearing fails, and retries the clearing next time', async function () {
+    const projectId = randomProjectId()
+    CM.promises.compile.mockResolvedValue({
+      status: 'failure',
+      outputFiles: [],
+    })
+    CM.promises.deleteAuxFiles.mockRejectedValueOnce(new Error('clsi down'))
+    await Coordinator.compile(projectId, USER_ID, {})
+    await redis.del(`agent:compile:result:${projectId}`)
+    await Coordinator.compile(projectId, USER_ID, {})
+    await redis.del(`agent:compile:result:${projectId}`)
+    await Coordinator.compile(projectId, USER_ID, {})
+    expect(CM.promises.compile).toHaveBeenCalledTimes(3)
+    expect(CM.promises.deleteAuxFiles).toHaveBeenCalledTimes(2)
+  })
+})
+
 async function waitUntil(predicate, { interval = 10, timeout = 2000 } = {}) {
   const start = Date.now()
   while (Date.now() - start < timeout) {

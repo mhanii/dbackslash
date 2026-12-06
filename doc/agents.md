@@ -51,6 +51,42 @@ This keeps agents as data so future runtimes (ReAct, Self-Refine, HITL) can cons
 | `default` | all 10 | 20 | Full-access LaTeX editing assistant. Read, write, compile, inspect. |
 | `readonly` | 6 (no `create_file`, `edit_file`, `delete_file`, `move_file`) | 10 | Exploration / Q&A — locate sections, summarize structure, find issues, inspect compiled output. |
 
+### Benchmark agents
+
+Consumed by the benchmark's `agent` pipeline (`--pipeline agent --agent <name>`), one per OP2a reasoning technique — see [benchmark.md](./benchmark.md) for the technique matrix. All exclude `ask_question` (no user) and skills (would confound the comparison); `search_docs` appears only in the OP2b arms `bench-rag` (= bench-base + retrieval) and `bench-rag-refine` (= bench-refine + retrieval). Single-file variants exclude `create_file`/`delete_file`/`move_file`.
+
+All pin `temperature: 0` so the technique is the only factor varying between arms — see [benchmark.md](./benchmark.md#temperature-must-be-controlled).
+
+All six also share a uniform `maxSteps: 40`. That is deliberate: `maxSteps` is a
+budget, not a technique, so varying it across arms confounds the comparison. At
+the earlier per-agent caps (12–25) a quarter of `bench-selfcritique` runs were
+cut off mid-loop while `bench-base` never hit its cap — penalising the most
+step-hungry technique. Keep the cap uniform and high enough that no arm
+truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
+
+| Name | Technique | Extra tools |
+|---|---|---|
+| `bench-base` | none (baseline) | — |
+| `bench-cot` | plan-first CoT | — |
+| `bench-selfcritique` | self-critique loop | — |
+| `bench-react` | reason–act–observe | `compile_and_check` |
+| `bench-refine` | draft–compile–fix | `compile_and_check` |
+| `bench-multi` | multi-file decomposition | mutations + `compile_and_check` |
+
+### Planned agents (HTN research line, see [htn-llm-research.md](./htn-llm-research.md))
+
+An agent with `planner: '<mode>'` runs `planner/index.js` before the loop. `orders` and `htn` skip the agent loop entirely (`htn-agent` keeps it); they differ only in the execution strategy (`planner/strategies.js`). To benchmark one strategy against the other, switch the agent name; there is no code to change.
+
+| Product | Benchmark | `planner` | What runs |
+|---|---|---|---|
+| `scoped` | `bench-scoped` | `scoped` | agent loop with plan-scoped edit regions |
+| — | `bench-req` | `req` | agent loop + symbolic requirement checks when it stops |
+| `orders` | `bench-orders` | `orders` | 1 planner call (work orders) → 1 executor call → compile/check → targeted repair |
+| `htn` | `bench-htn` | `htn` | as `orders`, with the plan decomposed over `planner/domain/latex.hddl`: packages, bib entries, file ops, reference updates in code; symbolic repair first |
+| — | `bench-htn-agent` | `htn-agent` | the `htn` plan as a to-do list for the agent loop (`planner/agenda.js`): code runs file ops only; one objective per order (plus a preamble objective), each with its own regions and tools; `mark_done` runs the objective's checks; `request_scope` is answered in the background |
+
+The planned product agents share one base, and so do the planned benchmark agents (`PLANNED_PRODUCT`, `PLANNED_BENCH` in the registry). The base is what runs when the plan does not fit (fallback to the agent loop). A new strategy needs an entry in `STRATEGIES`, a mode in `PLANNER_MODES` and two registry entries.
+
 ## API
 
 ```js

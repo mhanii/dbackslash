@@ -1,0 +1,3 @@
+Mark the current objective of your to-do list as done, by its id (shown in the plan step, e.g. "w1" or "preamble").
+
+Call it only when the objective's work is complete. Its checks and a compile run first: if any fails, the objective stays open and you get the failures with evidence to fix. Once it is done, the plan step shows the next objective, with its own regions and tools.

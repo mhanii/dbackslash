@@ -104,9 +104,19 @@ async function getComment(req, res) {
 // DocumentManager.agentReplace.
 async function agentReplace(req, res) {
   const { project_id: projectId, doc_id: docId } = req.params
-  const { old_text: oldText, new_text: newText, user_id: userId } = req.body
-  if (!oldText || newText == null || !userId) {
-    return res.status(400).json({ error: 'old_text, new_text, user_id required' })
+  const {
+    old_text: oldText,
+    new_text: newText,
+    user_id: userId,
+    pos,
+  } = req.body
+  // An empty old_text is only meaningful as "fill this empty document",
+  // which must name pos 0; agentReplaceWithLock checks the doc is empty.
+  if (oldText == null || (oldText === '' && pos !== 0) || newText == null || !userId) {
+    return res.status(400).json({ error: 'old_text, new_text, user_id required (empty old_text only with pos 0)' })
+  }
+  if (pos != null && (!Number.isInteger(pos) || pos < 0)) {
+    return res.status(400).json({ error: 'pos must be a non-negative integer' })
   }
   if (oldText === newText) {
     return res.sendStatus(204)
@@ -116,7 +126,8 @@ async function agentReplace(req, res) {
     docId,
     oldText,
     newText,
-    userId
+    userId,
+    pos ?? undefined
   )
   if (result.status === 404) {
     logger.warn(
@@ -124,6 +135,9 @@ async function agentReplace(req, res) {
       'agent-replace: old_text not found'
     )
     return res.status(404).json({ error: result.error })
+  }
+  if (result.status === 409) {
+    return res.status(409).json({ error: result.error, code: result.code })
   }
   res.sendStatus(result.status)
 }

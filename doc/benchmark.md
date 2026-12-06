@@ -2,9 +2,12 @@
 
 Offline harness for measuring LLM performance on LaTeX-generation tasks. Located at `services/llm-agent/app/js/benchmark/`.
 
-Drives a chosen pipeline (currently `direct-llm`) over a chosen dataset (currently TeXpert) and emits per-task JSONL plus an aggregate summary.
+Drives a chosen pipeline (`direct-llm` or `agent`) over a chosen dataset (currently TeXpert) and emits per-task JSONL plus an aggregate summary.
 
-This is the OP1c baseline harness from the grant proposal. It is deliberately decoupled from the live agent service: a benchmark run does not touch MongoDB, Redis, document-updater, or the web auth stack — it talks to CLSI directly.
+Two pipelines with very different footprints:
+
+- **`direct-llm`** — the OP1c baseline. One LLM call → one file. Deliberately decoupled from the live agent service: does not touch MongoDB, Redis, document-updater, or the web auth stack — talks to CLSI directly.
+- **`agent`** — the OP2a technique harness. Drives the LIVE agent (`AgentManager` + real tools) against a fresh throwaway project per task, then extracts the resulting files for the same compile + judge evaluation. Requires the full dev stack running (web, document-updater, mongo, redis, clsi, docstore). The reasoning technique under test is a `bench-*` agent from `agents/registry.js`, selected with `--agent`.
 
 ## Scoring
 
@@ -57,6 +60,52 @@ docker compose ... exec llm-agent \
 
 Use `--no-judge` to skip LLM-as-judge (faster, but no quality score on passing rows).
 
+## The `agent` Pipeline (OP2a Reasoning Techniques)
+
+Runs each task through the live agent against a fresh throwaway project:
+
+1. `POST /internal/agent/create-project` (web) seeds a project with a minimal `\documentclass{article}` skeleton in `main.tex`, owned by the benchmark user.
+2. `GET /internal/project/:pid/agent/context` (web) returns the file tree with docIds.
+3. The run executes in-process (`createRun` + `await AgentManager.run(...)`) with `chatHistory: []` and a synthetic `conversationId` — same loop, same tools, same tracked-changes edit path as the product.
+4. Final files are read back from document-updater (raw doc text is the accept-all-changes view) and handed to the same compile + judge evaluators as `direct-llm`. Multi-file outputs are compiled as-is and flattened (`\input`/`\include` inlined) for the judge.
+
+Projects are **not** deleted afterwards — they double as a browsable trace (`bench-<agent>-<taskId>-<ts>` under the benchmark user).
+
+```bash
+docker compose ... exec llm-agent \
+  node /overleaf/services/llm-agent/app/js/benchmark/cli.mjs run \
+    --pipeline agent --agent bench-refine --dataset texpert \
+    --difficulty Hard \
+    --output app/js/benchmark/runs/hard-refine.jsonl
+```
+
+The project owner resolves from `--user-id`, then `BENCHMARK_USER_ID`, then the first user in Mongo. `--model` overrides the agent's model for both generation steps and the recorded step metadata, and `--temperature` overrides the agent's temperature.
+
+### Temperature must be controlled
+
+Every `bench-*` agent pins `temperature: 0` in the registry, and `direct-llm` should be run with `--temperature 0` when it is used as the comparison arm.
+
+This is not a tuning preference — it is what makes the comparison mean anything. With sampling left at the provider default, the *same* task on the *same* agent flips between pass and fail across identical runs, so a 2–3 task difference between two techniques over `n=40` is indistinguishable from noise. Measured on the Hard bucket, pinning temperature moved `direct-llm` from 82.5% to 92.5% compile pass on its own — larger than any technique effect we are trying to detect.
+
+The consequence for OP1c: the original 440-task baseline (98.0% overall, judge 9.17) was run at default sampling and is **not** a temperature-matched reference for OP2a. Use a `--temperature 0` baseline for any technique comparison.
+
+### Bench agents (the technique matrix)
+
+Defined in `services/llm-agent/app/js/agents/registry.js`; each is a prompt + tool subset. Single-file agents cannot create/delete/move files, forcing everything into `main.tex`.
+
+| Agent | Technique | Compiler feedback | Files |
+|---|---|---|---|
+| `bench-base` | none (tool-loop baseline) | no | single |
+| `bench-cot` | Chain-of-Thought (plan first) | no | single |
+| `bench-selfcritique` | Self-Refine (self-critique loop) | no | single |
+| `bench-react` | ReAct (reason–act–observe) | yes | single |
+| `bench-refine` | Reflexion-style (draft–compile–fix) | yes | single |
+| `bench-multi` | decomposition into `\input` parts | yes | multi |
+| `bench-rag` | RAG (OP2b): `search_docs` manual lookup before drafting | no | single |
+| `bench-rag-refine` | RAG + Reflexion-style: lookup, draft–compile–fix, lookup on command errors | yes | single |
+
+Comparing `bench-*` rows against each other isolates the prompting technique (same tools within each feedback group); comparing against `direct-llm` measures the whole agentic apparatus. Compile-iteration counts are derivable from each row's `steps[].metadata.toolCalls`.
+
 ## Output Shape
 
 Each row in the JSONL:
@@ -82,6 +131,16 @@ Each row in the JSONL:
 ```
 
 A sibling `<output>.summary.json` aggregates compile pass-rate, mean errors, mean tokens, mean latency, and (when judge is enabled) `judgeMeanScore` (over all rows including `-1` for compile fails) and `judgeMeanScoreOnPass` (mean over compile-passes only) per difficulty bucket.
+
+## Cost-Normalised Analysis
+
+`scripts/reward-analysis.mjs` compares the OP2a technique arms on one axis. It reads `runs/{hard,avg}-<arm>.jsonl`, prices each task from its token counts via `cost/priceTable.js`, and reports per arm: mean residual errors, cost per task, `reward = −errors − λ·cost`, whether the arm is on the (cost, errors) Pareto frontier, and the break-even price per avoided error against `direct-llm`. It also writes a two-panel SVG scatter. Runs on the host with no stack:
+
+```shell
+node app/js/benchmark/scripts/reward-analysis.mjs [--lambda 100] [--runs-dir <dir>] [--svg <path>]
+```
+
+It refuses to score a bucket containing `pipeline-error` or `harness-error` rows. Results and interpretation: `doc/op2a-results.md` §4.1.
 
 ## Adding a New Pipeline
 

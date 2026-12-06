@@ -1,0 +1,133 @@
+; LaTeX project editing domain (doc/htn-llm-research.md, phase D).
+;
+; Total-order HDDL. The planner LLM never writes HDDL (LLM-written HDDL is
+; rarely valid: L2HP, arXiv 2511.18165): it emits a task network over the
+; compound tasks below, each edit carrying its work order (intent +
+; contract). planner/htn.js decomposes the network with these methods,
+; evaluating preconditions against the live project (planner/htn.js
+; PREDICATES). A task with no applicable method is a planning error that is
+; returned to the planner with the failed preconditions.
+;
+; Primitive actions:
+;   generative     write-region, write-new-file    (one executor LLM call)
+;   deterministic  everything else                 (code, no LLM)
+
+(define (domain latex-edit)
+  (:requirements :hierarchy :negative-preconditions :typing)
+  (:types file region package key option - object)
+
+  (:predicates
+    (file-exists ?f - object)       ; ?f a path, or a region whose file exists
+    (referenced ?f - file)          ; \input/\include/\includegraphics/\bibliography... names ?f
+    (package-loaded ?p - package)   ; by the root file or its class
+    (bib-has ?k - key)              ; \bibitem{?k} or @type{?k, in the project
+    (entry-given ?k - key)          ; the plan supplies the entry text for ?k
+    (bib-target ?k - key)           ; a place for ?k's entry kind exists (thebibliography for \bibitem, a .bib file for BibTeX)
+    (class-option ?o - option))     ; the root \documentclass passes option ?o
+
+  (:task edit        :parameters (?r - region))
+  (:task new-file    :parameters (?r - region))
+  (:task remove-file :parameters (?f - file))
+  (:task rename-file :parameters (?f - file ?g - file))
+  (:task use-package :parameters (?p - package))
+  (:task cite        :parameters (?k - key ?r - region))
+  (:task use-class-option :parameters (?o - option))
+
+  ; An edit writes its region, then makes sure every package the new text
+  ; needs is loaded (and moves any \usepackage it wrote to the preamble).
+  (:method m-edit
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (file-exists ?r)
+    :ordered-subtasks (and (t1 (write-region ?r)) (t2 (ensure-dependencies ?r))))
+
+  (:method m-new-file
+    :parameters (?r - region)
+    :task (new-file ?r)
+    :precondition (not (file-exists ?r))
+    :ordered-subtasks (and (t1 (write-new-file ?r)) (t2 (ensure-dependencies ?r))))
+
+  (:method m-new-file-exists
+    :parameters (?r - region)
+    :task (new-file ?r)
+    :precondition (file-exists ?r)
+    :ordered-subtasks (and (t1 (write-region ?r)) (t2 (ensure-dependencies ?r))))
+
+  ; Removing a file that is still referenced would break the build: no
+  ; method applies, the planner is told where it is referenced.
+  (:method m-remove
+    :parameters (?f - file)
+    :task (remove-file ?f)
+    :precondition (and (file-exists ?f) (not (referenced ?f)))
+    :ordered-subtasks (and (t1 (delete-file ?f))))
+
+  (:method m-remove-absent
+    :parameters (?f - file)
+    :task (remove-file ?f)
+    :precondition (not (file-exists ?f))
+    :ordered-subtasks (and))
+
+  ; Renaming rewrites every reference to the old name.
+  (:method m-rename
+    :parameters (?f - file ?g - file)
+    :task (rename-file ?f ?g)
+    :precondition (and (file-exists ?f) (not (file-exists ?g)))
+    :ordered-subtasks (and (t1 (move-file ?f ?g)) (t2 (update-references ?f ?g))))
+
+  (:method m-use-loaded
+    :parameters (?p - package)
+    :task (use-package ?p)
+    :precondition (package-loaded ?p)
+    :ordered-subtasks (and))
+
+  (:method m-use-load
+    :parameters (?p - package)
+    :task (use-package ?p)
+    :precondition (not (package-loaded ?p))
+    :ordered-subtasks (and (t1 (insert-package ?p))))
+
+  ; Document features (planner/features.js) need class options too, e.g.
+  ; twoside for different odd/even headers.
+  (:method m-option-set
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (class-option ?o)
+    :ordered-subtasks (and))
+
+  (:method m-option-add
+    :parameters (?o - option)
+    :task (use-class-option ?o)
+    :precondition (not (class-option ?o))
+    :ordered-subtasks (and (t1 (insert-class-option ?o))))
+
+  (:method m-cite-known
+    :parameters (?k - key ?r - region)
+    :task (cite ?k ?r)
+    :precondition (bib-has ?k)
+    :ordered-subtasks (and (t1 (edit ?r))))
+
+  (:method m-cite-new
+    :parameters (?k - key ?r - region)
+    :task (cite ?k ?r)
+    :precondition (and (not (bib-has ?k)) (entry-given ?k) (bib-target ?k))
+    :ordered-subtasks (and (t1 (insert-bib-entry ?k)) (t2 (edit ?r))))
+
+  ; no bibliography for this entry kind yet: create one holding the entry
+  (:method m-cite-new-bibliography
+    :parameters (?k - key ?r - region)
+    :task (cite ?k ?r)
+    :precondition (and (not (bib-has ?k)) (entry-given ?k) (not (bib-target ?k)))
+    :ordered-subtasks (and (t1 (create-bibliography ?k)) (t2 (edit ?r))))
+
+  (:action write-region        :parameters (?r - region))
+  (:action write-new-file      :parameters (?r - region) :effect (file-exists ?r))
+  (:action ensure-dependencies :parameters (?r - region))
+  (:action delete-file         :parameters (?f - file) :effect (not (file-exists ?f)))
+  (:action move-file           :parameters (?f - file ?g - file)
+                               :effect (and (not (file-exists ?f)) (file-exists ?g)))
+  (:action update-references   :parameters (?f - file ?g - file))
+  (:action insert-package      :parameters (?p - package) :effect (package-loaded ?p))
+  (:action insert-class-option :parameters (?o - option) :effect (class-option ?o))
+  (:action insert-bib-entry    :parameters (?k - key) :effect (bib-has ?k))
+  (:action create-bibliography :parameters (?k - key) :effect (and (bib-target ?k) (bib-has ?k)))
+)

@@ -53,6 +53,8 @@ export function summarise(rows, config) {
   let totalCompilePass = 0
   let totalDurationMs = 0
   let judgeScoreSumAll = 0
+  let judgeScoreCountAll = 0
+  let judgeFailures = 0
   let judgeScoreSumOnPass = 0
   let judgeScoreCountOnPass = 0
   let judgeAnyPresent = false
@@ -70,8 +72,11 @@ export function summarise(rows, config) {
     b.inputTokensTotal += r.tokens?.input ?? 0
     b.outputTokensTotal += r.tokens?.output ?? 0
     totalDurationMs += r.latencyMs ?? 0
+    // a judged run (even one whose every judge call failed) reports judge totals
+    if (r.judge) judgeAnyPresent = true
+    if (r.judge?.judgeFailed) judgeFailures++
     if (r.judge && typeof r.judge.score === 'number') {
-      judgeAnyPresent = true
+      judgeScoreCountAll++
       b.judgeAll.sum += r.judge.score
       b.judgeAll.n++
       judgeScoreSumAll += r.judge.score
@@ -104,7 +109,9 @@ export function summarise(rows, config) {
     totalDurationMs,
   }
   if (judgeAnyPresent) {
-    totals.judgeMeanScore = rows.length ? judgeScoreSumAll / rows.length : null
+    // rows the judge failed on (judgeFailed, score null) are not scores
+    totals.judgeMeanScore = judgeScoreCountAll ? judgeScoreSumAll / judgeScoreCountAll : null
+    totals.judgeFailures = judgeFailures
     totals.judgeMeanScoreOnPass = judgeScoreCountOnPass
       ? judgeScoreSumOnPass / judgeScoreCountOnPass
       : null

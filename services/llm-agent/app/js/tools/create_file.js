@@ -1,5 +1,6 @@
 // @ts-check
 import { webUrl, basicAuth } from './utils.js'
+import { scopeAfterFileOp } from './scope.js'
 
 /**
  * Create a new file in the project at the given path.
@@ -29,5 +30,6 @@ export async function createFile({ path, content }, ctx) {
   if (ctx.context?.files && !ctx.context.files.some(f => f.path === created.path)) {
     ctx.context.files.push({ path: created.path, docId: created.docId })
   }
+  scopeAfterFileOp(ctx.scope, { op: 'create', path: created.path, content: content ?? '' })
   return created
 }

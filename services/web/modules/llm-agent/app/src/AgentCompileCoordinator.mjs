@@ -25,6 +25,21 @@ function resultKey(projectId) {
   return `agent:compile:result:${projectId}`
 }
 
+// Set after a failed compile. latexmk keeps state from a failed run and the
+// next incremental build can report "Nothing to do" with no log, so every
+// error goes unseen; the next compile starts from clean aux files instead.
+// The build directory a compile uses: shared when per-user compiles are
+// disabled (CompileManager then compiles without a user id).
+function buildUserId(userId) {
+  return Settings.disablePerUserCompiles ? undefined : userId
+}
+
+function dirtyKey(projectId, userId) {
+  return `agent:compile:dirty:${projectId}:${buildUserId(userId) ?? 'shared'}`
+}
+
+const DIRTY_TTL_MS = 24 * 60 * 60 * 1000
+
 function newLockToken() {
   return crypto.randomBytes(16).toString('hex')
 }
@@ -110,6 +125,40 @@ function toCompileResponsePayload(result) {
   }
 }
 
+// Neither helper throws: a Redis or CLSI hiccup must not fail the compile.
+async function cleanIfDirty(projectId, userId) {
+  try {
+    const clsiServerId = await rclient.get(dirtyKey(projectId, userId))
+    if (clsiServerId == null) return
+    await CompileManager.promises.deleteAuxFiles(
+      projectId,
+      buildUserId(userId),
+      clsiServerId || undefined
+    )
+    await rclient.del(dirtyKey(projectId, userId))
+  } catch (err) {
+    // the compile still runs, incrementally; the flag stays for the next one
+    logger.warn({ err, projectId }, 'agent compile: clearing aux files failed')
+  }
+}
+
+async function markDirty(projectId, userId, result) {
+  try {
+    if (result.status === 'failure' || result.hasErrors) {
+      await rclient.set(
+        dirtyKey(projectId, userId),
+        result.clsiServerId ?? '',
+        'PX',
+        DIRTY_TTL_MS
+      )
+    } else if (result.status === 'success') {
+      await rclient.del(dirtyKey(projectId, userId))
+    }
+  } catch (err) {
+    logger.warn({ err, projectId }, 'agent compile: marking build state failed')
+  }
+}
+
 async function compile(projectId, userId, options = {}) {
   const token = newLockToken()
 
@@ -117,7 +166,9 @@ async function compile(projectId, userId, options = {}) {
     let result
     try {
       try {
+        await cleanIfDirty(projectId, userId)
         result = await runCompileWithRetries(projectId, userId, options)
+        await markDirty(projectId, userId, result)
       } catch (err) {
         // Surface as a structured result so waiters don't poll for the full
         // WAITER_TIMEOUT_MS before erroring. Re-thrown to the lock holder.
@@ -143,4 +194,14 @@ async function compile(projectId, userId, options = {}) {
   return await waitForResult(projectId)
 }
 
-export default { compile }
+// A build that produced a PDF can still report errors, and leave the same
+// stale latexmk state as a failed one: the caller parses the logs and marks it.
+async function markErrors(projectId, userId, clsiServerId) {
+  await markDirty(projectId, userId, {
+    status: 'success',
+    hasErrors: true,
+    clsiServerId,
+  })
+}
+
+export default { compile, markErrors }

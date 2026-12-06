@@ -12,6 +12,22 @@ function fakeResponse(status, body, { isText } = {}) {
   }
 }
 
+async function goodCompileResponse(url, opts) {
+  if (opts && opts.method === 'POST') {
+    return fakeResponse(200, {
+      compile: {
+        status: 'success',
+        outputFiles: [
+          { path: 'output.pdf', size: 12345, url: 'http://clsi/x/output.pdf', type: 'pdf' },
+          { path: 'output.log', size: 200, url: 'http://clsi/x/output.log', type: 'log' },
+        ],
+        stats: { 'latex-runs': 1 },
+      },
+    })
+  }
+  return fakeResponse(200, 'Transcript written on output.log.')
+}
+
 describe('CompileEvaluator', function () {
   it('returns compileSuccess=true and zero errors on a good compile', async function () {
     const fetchImpl = async (url, opts) => {
@@ -77,9 +93,12 @@ describe('CompileEvaluator', function () {
     expect(result.errors[0]).to.include('Undefined control sequence')
   })
 
-  it('returns harness-error on network failure', async function () {
-    const fetchImpl = async () => { throw new Error('ECONNREFUSED') }
-    const evalr = new CompileEvaluator({ clsiUrl: 'http://clsi:3013', fetch: fetchImpl })
+  it('returns harness-error on network failure once retries are exhausted', async function () {
+    let attempts = 0
+    const fetchImpl = async () => { attempts++; throw new Error('ECONNREFUSED') }
+    const evalr = new CompileEvaluator({
+      clsiUrl: 'http://clsi:3013', fetch: fetchImpl, retryDelayMs: 0,
+    })
     const result = await evalr.evaluate({
       files: [{ path: 'main.tex', content: 'x' }],
       entrypoint: 'main.tex',
@@ -88,6 +107,29 @@ describe('CompileEvaluator', function () {
     expect(result.compileSuccess).to.be.false
     expect(result.compileStatus).to.equal('harness-error')
     expect(result.harnessError).to.include('ECONNREFUSED')
+    expect(attempts).to.equal(3)
+  })
+
+  it('retries a transient transport failure and scores the eventual compile', async function () {
+    // A dropped connection to CLSI must not be recorded as a model failure —
+    // it silently depresses the arm's pass rate and breaks factor isolation.
+    let attempts = 0
+    const fetchImpl = async (url, opts) => {
+      attempts++
+      if (attempts === 1) throw new Error('fetch failed')
+      return goodCompileResponse(url, opts)
+    }
+    const evalr = new CompileEvaluator({
+      clsiUrl: 'http://clsi:3013', fetch: fetchImpl, retryDelayMs: 0,
+    })
+    const result = await evalr.evaluate({
+      files: [{ path: 'main.tex', content: 'x' }],
+      entrypoint: 'main.tex',
+      taskId: 't', runId: 'r',
+    })
+    expect(attempts).to.be.greaterThan(1)
+    expect(result.compileStatus).to.not.equal('harness-error')
+    expect(result.compileSuccess).to.be.true
   })
 
   it('returns harness-error on CLSI 5xx', async function () {

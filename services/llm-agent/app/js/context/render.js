@@ -60,6 +60,7 @@ async function renderSingle(item, ctx) {
       }
 
     case 'user_message':
+    case 'plan_step':
       return { role: 'user', content: String(item.content ?? '') }
 
     case 'assistant_message':

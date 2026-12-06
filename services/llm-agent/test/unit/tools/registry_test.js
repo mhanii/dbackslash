@@ -21,6 +21,11 @@ const EXPECTED_TOOLS = [
   'read_skill',
   'grep',
   'ask_question',
+  'search_docs',
+  'pdf_facts',
+  'list_anchors',
+  'request_scope',
+  'mark_done',
 ]
 
 describe('tools/registry', function () {
@@ -59,6 +64,8 @@ describe('tools/registry', function () {
       expect(TOOL_REGISTRY.read_skill.inputSchema.safeParse({}).success).to.be.false
       expect(TOOL_REGISTRY.grep.inputSchema.safeParse({}).success).to.be.false
       expect(TOOL_REGISTRY.ask_question.inputSchema.safeParse({}).success).to.be.false
+      expect(TOOL_REGISTRY.search_docs.inputSchema.safeParse({}).success).to.be.false
+      expect(TOOL_REGISTRY.search_docs.inputSchema.safeParse({ query: 'x' }).success).to.be.true
     })
   })
 
