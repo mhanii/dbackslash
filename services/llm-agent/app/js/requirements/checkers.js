@@ -1,7 +1,7 @@
 // @ts-check
 
 import { listAnchors, maskComments, resolveAnchor } from '../latex/structure.js'
-import { analyzePdf } from '../pdf/facts.js'
+import { analyzePdf, UNDEFINED_REF } from '../pdf/facts.js'
 import { packageAvailable } from '../planner/latexOps.js'
 
 /**
@@ -290,7 +290,7 @@ export const CHECKERS = {
     // only reference/citation warnings ("Font shape ... undefined" is not
     // one) that name what is missing: biblatex on the BibTeX backend (ieee)
     // makes LaTeX print "There were undefined references" when all resolve
-    const undef = (c.warnings ?? []).filter(w => /(Reference|Citation) [`'][^']*' (on page \d+ )?undefined/i.test(w.message ?? ''))
+    const undef = (c.warnings ?? []).filter(w => UNDEFINED_REF.test(w.message ?? ''))
     return { pass: undef.length === 0, evidence: undef.length ? undef.slice(0, 3).map(w => w.message).join(' | ') : 'all references and citations resolved' }
   },
 

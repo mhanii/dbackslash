@@ -46,6 +46,7 @@ describe('requirements/checkers', function () {
     expect(await run([summary])).to.equal(true)
     expect(await run([{ message: "Citation 'zzz' on page 1 undefined on input line 1." }, summary])).to.equal(false)
     expect(await run([{ message: "Reference `fig:a' on page 1 undefined on input line 23." }])).to.equal(false)
+    for (const page of ['iv', 'A-1', 'B 2']) expect(await run([{ message: `Reference \`fig:a' on page ${page} undefined on input line 23.` }, summary])).to.equal(false)
   })
 
   it('counts tabular columns and rows', function () {

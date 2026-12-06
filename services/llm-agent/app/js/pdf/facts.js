@@ -66,6 +66,9 @@ function toLines(spans) {
  */
 export const overfull = msg => Number(/Overfull \\[hv]box \(([\d.]+)pt too (?:wide|high)\)/.exec(msg ?? '')?.[1] ?? 0)
 
+/** A reference or citation LaTeX names as missing; the page may be "iv" or "A-1". */
+export const UNDEFINED_REF = /(Reference|Citation) [`'][^']*' (on page .*?)?undefined/i
+
 /** Source lines an overfull report names: "at lines 10--12", "at line 45". */
 export const reportLines = msg => {
   const m = /at lines? (\d+)(?:--(\d+))?/.exec(msg ?? '')
@@ -205,7 +208,7 @@ export function analyzePdf(pdf, log = {}, files = {}) {
     const msg = e.message ?? ''
     if (/File [`'][^']+' not found|cannot find image|Missing file/i.test(msg)) {
       issues.push({ type: 'missing_file', page: null, detail: msg.split('\n')[0] })
-    } else if (/(Reference|Citation) [`'][^']*' (on page \d+ )?undefined/i.test(msg)) {
+    } else if (UNDEFINED_REF.test(msg)) {
       issues.push({ type: 'undefined_reference', page: null, detail: msg.split('\n')[0] })
     }
   }
