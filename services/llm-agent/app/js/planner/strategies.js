@@ -15,6 +15,10 @@ import { featuresPrompt } from './features.js'
  *           removals run literally, renames also update references. Failed
  *           builds get the symbolic repair (packages the errors name,
  *           \usepackage after \begin{document}, option clashes).
+ *   hybrid  orders' planning (the planner names every implied region,
+ *           the preamble included) with htn's dependency fallback: after
+ *           each write, code loads any package the new text needs that no
+ *           order loaded. No task network, no feature domain.
  *   htn     work orders inside an HTN task network over
  *           planner/domain/latex.hddl: preconditions on the live project,
  *           deterministic primitives (packages, bibliography entries,
@@ -112,6 +116,27 @@ Every order is written by the executor; no other tasks exist.`,
     // orders carry typed document features (planner/features.js)
     features: true,
   },
+}
+
+// hybrid: orders, plus an ensure-dependencies after every write (see the top)
+STRATEGIES.hybrid = {
+  ...STRATEGIES.orders,
+  name: 'hybrid',
+  prompt: {
+    ...STRATEGIES.orders.prompt,
+    code: 'file renames (with their references) and removals, any package the new text needs that no order loads (a fallback: name the preamble yourself), packages a failed compile reports missing, compiling and checking',
+  },
+  expand: input => {
+    const out = STRATEGIES.orders.expand(input)
+    if (!out.ok) return out
+    return {
+      ok: true,
+      primitives: out.primitives.flatMap(p =>
+        p.name === 'write-region' || p.name === 'write-new-file' ? [p, { name: 'ensure-dependencies', args: [p.args[0]], via: [] }] : [p]
+      ),
+    }
+  },
+  proactiveDeps: true,
 }
 
 // The domain-size experiment (doc/htn-llm-research.md): htn with a larger

@@ -19,6 +19,7 @@ describe('agents/registry', function () {
         'bench-htn-20',
         'bench-htn-50',
         'bench-htn-agent',
+        'bench-hybrid',
         'bench-multi',
         'bench-orders',
         'bench-rag',

@@ -32,6 +32,8 @@ export const PLANNER_MODES = {
   req: { scope: false, requirements: true },
   orders: { scope: true, requirements: true, strategy: STRATEGIES.orders },
   htn: { scope: true, requirements: true, strategy: STRATEGIES.htn },
+  // orders' planning with htn's dependency fallback (planner/strategies.js)
+  hybrid: { scope: true, requirements: true, strategy: STRATEGIES.hybrid },
   // the htn plan worked through by the agent loop (planner/agenda.js)
   'htn-agent': { scope: true, requirements: true, strategy: STRATEGIES.htn, agenda: true },
   // htn with a 20/50/100-feature domain (planner/featureCatalog.js)
