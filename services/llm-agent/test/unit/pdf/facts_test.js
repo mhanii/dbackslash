@@ -136,4 +136,15 @@ describe('pdf/facts on real builds (SyncTeX)', function () {
     expect(f.floats).to.deep.equal([{ float: 'tab:x', page: 1, firstRefPage: 1 }])
     expect(f.issues).to.deep.equal([])
   })
+
+  it('reports content TeX placed past the text block without an overfull report (real build)', function () {
+    // F094789B: three 0.3\textwidth minipages with 1cm gaps in \makebox[\linewidth]: TeX logs nothing
+    const { tex, pdf: built } = JSON.parse(fs.readFileSync(new URL('./fixtures/makebox-overflow.json', import.meta.url), 'utf8'))
+    const f = analyzePdf(built, {}, { 'main.tex': tex })
+    // the images inside, at their unscaled size in the box tree (scaling is a PDF transformation), say nothing
+    expect(f.issues.filter(i => i.type === 'overflow').map(i => i.detail)).to.deep.equal([
+      'content from main.tex:46 reaches 11.2pt past the text block into the right margin on page 1',
+    ])
+  })
 })
+

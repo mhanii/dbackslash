@@ -11,8 +11,10 @@ import { sourceStructure } from './source.js'
  *   - the compile log: what TeX itself reports (overfull boxes, missing
  *     files, undefined references);
  *   - SyncTeX (in pdf-text) + the source: which page each heading, float,
- *     reference and overfull box landed on, and which typeset rows a page
- *     holds. A SyncTeX row is a line box TeX stacked in a vertical list; all
+ *     reference and overfull box landed on, which typeset rows a page
+ *     holds, and boxes TeX placed past the text block's edges without an
+ *     overfull report (\makebox, \resizebox: "overflow"; content inside
+ *     zero-width boxes, scaled or rotated, is not measured). A SyncTeX row is a line box TeX stacked in a vertical list; all
  *     rows of a paragraph link to the same source line.
  * A page-level issue is reported only when it provably holds: if a source
  * line spans pages and the answer depends on where in it a construct sits,
@@ -107,7 +109,21 @@ export function analyzePdf(pdf, log = {}, files = {}) {
   }
 
   // ── SyncTeX + source ──
-  const sync = decodeSynctex(pdf.synctex)
+  /** @type {import('./synctex.js').Protrusion[]} */
+  const protrusions = []
+  const sync = decodeSynctex(pdf.synctex, protrusions)
+  // Boxes TeX placed past the text block's edges without an overfull
+  // report (\makebox, \resizebox, ...): one issue per source line and page,
+  // the widest. Only boxes of the document's own files.
+  const widest = new Map()
+  for (const p of protrusions) {
+    if (!p.file) continue
+    const k = `${p.page}:${p.file}:${p.line}`
+    if (!widest.has(k) || widest.get(k).by < p.by) widest.set(k, p)
+  }
+  for (const p of widest.values()) {
+    issues.push({ type: 'overflow', page: p.page, detail: `content from ${p.file}:${p.line} reaches ${(p.by / 65536).toFixed(1)}pt past the text block into the ${p.side} margin on page ${p.page}` })
+  }
   const src = sourceStructure(files)
   const exactPages = !!sync && !!src.root
   /** @type {Record<number, string[]>} heading titles per page */

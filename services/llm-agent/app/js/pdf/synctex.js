@@ -21,7 +21,13 @@ import zlib from 'node:zlib'
  *            empty \mbox (zero height) is no ink.
  *
  * @typedef {{page: number, file: string|null, line: number, v: number, inBlock: boolean, row: boolean, ink: boolean}} SyncRecord
+ * @typedef {{page: number, file: string|null, line: number, side: 'left'|'right', by: number}} Protrusion
+ *   a box in the text block reaching past its left or right edge (\textwidth), by `by` sp
  */
+
+// TeX's own allowance before it calls a box overfull (\hfuzz, 0.1pt)
+const HFUZZ = 6554
+
 
 /** Project-relative path of a CLSI compile-dir input, or null. */
 const projectPath = abs => /\/compiles\/[^/]+\/(?:\.\/)?(.+)$/.exec(abs)?.[1] ?? null
@@ -30,15 +36,16 @@ const RECORD_RE = /^([[(hvxkg$r])(\d+),(\d+):(-?\d+),(-?\d+)(?::(-?\d+),(-?\d+),
 
 /**
  * @param {string} text  decompressed SyncTeX file
+ * @param {Protrusion[]} [protrusions]  filled with the boxes that reach past the text block
  * @returns {SyncRecord[]}
  */
-export function parseSynctex(text) {
+export function parseSynctex(text, protrusions = []) {
   /** @type {Record<string, string|null>} */
   const inputs = {}
   /** @type {SyncRecord[]} */
   const out = []
   /**
-   * @typedef {{kind: string, file: string|null, line: number, v: number, w: number, hd: number, parent: Node|null, children: Node[]}} Node
+   * @typedef {{kind: string, file: string|null, line: number, h: number, v: number, w: number, hd: number, parent: Node|null, children: Node[]}} Node
    * @type {Node[]} records of the current page, in order
    */
   let nodes = []
@@ -68,6 +75,10 @@ export function parseSynctex(text) {
     // a column: a vertical box in a horizontal box directly in the block
     const isColumn = n => n.kind === '[' && n.parent?.kind === '(' && n.parent.parent === block
     const isRow = n => n.kind === '(' && (n.parent === block || (n.parent != null && isColumn(n.parent)))
+    const inZeroWidth = n => {
+      for (let p = n.parent; p && p !== block; p = p.parent) if (p.w === 0) return true
+      return false
+    }
     /** containers of rows (the two-column wrapper, the columns) are not ink */
     const holdsRows = n => n.children.some(c => isRow(c) || holdsRows(c))
     for (const n of nodes) {
@@ -79,6 +90,20 @@ export function parseSynctex(text) {
         !row &&
         (n.kind === 'x' || n.kind === '$' || (n.kind === 'r' && extent) || ('([hv'.includes(n.kind) && extent && !holdsRows(n)))
       out.push({ page, file: n.file, line: n.line, v: n.v, inBlock, row, ink })
+      // a box with extent in the text block (a picture, a minipage, a
+      // table) that TeX placed beyond its edges, e.g. inside \makebox or
+      // \resizebox, which TeX does not report as overfull
+      // Not inside a zero-width box: graphicx scales and rotates by a PDF
+      // transformation inside one (the box tree keeps the unscaled size),
+      // and \rlap, \llap and margin notes put their content there on
+      // purpose. The geometry there is not the page's, so nothing is said.
+      if (block && inBlock && '(['.includes(n.kind) && n.w > 0 && n.hd > 0 && !inZeroWidth(n)) {
+        const left = block.h - n.h
+        const right = n.h + n.w - (block.h + block.w)
+        if (left > HFUZZ || right > HFUZZ) {
+          protrusions.push({ page, file: n.file, line: n.line, side: left > right ? 'left' : 'right', by: Math.max(left, right) })
+        }
+      }
     }
     nodes = []
     stack.length = 0
@@ -113,6 +138,7 @@ export function parseSynctex(text) {
       kind: c,
       file: inputs[m[2]] ?? null,
       line: Number(m[3]),
+      h: Number(m[4]),
       v: Number(m[5]),
       w: Number(m[6] ?? 0),
       hd: Number(m[7] ?? 0) + Number(m[8] ?? 0),
@@ -128,12 +154,13 @@ export function parseSynctex(text) {
 
 /**
  * @param {string|null|undefined} base64  gzipped SyncTeX, as CLSI pdf-text returns it
+ * @param {Protrusion[]} [protrusions]  filled with the boxes that reach past the text block
  * @returns {SyncRecord[]|null}
  */
-export function decodeSynctex(base64) {
+export function decodeSynctex(base64, protrusions) {
   if (!base64) return null
   try {
-    return parseSynctex(zlib.gunzipSync(Buffer.from(base64, 'base64')).toString('utf8'))
+    return parseSynctex(zlib.gunzipSync(Buffer.from(base64, 'base64')).toString('utf8'), protrusions)
   } catch {
     return null
   }
