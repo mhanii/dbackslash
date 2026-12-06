@@ -270,15 +270,25 @@ export const FEATURES = {
 // the domain-size experiment: core (the 8 above) and the larger vocabularies
 // of planner/featureCatalog.js, each including the smaller ones
 const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf })
-const TIERS = ['core', 'essential', 'extended', 'full']
+const TIERS = ['core', 'essential', 'extended', 'large', 'full']
 const ALL = { ...FEATURES, ...EXTRA }
 
+// top: core + the 32 features the planner used most per run they were
+// offered in (htn-20, htn-50, htn-100 on TeXpert Hard), from any tier
+const TOP = [
+  'sections', 'table-detail', 'cross-references', 'caption-format', 'tikz-diagram', 'appendix', 'bibliography', 'heading-format',
+  'page-breaks', 'footnotes', 'float-placement', 'table-width', 'document-class', 'font-size', 'page-numbering', 'hyperref-setup',
+  'conditional', 'page-layout', 'table-rules', 'theorem', 'urls', 'custom-colors', 'macros', 'plot',
+  'columns', 'equation-numbering', 'bibliography-filter', 'page-background', 'per-page-counters', 'spanning-float', 'text-decoration', 'title-page',
+]
+
 /**
- * The vocabulary of a domain tier.
+ * The vocabulary of a domain tier, or of the top pick.
  * @param {string} [tier]
  * @returns {Record<string, FeatureDef>}
  */
 export function featuresOf(tier = 'core') {
+  if (tier === 'top') return { ...FEATURES, ...Object.fromEntries(TOP.map(k => [k, EXTRA[k]])) }
   const max = TIERS.indexOf(tier)
   if (max < 0) throw new Error(`unknown feature tier ${tier}`)
   return { ...FEATURES, ...Object.fromEntries(Object.entries(EXTRA).filter(([, d]) => TIERS.indexOf(d.tier ?? 'full') <= max)) }
