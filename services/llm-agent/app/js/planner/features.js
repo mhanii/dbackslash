@@ -22,8 +22,10 @@
  * @typedef {{item: string|Check, construct: string, inCells?: boolean}} Need
  *   a hint or check that requires a LaTeX construct (latex/placement.js
  *   CONSTRUCTS); inCells: it is about the content of table cells
+ * derive's second argument: all the order's features, for slots whose
+ * constructs paint over each other (scripts/feature-pairs.mjs renders them)
  * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[], needs: Need[]}} Derived
- * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived, owns?: (check: any, f: Record<string, any>) => boolean, tier?: string}} FeatureDef
+ * @typedef {{slots: string, derive: (f: Record<string, any>, order?: Record<string, any>[]) => Derived, owns?: (check: any, f: Record<string, any>) => boolean, tier?: string}} FeatureDef
  */
 
 import { extraFeatures } from './featureCatalog.js'
@@ -58,6 +60,22 @@ function captioned(f, d) {
   if (label) d.region.push({ text: `has \\label{${label}}`, kind: 'source_contains', params: { text: `\\label{${label}}` } })
 }
 
+/**
+ * Row and column colours on the same table: \rowcolors paints over
+ * \columncolor, so together they need one construct. With several tables in
+ * the order the slots may be about different ones: then each keeps its own.
+ * @param {Record<string, any>[]} order
+ */
+const crossColored = order => order.filter(f => f.kind === 'table').length === 1 && order.some(f => f.kind === 'table' && yes(f.rowColors)) && order.some(f => yes(f.columnColors))
+
+/**
+ * A table header that differs on odd and even pages. longtable typesets its
+ * header once, so \ifodd\value{page} in it prints the same text everywhere:
+ * this keeps a second header and picks one as each page starts. Safe to
+ * repeat: every table that needs it gets the same hint.
+ */
+export const EVEN_HEAD = String.raw`\makeatletter \ifdefined\LTevenhead\else \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \fi \makeatother`
+
 /** table-detail cellContents → the feature kind of that content */
 const CELL_CONTENT = { figures: 'figure', lists: 'list', math: 'math' }
 
@@ -70,26 +88,41 @@ export const FEATURES = {
     // what is counted; a free-form planner check on them can contradict it
     owns: (c, f) => c.kind === 'table_dims' && (int(f.rows) != null || int(f.cols) != null),
     slots:
-      'rows (the total number of rows, the header row included: "10 rows, the first one a header" is 10, "a header and 10 data rows" is 11), cols, multipage (spans pages), repeatHeader, rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true only when the request asks the document itself to calculate a value, as in "a row that calculates the average"; not for a total that is only shown), valueColors (true when a cell colour depends on its value), caption (true), label',
-    derive(f) {
+      'rows (the total number of rows, the header row included: "10 rows, the first one a header" is 10, "a header and 10 data rows" is 11), cols, multipage (spans pages), repeatHeader, oddEvenHeader (true when the repeated header of the table itself differs on odd and even pages; a page header that differs is page-style), rowColors (alternating), mergedCells, verticalRules (true/false), horizontalRules ("none"|"all"|"booktabs"), computed (true only when the request asks the document itself to calculate a value, as in "a row that calculates the average"; not for a total that is only shown), valueColors (true when a cell colour depends on its value), caption (true), label',
+    derive(f, order = []) {
       const d = empty()
       const rows = int(f.rows)
       const cols = int(f.cols)
       if (rows || cols) d.region.push({ text: `a ${rows ?? '?'}×${cols ?? '?'} table`, kind: 'table_dims', params: { ...(rows ? { rows, exact: true } : {}), ...(cols ? { cols } : {}), any: true } })
-      if (yes(f.multipage)) {
+      if (yes(f.multipage) || yes(f.oddEvenHeader)) {
         d.packages.push(['longtable', ''])
         need(d, 'hints', 'a multipage table is a longtable (never inside a table float); its caption goes in the longtable, its header before \\endfirsthead and \\endhead', 'longtable')
         d.region.push(has('a page-breaking table', String.raw`\\begin\{(?:longtable|xltabular|supertabular|longtblr)\}`))
-        if (yes(f.repeatHeader)) d.region.push(has('the header repeats on every page', String.raw`\\endhead`))
+        if (yes(f.repeatHeader) || yes(f.oddEvenHeader)) d.region.push(has('the header repeats on every page', String.raw`\\endhead`))
+        if (yes(f.oddEvenHeader)) {
+          d.packages.push(['etoolbox', ''])
+          d.hints.push(
+            `a table header that differs on odd and even pages: longtable typesets its header once, so \\ifodd\\value{page} inside it shows the same text on every page. Before the table write ${EVEN_HEAD} and then give the longtable three headers: first page \\endfirsthead, even pages \\endevenhead, odd pages \\endhead`
+          )
+          d.region.push(has('the table has a header for even pages', String.raw`\\endevenhead|\\LT@(?:output|head)\b`))
+        }
       }
       if (yes(f.rowColors)) {
         d.packages.push(['xcolor', 'table'])
-        d.hints.push('alternating row colours with \\rowcolors{<first row>}{<colour 1>}{<colour 2>} (xcolor with the table option)')
-        d.region.push(has('rows are coloured', String.raw`\\rowcolors|\\rowcolor`))
+        if (crossColored(order)) {
+          d.hints.push(
+            'row and column colours together: \\rowcolors paints over \\columncolor, so colour each cell from its column and the row number. Put \\rowcolors{1}{}{} before the table (it only counts rows) and give every column >{\\ifodd\\rownum\\cellcolor{<light shade>}\\else\\cellcolor{<darker shade>}\\fi}p{..} with its own colour; a header or highlighted row sets \\cellcolor{..} in each of its cells (\\rowcolor would be painted over)'
+          )
+          d.region.push(has('row and column colours both show', String.raw`\\cellcolor|\\begin\{(?:long)?tblr\}|\\begin\{NiceTabular`))
+        } else d.hints.push('alternating row colours with \\rowcolors{<first row>}{<colour 1>}{<colour 2>} (xcolor with the table option)')
+        if (!crossColored(order)) d.region.push(has('rows are coloured', String.raw`\\rowcolors|\\rowcolor`))
       }
       if (yes(f.mergedCells)) {
         d.packages.push(['multirow', ''])
         d.hints.push('merged cells with \\multicolumn{n}{spec}{text} across columns and \\multirow{n}{*}{text} down rows')
+        if (yes(f.rowColors) || order.some(x => yes(x.columnColors))) {
+          d.hints.push('in coloured rows or columns a \\multirow goes in the last of its rows with a negative count (\\multirow{-2}{*}{text}) and the cells above it stay empty: the colour of a later row paints over text written in the first one')
+        }
         d.region.push(has('has merged cells', String.raw`\\multicolumn|\\multirow`))
       }
       if (f.verticalRules === true || f.verticalRules === 'true') d.region.push(has('has vertical rules', `${SPEC}\\|`))
@@ -285,7 +318,7 @@ export const FEATURES = {
 
 // the domain-size experiment: core (the 8 above) and the larger vocabularies
 // of planner/featureCatalog.js, each including the smaller ones
-const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf, need })
+const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf, need, crossColored })
 const TIERS = ['core', 'essential', 'extended', 'large', 'full']
 const ALL = { ...FEATURES, ...EXTRA }
 
@@ -394,12 +427,12 @@ export function applyFeatures(plan, orders, tier = 'core', request = null) {
     // cellContents puts figures, lists and math in the table's cells, a
     // multipage table makes those cells longtable cells
     const inCells = new Set(o.features.flatMap(f => (Array.isArray(f.cellContents) ? f.cellContents.map(c => CELL_CONTENT[c]).filter(Boolean) : [])))
-    const cells = o.features.some(f => yes(f.multipage)) ? 'longtable cell' : 'cell'
+    const cells = o.features.some(f => yes(f.multipage) || yes(f.oddEvenHeader)) ? 'longtable cell' : 'cell'
     // columns for part of the document may or may not hold this content: unknown
     const base = allInColumns ? 'columns' : null
     for (const raw of o.features) {
       const def = features[raw.kind]
-      const d = def.derive(raw)
+      const d = def.derive(raw, o.features)
       // a hint or check requiring a construct that cannot compile there is
       // dropped, and the placement rule's way to build it is shown instead
       for (const n of d.needs ?? []) {

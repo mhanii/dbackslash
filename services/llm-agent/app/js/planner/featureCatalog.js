@@ -27,24 +27,24 @@
  * @returns {Record<string, import('./features.js').FeatureDef>}
  */
 export function extraFeatures(h) {
-  const { empty, has, atLeast, int, yes, text, oneOf, need } = h
+  const { empty, has, atLeast, int, yes, text, oneOf, need, crossColored } = h
   /**
    * A feature whose presence means its construct is built: packages, hints,
    * presence checks on the region / the project, and `more` for slots.
    * @param {string} tier
    * @param {string} slots
-   * @param {{packages?: Array<string|[string, string]>, hints?: string[], region?: Array<[string, string]>, project?: Array<[string, string]>, more?: (f: any, d: any) => void}} spec
+   * @param {{packages?: Array<string|[string, string]>, hints?: string[], region?: Array<[string, string]>, project?: Array<[string, string]>, more?: (f: any, d: any, order: any[]) => void}} spec
    */
   const simple = (tier, slots, spec) => ({
     tier,
     slots,
-    derive(f) {
+    derive(f, order = []) {
       const d = empty()
       for (const p of spec.packages ?? []) d.packages.push(typeof p === 'string' ? [p, ''] : p)
       d.hints.push(...(spec.hints ?? []))
       for (const [t, p] of spec.region ?? []) d.region.push(has(t, p))
       for (const [t, p] of spec.project ?? []) d.project.push(has(t, p))
-      spec.more?.(f, d)
+      spec.more?.(f, d, order)
       return d
     },
   })
@@ -135,9 +135,10 @@ export function extraFeatures(h) {
     // depth for the most common construct: what the table feature's
     // dimensions and rules do not say about the cells themselves
     'table-detail': simple('essential', 'headerRow (true when the first row is a styled header), columnColors (true when columns have background colours), cellContents (what cells hold besides text: any of "figures", "lists", "math")', {
-      more(f, d) {
-        if (yes(f.headerRow)) d.hints.push('a header row is styled as one: bold labels (\\textbf or \\bfseries), its own \\rowcolor if rows are coloured, a rule under it')
-        if (yes(f.columnColors)) {
+      more(f, d, order) {
+        if (yes(f.headerRow)) d.hints.push('a header row is styled as one: bold labels (\\textbf or \\bfseries), its own colour if rows are coloured, a rule under it')
+        // with rowColors on the same table, the table feature colours both
+        if (yes(f.columnColors) && !crossColored(order)) {
           d.packages.push(['xcolor', 'table'])
           d.hints.push('column colours go in the column spec: >{\\columncolor{name}}c (xcolor with the table option); \\rowcolors and \\rowcolor paint over column colours, so do not combine them on the same cells')
           d.region.push(has('coloured columns', String.raw`\\columncolor`))

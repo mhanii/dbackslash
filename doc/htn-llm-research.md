@@ -261,12 +261,21 @@ The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when
 | `verbatim` | `\verb`, verbatim, lstlisting, minted | a command argument, a tabularx body |
 
 - **Read from the source tree:** environments and command arguments, comments masked, `\iffalse` blocks and verbatim bodies skipped. The document's own commands are judged where they are used (their body replaces the use). What the document defines is not guessed at: definitions place nothing; inside its own environments the float, caption and verbatim rules say nothing; after it rebinds `\caption` the caption rules say nothing. `[H]` with the float package is not a float.
-- **Used twice:** every order gets a `placement` check (whole file, reported for the order's region) with the line and what to write instead; and `applyFeatures` drops a feature's hints and checks that require a construct which fails where the order puts the feature (`cellContents` puts figures in cells, `multipage` makes them longtable cells, `columns` puts content in columns), recorded as `placementConflicts`, showing the rule's alternative instead. A6F96BAB (figures with captions in a multipage table) failed to compile in every htn arm because the figure feature asked for a float with sub-figures there.
+- **Used twice:** every order gets a `placement` check (whole file, reported for the order's region) with the line and what to write instead; and `applyFeatures` drops a feature's hints and checks that require a construct which fails where the order puts the feature (`cellContents` puts figures in cells, `multipage` makes them longtable cells, `columns` puts content in columns), recorded as `placementConflicts`, showing the rule's alternative instead. A6F96BAB (figures with captions in a multipage table) failed to compile in both htn-50 runs on the direct DeepSeek provider because the figure feature asked for a float with sub-figures there; after the fix it scored 10 (one run).
 - **Verified:** `app/js/scripts/placement-matrix.mjs` compiles 176 construct × container and boundary cases with pdflatex and compares (0 disagreements). On the 1267 unique final documents of the benchmark runs: 0 reports on the 1022 that compile; 27 of the 245 that fail are reported, and every failure with one of these errors is reported except where the document rebinds `\caption` itself.
 
 **Everything fits the text width (2026-12-06).** Overflow used to be checked only when the planner asked for it: a table 207pt too wide passed all 19 checks (B3AD614A). Every order now gets a `pdf_fits` check from TeX's own overfull reports: 10pt or more, on lines the order wrote (a wide table that was already in the region does not count). On the 80 documents of htn-50 and hybrid-50, the 12 above 10pt scored 8.67 on average, the rest 9.26.
 
 **`refs_resolved` reads named references only.** biblatex with the `ieee` style on the BibTeX backend makes LaTeX print "There were undefined references" when every citation resolves. The check believed it, and the repair added a second bibliography (40F05998).
+
+**Slots that paint over each other (`scripts/feature-pairs.mjs`, 2026-12-06).** Two slots can each compile and pass their checks while one hides the other in the PDF. `derive` gets all the order's features, so a slot can ask for the construct that shows both. The script renders each pair and reads the pixels or the page text:
+
+| slots | what went wrong | what the hint asks for |
+|---|---|---|
+| `rowColors` + `columnColors` | `\rowcolors` covers `\columncolor` completely | `\cellcolor` per column, shade picked by `\rownum` |
+| the same + a header row | `\rowcolor` on the header is covered | `\cellcolor` in each header cell |
+| `rowColors` or `columnColors` + `mergedCells` | the next row's colour covers part of a `\multirow` written in its first row | `\multirow{-n}` in the last row |
+| `oddEvenHeader` | longtable typesets `\endhead` once: `\ifodd\value{page}` in it shows the same header on every page | a second header (`\endevenhead`), chosen as each page starts |
 
 **Running the arms separately.** Work orders and HTN are two strategies of one pipeline (`planner/strategies.js`). They share the planner prompt skeleton, the executor, the checks and the repair, and differ in three things:
 

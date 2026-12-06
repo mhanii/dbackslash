@@ -217,6 +217,39 @@ describe('planner/features', function () {
       expect(p.tasks).to.deep.include(['use-package', 'amsthm'])
     })
 
+    it('asks for one construct when two slots paint over each other (from benchmark runs)', function () {
+      // EB5256AD: \rowcolors hid the \columncolor the other feature asked for
+      const both = order([{ kind: 'table', rowColors: true, mergedCells: true }, { kind: 'table-detail', columnColors: true, headerRow: true }])
+      applyFeatures(plan(), [both], 'extended')
+      const hints = both.hints.join('\n')
+      expect(hints).to.include('\\ifodd\\rownum\\cellcolor').and.include('\\multirow{-2}')
+      expect(hints).to.not.include('>{\\columncolor')
+      expect(both.checks.map(c => c.text)).to.include('row and column colours both show').and.not.include('coloured columns')
+      const check = new RegExp(both.checks.find(c => c.text === 'row and column colours both show').params.pattern)
+      expect(check.test('\\rowcolors{1}{a}{b}\\begin{tabular}{>{\\columncolor{c}}l}')).to.equal(false)
+      // two tables: the slots may be about different ones
+      const two = order([{ kind: 'table', rowColors: true }, { kind: 'table' }, { kind: 'table-detail', columnColors: true }])
+      applyFeatures(plan(), [two], 'extended')
+      expect(two.checks.map(c => c.text)).to.include('rows are coloured').and.include('coloured columns')
+      // one of them alone keeps its own construct
+      const rows = order([{ kind: 'table', rowColors: true, mergedCells: true }])
+      applyFeatures(plan(), [rows], 'extended')
+      expect(rows.hints.join('\n')).to.include('\\rowcolors{<first row>}').and.include('\\multirow{-2}')
+    })
+
+    it('an odd/even table header is its own slot, built with a second longtable header (from benchmark runs)', function () {
+      // 642CDF1D: the planner could only say it as an odd/even page header
+      const p = plan()
+      const o = order([{ kind: 'table', oddEvenHeader: true }])
+      applyFeatures(p, [o], 'extended')
+      expect(p.tasks.map(t => t.join(' '))).to.include.members(['use-package longtable', 'use-package etoolbox'])
+      expect(p.tasks.map(t => t.join(' '))).to.not.include('use-class-option twoside')
+      expect(o.hints.join('\n')).to.include('\\def\\endevenhead{\\LT@end@hd@ft\\LTevenhead}')
+      const check = new RegExp(o.checks.find(c => c.text === 'the table has a header for even pages').params.pattern)
+      expect(check.test('\\ifodd\\value{page}A\\else B\\fi\\\\ \\endhead')).to.equal(false)
+      expect(check.test('B\\\\ \\endevenhead A\\\\ \\endhead')).to.equal(true)
+    })
+
     it('table-detail checks images and lists inside the table, not elsewhere', function () {
       const d = featuresOf('essential')['table-detail'].derive({ cellContents: ['figures', 'lists'], columnColors: true })
       const [cols, imgs, lists] = d.region.map(c => toRegExp(c.params.pattern))
