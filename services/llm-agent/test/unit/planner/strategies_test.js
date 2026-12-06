@@ -18,6 +18,11 @@ describe('planner/strategies', function () {
     expect(Object.fromEntries(Object.values(STRATEGIES).map(s => [s.name, [s.symbolicRepair, s.proactiveDeps, s.taskNetwork]]))).to.deep.equal({
       orders: [true, false, false],
       htn: [true, true, true],
+      // the domain-size variants are htn with a larger feature vocabulary
+      'htn-20': [true, true, true],
+      'htn-50': [true, true, true],
+      'htn-100': [true, true, true],
     })
+    expect(['htn-20', 'htn-50', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'extended', 'full'])
   })
 })

@@ -20,8 +20,10 @@
  *
  * @typedef {{text: string, kind: string, params: any}} Check
  * @typedef {{packages: Array<[string, string]>, classOptions: string[], hints: string[], region: Check[], project: Check[]}} Derived
- * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived, owns?: (check: any, f: Record<string, any>) => boolean}} FeatureDef
+ * @typedef {{slots: string, derive: (f: Record<string, any>) => Derived, owns?: (check: any, f: Record<string, any>) => boolean, tier?: string}} FeatureDef
  */
+
+import { extraFeatures } from './featureCatalog.js'
 
 const int = v => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null)
 const yes = v => v === true || v === 'true'
@@ -265,10 +267,31 @@ export const FEATURES = {
   },
 }
 
-/** The planner prompt's description of the vocabulary. */
-export function featuresPrompt() {
+// the domain-size experiment: core (the 8 above) and the larger vocabularies
+// of planner/featureCatalog.js, each including the smaller ones
+const EXTRA = extraFeatures({ empty, has, atLeast, int, yes, text, oneOf })
+const TIERS = ['core', 'essential', 'extended', 'full']
+const ALL = { ...FEATURES, ...EXTRA }
+
+/**
+ * The vocabulary of a domain tier.
+ * @param {string} [tier]
+ * @returns {Record<string, FeatureDef>}
+ */
+export function featuresOf(tier = 'core') {
+  const max = TIERS.indexOf(tier)
+  if (max < 0) throw new Error(`unknown feature tier ${tier}`)
+  return { ...FEATURES, ...Object.fromEntries(Object.entries(EXTRA).filter(([, d]) => TIERS.indexOf(d.tier ?? 'full') <= max)) }
+}
+
+/**
+ * The planner prompt's description of the vocabulary.
+ * @param {string} [tier]
+ */
+export function featuresPrompt(tier = 'core') {
+  const features = featuresOf(tier)
   return `Features ("features" on an order): when the region builds one of these, describe it with the slots the request fixes; omit a slot the request does not fix (never guess one). Code derives the packages, the LaTeX construct to use and the checks from the slots: do not repeat them as tasks or checks.
-${Object.entries(FEATURES)
+${Object.entries(features)
   .map(([kind, def]) => `- {"kind": "${kind}", ...}: ${def.slots}`)
   .join('\n')}`
 }
@@ -280,8 +303,10 @@ ${Object.entries(FEATURES)
  *
  * @param {{tasks: string[][], checks: any[], packageOptions: Record<string, string>}} plan
  * @param {Array<{id: string, checks: any[], features?: any[], hints?: string[]}>} orders
+ * @param {string} [tier] the domain tier (featuresOf); features outside it are dropped
  */
-export function applyFeatures(plan, orders) {
+export function applyFeatures(plan, orders, tier = 'core') {
+  const features = featuresOf(tier)
   const tasks = []
   const seen = new Set()
   const task = (...t) => {
@@ -293,12 +318,12 @@ export function applyFeatures(plan, orders) {
   }
   for (const o of orders) {
     o.hints = []
-    const feats = (o.features ?? []).filter(f => f && typeof f === 'object' && FEATURES[f.kind])
+    o.features = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
     // the planner's own checks a feature owns go first, before any derived
     // check is added: a second table must not remove the first one's checks
-    o.checks = o.checks.filter(c => !feats.some(f => FEATURES[f.kind].owns?.(c, f)))
-    for (const raw of feats) {
-      const def = FEATURES[raw.kind]
+    o.checks = o.checks.filter(c => !o.features?.some(f => features[f.kind].owns?.(c, f)))
+    for (const raw of o.features) {
+      const def = features[raw.kind]
       const d = def.derive(raw)
       o.checks.push(...d.region)
       plan.checks.push(...d.project)
@@ -324,7 +349,7 @@ export function applyFeatures(plan, orders) {
  * @param {{features?: any[], hints?: string[]}} o
  */
 export function renderFeatures(o) {
-  const shown = (o.features ?? []).filter(f => f && FEATURES[f.kind])
+  const shown = (o.features ?? []).filter(f => f && ALL[f.kind])
   if (!shown.length) return ''
   const slots = f =>
     Object.entries(f)

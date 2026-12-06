@@ -1,6 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
-import { FEATURES, applyFeatures, featuresPrompt, renderFeatures } from '../../../app/js/planner/features.js'
+import { FEATURES, applyFeatures, featuresOf, featuresPrompt, renderFeatures } from '../../../app/js/planner/features.js'
+import { toRegExp } from '../../../app/js/requirements/checkers.js'
 
 const plan = (over = {}) => ({ tasks: [['edit', 'w1']], checks: [], packageOptions: {}, ...over })
 const order = features => ({ id: 'w1', checks: [], features })
@@ -101,5 +102,90 @@ describe('planner/features', function () {
     applyFeatures(plan(), [o])
     const dims = o.checks.filter(c => c.kind === 'table_dims').map(c => [c.params.rows, c.params.cols])
     expect(dims).to.deep.equal([[3, 2], [5, 4]])
+  })
+
+  describe('domain tiers', function () {
+    // slots a planner could plausibly fill, for every feature
+    const SLOTS = {
+      rows: 4, cols: 3, count: 3, depth: 2, level: 'subsection', envs: ['theorem', 'proof'], names: ['R', 'mybox'], language: 'python',
+      lineNumbers: true, labelStyle: true, color: true, clickable: true, numbered: true, aligned: true, title: true, toc: true,
+      clever: true, pageRefs: true, bibStyle: 'ieee', landscape: true, wholeDocument: true, headerRow: true, columnColors: true,
+      cellContents: ['figures', 'lists', 'math'], legend: true, axisLabels: true, style: 'roman', none: true, class: 'report',
+      options: ['twoside'], name: 'Spanish', where: 'here', text: 'DRAFT', fontFamily: 'Times', caption: true, label: 'tab:x',
+    }
+
+    it('has 8, 20, 50 and 100 features, each tier containing the smaller ones', function () {
+      const sizes = ['core', 'essential', 'extended', 'full'].map(t => Object.keys(featuresOf(t)))
+      expect(sizes.map(s => s.length)).to.deep.equal([8, 20, 50, 100])
+      for (let i = 1; i < sizes.length; i++) expect(sizes[i]).to.include.members(sizes[i - 1])
+      expect(featuresPrompt('core')).to.equal(featuresPrompt())
+      expect(featuresPrompt('full')).to.include('"kind": "subequations"')
+    })
+
+    it('every feature derives with valid check patterns', function () {
+      for (const [kind, def] of Object.entries(featuresOf('full'))) {
+        const d = def.derive({ kind, ...SLOTS })
+        for (const c of [...d.region, ...d.project]) {
+          expect(c.text, kind).to.be.a('string').and.not.empty
+          if (c.params?.pattern) expect(() => toRegExp(c.params.pattern), `${kind}: ${c.params.pattern}`).not.to.throw()
+        }
+        for (const [name] of d.packages) expect(name, kind).to.match(/^[\w-]+$/)
+      }
+    })
+
+    it('drops features outside the tier', function () {
+      const o = order([{ kind: 'theorem', envs: ['lemma'] }, { kind: 'list', type: 'itemize' }])
+      applyFeatures(plan(), [o])
+      expect(o.features.map(f => f.kind)).to.deep.equal(['list'])
+      const o2 = order([{ kind: 'theorem', envs: ['lemma'] }])
+      const p = plan()
+      applyFeatures(p, [o2], 'essential')
+      expect(o2.checks.map(c => c.text)).to.include('a lemma environment')
+      expect(p.tasks).to.deep.include(['use-package', 'amsthm'])
+    })
+
+    it('table-detail checks images and lists inside the table, not elsewhere', function () {
+      const d = featuresOf('essential')['table-detail'].derive({ cellContents: ['figures', 'lists'], columnColors: true })
+      const [cols, imgs, lists] = d.region.map(c => toRegExp(c.params.pattern))
+      const inside = '\\begin{tabular}{>{\\columncolor{a}}p{3cm}}\\includegraphics{x} & \\begin{itemize}\\item a\\end{itemize}\\\\\\end{tabular}'
+      const outside = '\\begin{tabular}{ll}a & b\\end{tabular}\\includegraphics{x}\\begin{itemize}\\item a\\end{itemize}'
+      expect([cols.test(inside), imgs.test(inside), lists.test(inside)]).to.deep.equal([true, true, true])
+      expect([imgs.test(outside), lists.test(outside)]).to.deep.equal([false, false])
+    })
+
+    it('loads hyperref before cleveref, whichever feature comes first', function () {
+      const p = plan()
+      applyFeatures(p, [order([{ kind: 'cross-references', clever: true }, { kind: 'links', clickable: true }])], 'essential')
+      const pkgs = p.tasks.filter(t => t[0] === 'use-package').map(t => t[1])
+      expect(pkgs.indexOf('hyperref')).to.be.below(pkgs.indexOf('cleveref'))
+    })
+
+    it('checks nothing for defaults and inline quotes, which correct LaTeX writes many ways', function () {
+      const all = featuresOf('full')
+      expect(all.theorem.derive({ style: 'plain' }).project).to.have.length(0)
+      expect(all['font-size'].derive({ base: '10pt' }).project).to.have.length(0)
+      expect(all.quotes.derive({}).region).to.have.length(0)
+      const [block] = all.quotes.derive({ display: true }).region.map(c => toRegExp(c.params.pattern))
+      expect([block.test('\\begin{quote}x\\end{quote}'), block.test("``inline''")]).to.deep.equal([true, false])
+    })
+
+    it('accepts a boxed display in tcolorbox and fixed-width rules', function () {
+      const all = featuresOf('full')
+      const [boxed] = all['boxed-math'].derive({}).region.map(c => toRegExp(c.params.pattern))
+      expect(['\\begin{tcolorbox}\\[ E=mc^2 \\]\\end{tcolorbox}', '$\\boxed{x}$', '\\fbox{$x$}'].map(x => boxed.test(x))).to.deep.equal([true, true, true])
+      const [rule] = all['horizontal-rules'].derive({}).region.map(c => toRegExp(c.params.pattern))
+      expect(['\\rule{8cm}{0.4pt}', '\\rule{\\linewidth}{1pt}', '\\hrulefill'].map(x => rule.test(x))).to.deep.equal([true, true, true])
+      // an image placeholder box is not a rule
+      expect(rule.test('\\rule{4cm}{3cm}')).to.equal(false)
+    })
+
+    it('accepts the starred and range forms of references and siunitx lists', function () {
+      const all = featuresOf('extended')
+      const re = (kind, slots) => all[kind].derive(slots).region.map(c => toRegExp(c.params.pattern))
+      const [ref] = re('cross-references', {})
+      expect(['\\ref*{fig:x}', '\\crefrange{a}{b}', '\\cpageref{a}'].map(x => ref.test(x))).to.deep.equal([true, true, true])
+      const [units] = re('units', {})
+      expect(units.test('\\SIlist{1;2;3}{\\metre}')).to.equal(true)
+    })
   })
 })

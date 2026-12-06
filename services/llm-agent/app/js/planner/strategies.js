@@ -29,6 +29,7 @@ import { featuresPrompt } from './features.js'
  *   proactiveDeps: boolean,
  *   taskNetwork: boolean,
  *   features?: boolean,
+ *   featureTier?: string,
  * }} Strategy
  */
 
@@ -111,4 +112,10 @@ Every order is written by the executor; no other tasks exist.`,
     // orders carry typed document features (planner/features.js)
     features: true,
   },
+}
+
+// The domain-size experiment (doc/htn-llm-research.md): htn with a larger
+// feature vocabulary (planner/featureCatalog.js). Same pipeline otherwise.
+for (const [name, tier] of [['htn-20', 'essential'], ['htn-50', 'extended'], ['htn-100', 'full']]) {
+  STRATEGIES[name] = { ...STRATEGIES.htn, name, prompt: { ...STRATEGIES.htn.prompt, features: featuresPrompt(tier) }, featureTier: tier }
 }

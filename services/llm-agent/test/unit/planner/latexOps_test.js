@@ -21,6 +21,19 @@ describe('planner/latexOps', function () {
     expect(e?.oldText).to.not.equal('')
     expect(apply(DOC, e)).to.include('\\usepackage{amsmath}\n\\usepackage{booktabs}\n\\usepackage[hidelinks]{hyperref}')
     expect(apply(DOC, insertPackage(DOC, 'cleveref'))).to.include('{hyperref}\n\\usepackage{cleveref}\n\\begin{document}')
+    // hyperref added to a document that already loads cleveref goes before it
+    const withCref = '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{cleveref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(withCref, insertPackage(withCref, 'hyperref'))).to.include('\\usepackage{hyperref}\n\\usepackage{cleveref}')
+    // a package sharing a line with \documentclass: insert before the package, never before the class
+    const oneLine = '\\documentclass{article}\\usepackage{cleveref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(oneLine, insertPackage(oneLine, 'hyperref'))).to.match(/^\\documentclass\{article\}\\usepackage\{hyperref\}\n\\usepackage\{cleveref\}/)
+    // a comment inside the \\usepackage command: the replaced text is the source, not the masked copy
+    const commented = '\\documentclass{article}\n\\usepackage% links\n{cleveref}\n\\begin{document}\nx\n\\end{document}'
+    const ce = insertPackage(commented, 'hyperref')
+    expect(ce && commented.slice(ce.pos, ce.pos + ce.oldText.length)).to.equal(ce?.oldText)
+    expect(apply(commented, ce)).to.include('\\usepackage{hyperref}\n\\usepackage% links\n{cleveref}')
+    const oneLineH = '\\documentclass{article}\\usepackage{hyperref}\n\\begin{document}\nx\n\\end{document}'
+    expect(apply(oneLineH, insertPackage(oneLineH, 'booktabs'))).to.match(/^\\documentclass\{article\}\\usepackage\{booktabs\}\n\\usepackage\{hyperref\}/)
     expect(insertPackage(DOC, 'amsmath')).to.equal(null)
   })
 

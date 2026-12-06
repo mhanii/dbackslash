@@ -43,7 +43,9 @@ export function loadedPackages(content) {
         name,
         options: splitList(m[1]),
         index: m.index,
-        text: m[0],
+        // the source text (comments masked to spaces keep their length):
+        // callers replace it, so it must match the document
+        text: content.slice(m.index, m.index + m[0].length),
         single: names.length === 1,
       })
     }
@@ -182,11 +184,14 @@ export function insertPackage(content, name, options = '') {
 
   const line = `\\usepackage${want.length ? `[${want.join(',')}]` : ''}{${name}}`
   const hyperref = loaded.find(p => p.name === 'hyperref')
-  if (hyperref && !AFTER_HYPERREF.has(name)) {
-    // load before hyperref, which should come (almost) last
-    const lineStart = content.lastIndexOf('\n', hyperref.index - 1) + 1
-    const first = content.slice(lineStart, content.indexOf('\n', lineStart))
-    return { pos: lineStart, oldText: first, newText: `${line}\n${first}` }
+  // hyperref itself goes before the packages that must follow it (cleveref)
+  const follower = name === 'hyperref' ? loaded.filter(p => AFTER_HYPERREF.has(p.name)).sort((x, y) => x.index - y.index)[0] : null
+  const before = follower ?? (hyperref && !AFTER_HYPERREF.has(name) ? hyperref : null)
+  if (before) {
+    // load before hyperref, which should come (almost) last; right before
+    // the \usepackage command itself, not its line (it can share a line
+    // with \documentclass)
+    return { pos: before.index, oldText: before.text, newText: `${line}\n${before.text}` }
   }
   // after the last \usepackage, else right after \documentclass
   // end of the last \usepackage (it may span lines), else of \documentclass
