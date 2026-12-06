@@ -56,6 +56,9 @@ export function extraFeatures(h) {
       hints: ['a bibliography: thebibliography with \\bibitem, or \\bibliography{file} with \\bibliographystyle (BibTeX), or \\printbibliography (biblatex); never a hand-made list styled to look like one'],
       project: [['has a bibliography', String.raw`\\begin\{thebibliography\}|\\bibliography\{|\\printbibliography`]],
       more(f, d) {
+        // biblatex is a package: code loads it, so the bibliography code
+        // step sees it and writes \addbibresource, not BibTeX commands
+        if (text(f.style) === 'biblatex') d.packages.push(['biblatex', ''])
         const s = text(f.bibStyle)
         if (s) d.project.push(has(`bibliography style ${s}`, String.raw`\\bibliographystyle\{[^}]*` + s.replace(/[^\w-]/g, '') + String.raw`|style\s*=\s*[^,\]]*` + s.replace(/[^\w-]/g, '')))
       },

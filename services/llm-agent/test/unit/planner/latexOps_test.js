@@ -96,6 +96,12 @@ describe('planner/latexOps', function () {
     for (const e of createBibliography(bl, '@book{a, title={A}}')?.edits ?? []) out = apply(out, e)
     expect(out).to.include('\\addbibresource{references.bib}\n\\begin{document}')
     expect(out).to.include('\\printbibliography\n\\end{document}')
+    // a body printing with \printbibliography is biblatex even when nothing loads it (40F05998)
+    const pb = doc.replace('Hi.', 'Hi.\n\\printbibliography[type=article]')
+    let out2 = pb
+    for (const e of createBibliography(pb, '@book{a, title={A}}')?.edits ?? []) out2 = apply(out2, e)
+    expect(out2).to.include('\\usepackage{biblatex}\n\\addbibresource{references.bib}\n\\begin{document}').and.not.include('\\bibliographystyle')
+    expect(out2.match(/\\printbibliography/g)).to.have.lengthOf(1)
   })
   it('creates the .bib file the document already names, without new commands', function () {
     const doc = '\\documentclass{article}\n\\begin{document}\n\\bibliographystyle{custom}\n\\bibliography{refs}\n\\end{document}'

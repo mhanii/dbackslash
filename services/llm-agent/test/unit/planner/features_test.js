@@ -122,6 +122,16 @@ describe('planner/features', function () {
       expect(featuresPrompt('full')).to.include('"kind": "subequations"')
     })
 
+    it('a biblatex bibliography loads biblatex in code (from benchmark runs)', function () {
+      // 40F05998: \printbibliography with nothing loading biblatex, so code wrote BibTeX commands
+      const p = plan()
+      applyFeatures(p, [order([{ kind: 'bibliography', style: 'biblatex' }])], 'essential')
+      expect(p.tasks).to.deep.include(['use-package', 'biblatex'])
+      const q = plan()
+      applyFeatures(q, [order([{ kind: 'bibliography', style: 'bibtex' }])], 'essential')
+      expect(q.tasks).to.not.deep.include(['use-package', 'biblatex'])
+    })
+
     it('the top pick is core plus 32 known features', function () {
       const top = Object.keys(featuresOf('top'))
       expect(top).to.have.length(40)
