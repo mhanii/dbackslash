@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { countColumns, countRows, runChecks, toRegExp } from '../../../app/js/requirements/checkers.js'
+import { countColumns, countRows, runChecks, tableRows, toRegExp } from '../../../app/js/requirements/checkers.js'
 import { leaves, RequirementTreeSchema } from '../../../app/js/requirements/schema.js'
 
 const MAIN = String.raw`\documentclass{article}
@@ -42,6 +42,35 @@ describe('requirements/checkers', function () {
     expect(countColumns('|c|c|c|')).to.equal(3)
     expect(countColumns('l*{2}{c}p{3cm}@{}')).to.equal(4)
     expect(countRows('\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule')).to.equal(3)
+  })
+
+  it('counts columns whose specs hold braces, options and custom types (from benchmark runs)', function () {
+    const colored = '>{\\columncolor{blue!5}\\raggedright\\arraybackslash}p{0.21\\linewidth} '
+    expect(countColumns(colored.repeat(4))).to.equal(4) // was 48
+    expect(countColumns('ABCD')).to.equal(4) // \newcolumntype letters, was 0
+    expect(countColumns('|>{\\ccA}p{0.22\\textwidth}|>{\\ccB}p{0.22\\textwidth}|')).to.equal(2)
+    expect(countColumns('l S[table-format=2.3] D{.}{.}{2}')).to.equal(3)
+    expect(countColumns('*{2}{*{3}{c}|}')).to.equal(6)
+    // counted by multiplication: no million-letter string
+    expect(countColumns('*{1000}{*{1000}{c}}')).to.equal(1_000_000)
+    expect(countColumns('l{c')).to.equal(0)
+  })
+
+  it('counts a longtable header once, without its caption, and no footers (from benchmark runs)', function () {
+    // A6F96BAB: caption and rules in the head blocks, two body rows
+    const noHeader = '\\caption{Cells}\\label{t}\n\\endfirsthead\n\\hline\n\\endhead\n\\hline\n\\endfoot\n\\hline\n\\endlastfoot\n a&b\\\\ c&d\\\\'
+    expect(tableRows(noHeader)).to.equal(2) // was 3
+    const withHeader = '\\caption{T}\\tabularnewline\n\\hline\nA&B\\\\\n\\endfirsthead\nA&B\\\\\n\\endhead\nx&y\\\\\n\\endfoot\n1&2\\\\ 3&4\\\\'
+    expect(tableRows(withHeader)).to.equal(3)
+    expect(countRows('a&b\\tabularnewline c&d\\\\')).to.equal(2)
+    expect(countRows('a&b\\tabularnewline[2pt] c&d\\tabularnewline*[1ex]')).to.equal(2)
+    expect(countRows('a&b\\\\*[3pt] c&d\\\\ [2pt]')).to.equal(2)
+  })
+
+  it('table_dims passes a table whose rows end with spacing arguments', async function () {
+    const files = { 'main.tex': MAIN.replace('\\end{document}', '\\begin{tabular}{ll} a&b\\tabularnewline[2pt] c&d\\\\[2pt]\n\\end{tabular}\n\\end{document}') }
+    const [r] = await runChecks([leaf('dims', 'table_dims', { rows: 2, cols: 2, exact: true, any: true })], env({ files }))
+    expect(r.pass, r.evidence).to.equal(true)
   })
 
   it('checks source, packages and tables', async function () {

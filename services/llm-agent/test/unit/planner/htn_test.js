@@ -119,6 +119,15 @@ describe('planner/htn', function () {
     expect(net).to.deep.equal([call('cite', 'a', 'w1'), call('new-file', 'w2')])
   })
 
+  it('reads package options given as a third element of use-package (from benchmark runs)', function () {
+    const plan = { tasks: [['use-package', 'xcolor', 'table']], orders: [], packageOptions: {} }
+    expect(networkOf(plan, () => false)).to.deep.equal([call('use-package', 'xcolor')])
+    expect(plan.packageOptions).to.deep.equal({ xcolor: 'table' })
+    const both = { tasks: [['use-package', 'xcolor', 'table,svgnames']], orders: [], packageOptions: { xcolor: 'dvipsnames, table' } }
+    networkOf(both, () => false)
+    expect(both.packageOptions).to.deep.equal({ xcolor: 'dvipsnames,table,svgnames' })
+  })
+
   it('sets a class option once, and not at all when the class already passes it', function () {
     expect(names(decompose([call('use-class-option', 'twoside'), call('use-class-option', 'twoside')], world()))).to.deep.equal(['insert-class-option twoside'])
     const w = world({ files: { 'main.tex': MAIN.replace('\\documentclass{article}', '\\documentclass[twoside]{article}') } })

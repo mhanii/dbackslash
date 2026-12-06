@@ -306,6 +306,33 @@ ${Object.entries(features)
   .join('\n')}`
 }
 
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
+
+/**
+ * The feature without the numeric slots the request does not back: a number
+ * (rows, cols, count ...) that appears in the request neither as digits nor
+ * as a word derives no check or hint. 1 is always kept ("a table"), and
+ * rows may be one more than the request's number (the header row).
+ *
+ * @param {Record<string, any>} raw
+ * @param {string} request
+ * @returns {{feature: Record<string, any>, dropped: string[]}}
+ */
+export function backedSlots(raw, request) {
+  const text = request.toLowerCase()
+  const said = n => new RegExp(`(?<![\\d.])${n}(?!\\d|\\.\\d)`).test(text) || (n <= 20 && new RegExp(`\\b${NUMBER_WORDS[n]}\\b`).test(text))
+  const feature = { ...raw }
+  const dropped = []
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === 'kind' || !(typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v)))) continue
+    const n = Number(v)
+    if (n <= 1 || said(n) || (k === 'rows' && said(n - 1))) continue
+    delete feature[k]
+    dropped.push(`${raw.kind}.${k}=${n}`)
+  }
+  return { feature, dropped }
+}
+
 /**
  * Apply the features of the bound orders to a plan: region checks and hints
  * on each order, project checks and HTN tasks (use-package,
@@ -314,8 +341,10 @@ ${Object.entries(features)
  * @param {{tasks: string[][], checks: any[], packageOptions: Record<string, string>}} plan
  * @param {Array<{id: string, checks: any[], features?: any[], hints?: string[]}>} orders
  * @param {string} [tier] the domain tier (featuresOf); features outside it are dropped
+ * @param {string} [request] the user's request: numeric slots it does not back are dropped (backedSlots)
+ * @returns {{dropped: string[]}} the dropped slots, "order.kind.slot=n"
  */
-export function applyFeatures(plan, orders, tier = 'core') {
+export function applyFeatures(plan, orders, tier = 'core', request = null) {
   const features = featuresOf(tier)
   const tasks = []
   const seen = new Set()
@@ -326,12 +355,20 @@ export function applyFeatures(plan, orders, tier = 'core') {
       tasks.push(t)
     }
   }
+  const dropped = []
   for (const o of orders) {
     o.hints = []
-    o.features = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
-    // the planner's own checks a feature owns go first, before any derived
-    // check is added: a second table must not remove the first one's checks
-    o.checks = o.checks.filter(c => !o.features?.some(f => features[f.kind].owns?.(c, f)))
+    const raw = (o.features ?? []).filter(f => f && typeof f === 'object' && features[f.kind])
+    // the planner's own checks a feature owns go first, judged on the feature
+    // as written: dropping a guessed slot also drops the check it replaced
+    o.checks = o.checks.filter(c => !raw.some(f => features[f.kind].owns?.(c, f)))
+    o.features = raw
+      .map(f => {
+        if (request == null) return f
+        const b = backedSlots(f, request)
+        dropped.push(...b.dropped.map(d => `${o.id}.${d}`))
+        return b.feature
+      })
     for (const raw of o.features) {
       const def = features[raw.kind]
       const d = def.derive(raw)
@@ -350,6 +387,7 @@ export function applyFeatures(plan, orders, tier = 'core') {
   }
   // packages and class options first, so the executor's text finds them
   plan.tasks = [...tasks, ...plan.tasks]
+  return { dropped }
 }
 
 /**

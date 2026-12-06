@@ -62,12 +62,12 @@ const envFor = state => async () => ({
   pdf: async () => null,
 })
 
-async function plan(state, generate, steps, planner = 'htn') {
+async function plan(state, generate, steps, planner = 'htn', userMessage = 'expand methods') {
   const ctx = makeCtx()
   ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }, /** @type {any} */ ({ path: 'old.tex', fileId: 'f1', binary: true })]
   return preparePlan({
     agent: /** @type {any} */ ({ allowedTools: ['read_file', 'edit_file'], planner }),
-    input: /** @type {any} */ ({ userMessage: 'expand methods' }),
+    input: /** @type {any} */ ({ userMessage }),
     ctx,
     model: null,
     charge: async name => steps.push(name),
@@ -195,6 +195,27 @@ describe('planner/orders', function () {
     expect(repairPrompt).not.to.include('<order id="w2"') // only the owner
     expect(out.extras).to.deep.equal([{ path: 'main.tex', anchor: 'preamble', applied: true }])
     expect(state.doc).to.include('% repaired')
+  })
+
+  it('applies a repair block for a region the plan already owns (from benchmark runs)', async function () {
+    // 40F05998: the preamble was order w1; the repair sent it as an extra,
+    // which was dropped as overlapping instead of written as w1
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({
+        orders: [
+          { id: 'w1', path: 'main.tex', anchor: 'preamble', intent: 'keep the class', checks: [] },
+          { id: 'w2', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] },
+        ],
+      }),
+      '<region id="w1">\n\\documentclass{article}\n</region>\n<region id="w2">\nIntro text.\n</region>',
+      '<region id="x" path="main.tex" anchor="preamble">\n\\documentclass{article}\n% repaired\n</region>\n<region id="w2">\nHello, intro text.\n</region>'
+    )
+    const p = await plan(state, generate, steps)
+    const out = await p.execute()
+    expect(out.extras).to.deep.equal([{ path: 'main.tex', anchor: 'preamble', applied: true, as: 'w1' }])
+    expect(state.doc).to.include('% repaired').and.include('Hello, intro text.')
   })
 
   for (const planner of ['htn', 'orders'])
@@ -554,7 +575,7 @@ describe('planner/orders', function () {
       JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'sec:2', intent: 'add a results table', features: [{ kind: 'table', rows: 3, cols: 2, horizontalRules: 'booktabs' }] }] }),
       '<region id="w1">\n\\section{Methods}\nWe use a filter.\n\\begin{tabular}{cc}\\toprule A&B\\\\ \\midrule 1&2\\\\ 3&4\\\\ \\bottomrule\\end{tabular}\n</region>'
     )
-    const p = await plan(state, generate, steps)
+    const p = await plan(state, generate, steps, 'htn', 'add a results table with 3 rows and 2 columns')
     const out = await p.execute()
     const fill = generate.calls[1].prompt
     expect(fill).to.include('- table: rows: 3, cols: 2, horizontalRules: "booktabs"')

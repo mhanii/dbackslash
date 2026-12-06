@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { FEATURES, applyFeatures, featuresOf, featuresPrompt, renderFeatures } from '../../../app/js/planner/features.js'
+import { FEATURES, applyFeatures, backedSlots, featuresOf, featuresPrompt, renderFeatures } from '../../../app/js/planner/features.js'
 import { toRegExp } from '../../../app/js/requirements/checkers.js'
 
 const plan = (over = {}) => ({ tasks: [['edit', 'w1']], checks: [], packageOptions: {}, ...over })
@@ -139,6 +139,26 @@ describe('planner/features', function () {
         }
         for (const [name] of d.packages) expect(name, kind).to.match(/^[\w-]+$/)
       }
+    })
+
+    it('derives no check from a number the request does not give (from benchmark runs)', function () {
+      // EB5256AD: no row count in the request, the planner set rows 5 and a hard check followed
+      const req = 'include a table that spans multiple pages, where each table cell contains bulleted lists'
+      const o = order([{ kind: 'table', rows: 5, cols: 4, caption: true }])
+      const { dropped } = applyFeatures(plan(), [o], 'core', req)
+      expect(dropped).to.deep.equal(['w1.table.rows=5', 'w1.table.cols=4'])
+      expect(o.checks.filter(c => c.kind === 'table_dims')).to.have.length(0)
+      // given as digits or words, or rows one more than the request (the header row)
+      expect(backedSlots({ kind: 'table', rows: 11, cols: 3 }, 'a header and 10 data rows in three columns').dropped).to.deep.equal([])
+      expect(backedSlots({ kind: 'table', rows: 2 }, 'version 2.5').dropped).to.deep.equal(['table.rows=2'])
+      expect(backedSlots({ kind: 'table', cols: 2 }, 'a table of 20 rows').dropped).to.deep.equal(['table.cols=2'])
+      // the planner's own table_dims for a guessed shape goes with the guess
+      const o3 = { id: 'w1', checks: [{ kind: 'table_dims', params: { rows: 5, cols: 4 }, text: 'shape' }], features: [{ kind: 'table', rows: 5, cols: 4 }] }
+      applyFeatures(plan(), [o3], 'core', req)
+      expect(o3.checks.filter(c => c.kind === 'table_dims')).to.have.length(0)
+      // no request: nothing dropped
+      const o2 = order([{ kind: 'table', rows: 5, cols: 4 }])
+      expect(applyFeatures(plan(), [o2]).dropped).to.deep.equal([])
     })
 
     it('drops features outside the tier', function () {

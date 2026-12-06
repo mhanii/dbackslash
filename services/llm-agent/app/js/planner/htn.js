@@ -148,7 +148,7 @@ export function decompose(network, world, domain = latexDomain()) {
  * for every order no task mentions, and with entries an add-entry for every
  * bibEntries key no cite task adds.
  *
- * @param {{tasks?: string[][], orders: Array<{id: string, anchor: string}>, bibEntries?: Record<string, string>}} plan
+ * @param {{tasks?: string[][], orders: Array<{id: string, anchor: string}>, packageOptions?: Record<string, string>, bibEntries?: Record<string, string>}} plan
  * @param {(id: string) => boolean} isNew
  * @param {{entries?: boolean}} [opts]
  * @returns {Call[]}
@@ -157,6 +157,17 @@ export function networkOf(plan, isNew, { entries = false } = {}) {
   const calls = (plan.tasks ?? [])
     .filter(t => Array.isArray(t) && t.length)
     .map(t => ({ name: String(t[0]), args: t.slice(1).map(String) }))
+  // ["use-package", "xcolor", "table"]: the options as a third element mean
+  // what packageOptions means (planners write it so)
+  for (const c of calls) {
+    if (c.name !== 'use-package' || c.args.length !== 2) continue
+    const [name, options] = c.args
+    if ('packageOptions' in plan) {
+      const all = [plan.packageOptions?.[name], options].flatMap(o => String(o ?? '').split(',')).map(o => o.trim()).filter(Boolean)
+      plan.packageOptions = { ...plan.packageOptions, [name]: [...new Set(all)].join(',') }
+    }
+    c.args = [name]
+  }
   const mentioned = new Set(calls.flatMap(c => c.args))
   for (const o of plan.orders) {
     if (!mentioned.has(o.id)) calls.push({ name: isNew(o.id) ? 'new-file' : 'edit', args: [o.id] })
