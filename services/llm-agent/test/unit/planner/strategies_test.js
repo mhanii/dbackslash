@@ -22,6 +22,9 @@ describe('planner/strategies', function () {
     expect(hybrid.prompt.features).to.equal(htn.prompt.features)
     expect(hybrid.prompt.implied).to.include('Load packages in the preamble order yourself')
     expect([hybrid.plannerPreamble, htn.plannerPreamble]).to.deep.equal([true, undefined])
+    // a hybrid per domain size: the hybrid's prompt, the htn-N domain
+    const h50 = STRATEGIES['hybrid-50']
+    expect([h50.plannerPreamble, h50.featureTier, h50.prompt.features, h50.prompt.implied]).to.deep.equal([true, 'extended', STRATEGIES['htn-50'].prompt.features, hybrid.prompt.implied])
     expect(htn.prompt.implied).to.include('do not write a preamble order only to load a package')
     expect(orders.prompt.implied).to.include('the "preamble" when new commands need a package')
   })
@@ -38,6 +41,11 @@ describe('planner/strategies', function () {
       'htn-50': [true, true, true],
       'htn-75': [true, true, true],
       'htn-100': [true, true, true],
+      'hybrid-20': [true, true, true],
+      'hybrid-40': [true, true, true],
+      'hybrid-50': [true, true, true],
+      'hybrid-75': [true, true, true],
+      'hybrid-100': [true, true, true],
     })
     expect(['htn-20', 'htn-40', 'htn-50', 'htn-75', 'htn-100'].map(n => STRATEGIES[n].featureTier)).to.deep.equal(['essential', 'top', 'extended', 'large', 'full'])
   })

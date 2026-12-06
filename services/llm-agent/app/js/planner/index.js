@@ -42,6 +42,8 @@ export const PLANNER_MODES = {
   'htn-50': { scope: true, requirements: true, strategy: STRATEGIES['htn-50'] },
   'htn-75': { scope: true, requirements: true, strategy: STRATEGIES['htn-75'] },
   'htn-100': { scope: true, requirements: true, strategy: STRATEGIES['htn-100'] },
+  // the hybrid with the same domains
+  ...Object.fromEntries(['20', '40', '50', '75', '100'].map(n => [`hybrid-${n}`, { scope: true, requirements: true, strategy: STRATEGIES[`hybrid-${n}`] }])),
 }
 
 const SCOPABLE_EXT = /\.(tex|bib|sty|cls|bst)$/i
