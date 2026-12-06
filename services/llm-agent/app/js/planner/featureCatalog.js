@@ -92,7 +92,8 @@ export function extraFeatures(h) {
       more(f, d) {
         const envs = Array.isArray(f.envs) ? f.envs.filter(e => typeof e === 'string' && /^\w+$/.test(e)) : []
         for (const e of envs) d.region.push(has(`a ${e} environment`, String.raw`\\begin\{` + e + String.raw`\*?\}`))
-        const style = oneOf(f.style, ['plain', 'definition', 'remark'])
+        // plain is the default: nothing to check
+        const style = oneOf(f.style, ['definition', 'remark'])
         if (style) {
           d.hints.push('a theorem style with \\theoremstyle{definition} before the \\newtheorem it applies to; a custom one with \\newtheoremstyle')
           d.project.push(has(`the ${style} theorem style`, String.raw`\\theoremstyle\{` + style + String.raw`\}|\\newtheoremstyle|\\declaretheoremstyle|\\declaretheorem\[[^\]]*style`))
@@ -209,7 +210,15 @@ export function extraFeatures(h) {
     rotated: simple('extended', 'what ("table"|"figure"|"page")', { hints: ['rotated floats with rotating (sidewaystable, sidewaysfigure), a landscape page with pdflscape (\\begin{landscape}), or \\rotatebox (graphicx)'], region: [['a rotated element', String.raw`\\begin\{(?:sidewaystable|sidewaysfigure|landscape|turn|rotate)\}|\\rotatebox|\\adjustbox\{[^}]*angle`]] }),
     'wrap-figure': simple('extended', 'side ("left"|"right")', { packages: ['wrapfig'], hints: ['text flowing around a figure or table: \\begin{wrapfigure}{r}{0.4\\textwidth} (wrapfig), not inside lists'], region: [['a wrapped float', String.raw`\\begin\{(?:wrapfigure|wraptable)\}`]] }),
     'drop-cap': simple('extended', 'lines (how many lines it spans)', { packages: ['lettrine'], hints: ['drop caps with \\lettrine{T}{he} (lettrine)'], region: [['a drop cap', String.raw`\\lettrine`]] }),
-    quotes: simple('extended', 'display (true for block quotations), epigraph (true)', { hints: ['quotations: the quote or quotation environment, \\enquote (csquotes) inline, \\epigraph{..}{..} (epigraph)'], region: [['a quotation', String.raw`\\begin\{(?:quote|quotation|displayquote|verse)\}|\\enquote|\\epigraph|\\blockquote|\\textquote`]] }),
+    // inline quotes have too many valid forms (``..'', \enquote, \textquote):
+    // only block quotations and epigraphs are checked
+    quotes: simple('extended', 'display (true for block quotations), epigraph (true)', {
+      hints: ['quotations: the quote or quotation environment for blocks, ``..\'\' or \\enquote (csquotes) inline, \\epigraph{..}{..} (epigraph)'],
+      more(f, d) {
+        if (yes(f.display)) d.region.push(has('a block quotation', String.raw`\\begin\{(?:quote|quotation|displayquote|verse)\}|\\blockquote`))
+        if (yes(f.epigraph)) d.region.push(has('an epigraph', String.raw`\\epigraph|\\begin\{epigraphs\}`))
+      },
+    }),
     'inline-code': simple('extended', 'monospace (true)', { hints: ['inline code with \\texttt{..} or \\lstinline|..| (listings); \\verb cannot go inside other commands'], region: [['inline code', String.raw`\\texttt|\\verb|\\lstinline|\\mintinline|\\code\b`]] }),
     appendix: simple('extended', 'count (appendix sections the request asks for)', {
       hints: ['appendices: \\appendix, then \\section (or \\chapter) commands, lettered A, B, ...; or the appendices environment (appendix package)'],
@@ -404,7 +413,8 @@ export function extraFeatures(h) {
       hints: ['font sizes: the body size as a class option ([11pt], [12pt]; extsizes for others), parts with \\small, \\large, \\Large ..., an exact size with \\fontsize{11}{13}\\selectfont'],
       more(f, d) {
         const base = typeof f.base === 'string' && /^\d+(\.\d+)?pt$/.test(f.base) ? f.base : null
-        if (base) d.project.push(has(`${base} type`, String.raw`\\documentclass\s*\[[^\]]*\b` + base.replace('.', '\\.') + String.raw`\b|\\fontsize\{` + base.replace('pt', '') + String.raw`(?:pt)?\}|fontsize\s*=\s*` + base.replace('.', '\\.')))
+        // 10pt is the default of the standard classes: nothing to check
+        if (base && base !== '10pt') d.project.push(has(`${base} type`, String.raw`\\documentclass\s*\[[^\]]*\b` + base.replace('.', '\\.') + String.raw`\b|\\fontsize\{` + base.replace('pt', '') + String.raw`(?:pt)?\}|fontsize\s*=\s*` + base.replace('.', '\\.')))
       },
     }),
     'list-layout': simple('full', 'inline (true when items run in a sentence), spacing (true when item spacing is set), levelStyles (true when each nesting level has its own label or font)', {

@@ -152,6 +152,15 @@ describe('planner/features', function () {
       expect(pkgs.indexOf('hyperref')).to.be.below(pkgs.indexOf('cleveref'))
     })
 
+    it('checks nothing for defaults and inline quotes, which correct LaTeX writes many ways', function () {
+      const all = featuresOf('full')
+      expect(all.theorem.derive({ style: 'plain' }).project).to.have.length(0)
+      expect(all['font-size'].derive({ base: '10pt' }).project).to.have.length(0)
+      expect(all.quotes.derive({}).region).to.have.length(0)
+      const [block] = all.quotes.derive({ display: true }).region.map(c => toRegExp(c.params.pattern))
+      expect([block.test('\\begin{quote}x\\end{quote}'), block.test("``inline''")]).to.deep.equal([true, false])
+    })
+
     it('accepts the starred and range forms of references and siunitx lists', function () {
       const all = featuresOf('extended')
       const re = (kind, slots) => all[kind].derive(slots).region.map(c => toRegExp(c.params.pattern))
