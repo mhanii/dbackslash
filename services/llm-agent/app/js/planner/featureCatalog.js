@@ -27,7 +27,7 @@
  * @returns {Record<string, import('./features.js').FeatureDef>}
  */
 export function extraFeatures(h) {
-  const { empty, has, atLeast, int, yes, text, oneOf } = h
+  const { empty, has, atLeast, int, yes, text, oneOf, need } = h
   /**
    * A feature whose presence means its construct is built: packages, hints,
    * presence checks on the region / the project, and `more` for slots.
@@ -146,7 +146,8 @@ export function extraFeatures(h) {
         const inTable = inner => String.raw`\\begin\{(tabular[x*]?|longtable|xltabular|tblr|longtblr)\}(?:(?!\\end\{\1\})[\s\S])*?` + inner
         if (cells.includes('figures')) {
           d.packages.push(['graphicx', ''])
-          d.hints.push('an image in a cell: \\includegraphics[width=\\linewidth]{..} in a p{..} column (or a fixed width); a caption for it with \\captionof{figure}{..} (caption package) inside a minipage')
+          d.hints.push('an image in a cell: \\includegraphics[width=\\linewidth]{..} in a p{..} column (or a fixed width)')
+          need(d, 'hints', 'a caption for an image in a cell: \\captionof{figure}{..} (caption package) inside a minipage', 'captionof', true)
           d.region.push(has('images inside table cells', inTable(String.raw`\\includegraphics`)))
         }
         if (cells.includes('lists')) {
