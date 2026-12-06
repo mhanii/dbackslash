@@ -357,6 +357,16 @@ describe('planner/orders', function () {
     expect(hybrid).to.include('if no order of yours loads them').and.not.include('do not load')
   })
 
+  it('asks the executor to cite the entries of cite tasks only, not the uncited ones', function () {
+    const prims = [
+      { name: 'create-bibliography', args: ['k1'], via: ['cite k1 w1 [m-cite-new-bibliography]'] },
+      { name: 'insert-bib-entry', args: ['k2'], via: ['add-entry k2 [m-entry-new]'] },
+    ]
+    const lines = codeSteps(prims, { packageOptions: {} }).split('\n')
+    expect(lines.find(l => l.includes('k1'))).to.include('Cite them;').and.not.include('k2')
+    expect(lines.find(l => l.includes('k2'))).to.include('only where an order').and.not.include('k1')
+  })
+
   it('drops region checks on \\begin{document} when the region cannot hold it', function () {
     const plan = /** @type {any} */ ({
       orders: [{ id: 'w1', path: 'main.tex', anchor: 'body', intent: 'x', checks: [{ text: 'one document', kind: 'env_count', params: { name: 'document', equals: 1 } }, { text: 'hi', kind: 'source_contains', params: { text: 'Hello' } }] }],
