@@ -60,6 +60,7 @@ async function cmdRun() {
     temperature: argv.temperature != null ? Number(argv.temperature) : undefined,
     maxTokens: argv.maxTokens != null ? Number(argv.maxTokens) : undefined,
     agentName: argv.agent,
+    features: argv.features != null ? Number(argv.features) : undefined,
     userId:
       argv.pipeline === 'agent' ? await resolveBenchmarkUserId() : undefined,
   })
@@ -102,6 +103,7 @@ async function cmdRun() {
       model,
       judgeModel: judge ? judgeModel : null,
       ...(argv.agent ? { agentName: argv.agent } : {}),
+      ...(argv.features != null ? { features: Number(argv.features) } : {}),
     },
     log: msg => process.stderr.write(msg + '\n'),
     batchSize,
@@ -172,7 +174,8 @@ function printUsage() {
               [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
               [--temperature N] [--maxTokens N] [--timeout sec]
-              [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine>]
+              [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
+              [--features N]   (bench-htn: how many features the planner knows, default 50)
               [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)
 
   cli.mjs summarise --input <path.jsonl>

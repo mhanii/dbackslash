@@ -37,12 +37,9 @@ export function buildTools(ctx, toolNames) {
         try {
           // Tools may define a preExecute hook that runs before `execute`.
           // A non-null return short-circuits dispatch and becomes the output.
-          // A run-level guard (e.g. the plan scope, tools/scope.js) runs
-          // first and can reject the call the same way.
-          const guardOutput = ctx.guard ? await ctx.guard(name, input, ctx) : null
-          const preOutput =
-            guardOutput ??
-            (def.preExecute ? await def.preExecute(input, ctx) : null)
+          const preOutput = def.preExecute
+            ? await def.preExecute(input, ctx)
+            : null
           if (preOutput != null) {
             await ctx.onToolEvent?.({
               toolCallId,

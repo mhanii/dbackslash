@@ -89,14 +89,6 @@ const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
 
 const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
 
-// Plan-scoped editing (doc/htn-llm-research.md): a planner fixes the editable
-// regions before the loop; the agent can ask it for more via request_scope.
-const SCOPE_TOOLS = ['list_anchors', 'request_scope']
-const SCOPED_ALLOWED_TOOLS = [...DEFAULT_ALLOWED_TOOLS, ...SCOPE_TOOLS]
-const BENCH_SCOPED_TOOLS = [...BENCH_COMPILE_TOOLS, ...SCOPE_TOOLS]
-// create_file: new-file objectives; the objective's scope still decides which files
-const BENCH_AGENDA_TOOLS = [...BENCH_SCOPED_TOOLS, 'create_file', 'mark_done']
-
 const BENCH_MULTI_FILE_TOOLS = [
   'list_files',
   'read_file',
@@ -106,20 +98,6 @@ const BENCH_MULTI_FILE_TOOLS = [
   'move_file',
   'compile_and_check',
 ]
-
-// Agents that run a planner strategy (planner/strategies.js) differ only in
-// the strategy; this is what they run with when the plan does not fit.
-const PLANNED_PRODUCT = {
-  systemPrompt: withAllowedTools(`${loadPrompt('default')}\n\n${loadPrompt('scoping')}`, SCOPED_ALLOWED_TOOLS),
-  allowedTools: SCOPED_ALLOWED_TOOLS,
-  maxSteps: 25,
-}
-const PLANNED_BENCH = {
-  systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
-  allowedTools: BENCH_COMPILE_TOOLS,
-  temperature: 0,
-  maxSteps: 40,
-}
 
 export const AGENT_REGISTRY = {
   default: {
@@ -244,103 +222,26 @@ export const AGENT_REGISTRY = {
     maxSteps: 40,
   },
 
-  scoped: {
-    name: 'scoped',
-    description:
-      'Default assistant with plan-scoped tools: a planner fixes which regions may change and the agent asks it for more.',
-    systemPrompt: withAllowedTools(
-      `${loadPrompt('default')}\n\n${loadPrompt('scoping')}`,
-      SCOPED_ALLOWED_TOOLS
-    ),
-    allowedTools: SCOPED_ALLOWED_TOOLS,
-    maxSteps: 25,
-    planner: 'scoped',
-  },
-
-  orders: {
-    ...PLANNED_PRODUCT,
-    name: 'orders',
-    description:
-      'Planned assistant, work orders: one planner call writes per-region orders with exact checks, one executor call fills them, code applies/compiles/checks and repairs only failures.',
-    planner: 'orders',
-  },
-
+  // The planner (planner/index.js) instead of the agent loop; the rest of the
+  // entry is the agent that takes over when no plan fits.
   htn: {
-    ...PLANNED_PRODUCT,
     name: 'htn',
     description:
-      'Planned assistant, HTN: work orders inside a task network decomposed over the LaTeX domain; packages, bibliography entries, file operations and reference updates run in code, with symbolic repair before LLM repair.',
-    planner: 'htn',
-  },
-
-  'bench-scoped': {
-    name: 'bench-scoped',
-    description:
-      'Benchmark plan-scoped: bench-refine (draft → compile → fix) with planner-fixed edit regions and request_scope.',
-    systemPrompt: withAllowedTools(
-      `${loadPrompt('bench-refine')}\n\n${loadPrompt('scoping')}`,
-      BENCH_SCOPED_TOOLS
-    ),
-    allowedTools: BENCH_SCOPED_TOOLS,
-    temperature: 0,
-    maxSteps: 40,
-    planner: 'scoped',
-  },
-
-  'bench-orders': {
-    ...PLANNED_BENCH,
-    name: 'bench-orders',
-    description: 'Benchmark work orders (see `orders`), falling back to bench-refine tools if the plan does not fit.',
-    planner: 'orders',
-  },
-
-  'bench-hybrid': {
-    ...PLANNED_BENCH,
-    name: 'bench-hybrid',
-    description: 'Benchmark htn with the planner writing the preamble itself (see `hybrid`), falling back to bench-refine tools if the plan does not fit.',
-    planner: 'hybrid',
+      'Planned assistant: one call plans the change, code does what needs no LLM, one call writes the text, and the result is compiled, checked and repaired.',
+    systemPrompt: withAllowedTools(loadPrompt('default'), DEFAULT_ALLOWED_TOOLS),
+    allowedTools: DEFAULT_ALLOWED_TOOLS,
+    maxSteps: 25,
+    features: 50,
   },
 
   'bench-htn': {
-    ...PLANNED_BENCH,
     name: 'bench-htn',
-    description: 'Benchmark HTN (see `htn`), falling back to bench-refine tools if the plan does not fit.',
-    planner: 'htn',
-  },
-
-  // the domain-size experiment: bench-htn with 20, 40, 50, 75, 100 features
-  ...Object.fromEntries(
-    ['20', '40', '50', '75', '100'].map(n => [
-      `bench-htn-${n}`,
-      { ...PLANNED_BENCH, name: `bench-htn-${n}`, description: `bench-htn with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `htn-${n}` },
-    ])
-  ),
-  ...Object.fromEntries(
-    ['20', '40', '50', '75', '100'].map(n => [
-      `bench-hybrid-${n}`,
-      { ...PLANNED_BENCH, name: `bench-hybrid-${n}`, description: `bench-hybrid with the ${n}-feature domain (planner/featureCatalog.js).`, planner: `hybrid-${n}` },
-    ])
-  ),
-
-  'bench-htn-agent': {
-    ...PLANNED_BENCH,
-    name: 'bench-htn-agent',
-    description:
-      'Benchmark HTN agent: the htn plan as a to-do list worked through by the agent loop, one objective at a time, with that objective\'s regions and tools only; mark_done runs its checks. Code runs file operations only.',
-    systemPrompt: withAllowedTools(`${loadPrompt('bench-refine')}\n\n${loadPrompt('agenda')}`, BENCH_AGENDA_TOOLS),
-    allowedTools: BENCH_AGENDA_TOOLS,
-    planner: 'htn-agent',
-  },
-
-  'bench-req': {
-    name: 'bench-req',
-    description:
-      'Benchmark requirement checks: bench-refine plus a planner-extracted tree of hard requirements, verified symbolically when the agent stops.',
+    description: 'Benchmark htn; the number of features is set with --features.',
     systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
     allowedTools: BENCH_COMPILE_TOOLS,
     temperature: 0,
     maxSteps: 40,
-    planner: 'req',
+    features: 50,
   },
 }
 

@@ -1,0 +1,77 @@
+// @ts-check
+import { expect } from 'chai'
+import { addClassOption, addEntry, addPackage, hasEntry, hasPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
+
+const ROOT = '\\documentclass{article}\n'
+
+describe('latex/ops', function () {
+  describe('addPackage', function () {
+    it('adds a line after the class or the last package, whatever follows it', function () {
+      const one = addPackage(ROOT, 'booktabs')
+      expect(one).to.equal('\\documentclass{article}\n\\usepackage{booktabs}\n')
+      expect(addPackage(one, 'xcolor', 'table')).to.equal('\\documentclass{article}\n\\usepackage{booktabs}\n\\usepackage[table]{xcolor}\n')
+      expect(addPackage('\\documentclass{article}\\begin{document}x', 'tikz')).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}x')
+      expect(addPackage('\\documentclass{article} % class', 'tikz')).to.equal('\\documentclass{article} % class\n\\usepackage{tikz}\n')
+    })
+
+    it('changes nothing when the package is there, also through another one', function () {
+      const root = addPackage(ROOT, 'pgfplots')
+      expect(hasPackage(root, 'tikz')).to.equal(true)
+      expect(addPackage(root, 'graphicx')).to.equal(root)
+    })
+
+    it('gives a loaded package its missing options', function () {
+      expect(addPackage(`${ROOT}\\usepackage[dvipsnames]{xcolor}\n`, 'xcolor', 'table')).to.include('\\usepackage[dvipsnames,table]{xcolor}')
+      // loaded by tikz: the option has to come before that
+      const root = addPackage(`${ROOT}\\usepackage{tikz}\n`, 'xcolor', 'table')
+      expect(root).to.match(/^\\PassOptionsToPackage\{table\}\{xcolor\}\n\\documentclass/)
+      expect(hasPackage(root, 'xcolor', 'table')).to.equal(true)
+    })
+
+    it('keeps hyperref last, except for cleveref', function () {
+      const root = ['hyperref', 'amsmath', 'cleveref', 'array'].reduce((r, p) => addPackage(r, p), ROOT)
+      expect(root.match(/\{(\w+)\}/g)).to.deep.equal(['{article}', '{amsmath}', '{array}', '{hyperref}', '{cleveref}'])
+      expect(addPackage(`${ROOT}\\usepackage{cleveref}\n`, 'hyperref')).to.include('\\usepackage{hyperref}\n\\usepackage{cleveref}')
+    })
+
+    it('does not count a commented package', function () {
+      expect(hasPackage(`${ROOT}% \\usepackage{tikz}\n`, 'tikz')).to.equal(false)
+    })
+  })
+
+  it('addClassOption adds an option once', function () {
+    const root = addClassOption(ROOT, 'twoside')
+    expect(root).to.equal('\\documentclass[twoside]{article}\n')
+    expect(addClassOption(root, 'twoside')).to.equal(root)
+    expect(addClassOption(root, '11pt')).to.equal('\\documentclass[twoside,11pt]{article}\n')
+  })
+
+  it('missingPackages names what the text uses and the root does not load', function () {
+    expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
+    expect(missingPackages('\\toprule', addPackage(ROOT, 'booktabs'))).to.deep.equal([])
+    expect(missingPackages('\\url{x}', addPackage(ROOT, 'hyperref'))).to.deep.equal([])
+  })
+
+  it('takePackages moves \\usepackage lines out of a text', function () {
+    expect(takePackages('a\n\\usepackage[table]{xcolor}\n\\usepackage{a, b}\nc')).to.deep.equal({ text: 'a\nc', packages: [['xcolor', 'table'], ['a', ''], ['b', '']] })
+  })
+
+  it('adds entries to the bibliography of their kind', function () {
+    const item = '\\bibitem{a} A.'
+    const bib = '@book{b,\n title={B}}'
+    const text = '\\begin{thebibliography}{9}\n\\end{thebibliography}'
+    expect(takesEntry('main.tex', text, item)).to.equal(true)
+    expect(takesEntry('main.tex', text, bib)).to.equal(false)
+    expect(takesEntry('refs.bib', '', bib)).to.equal(true)
+    expect(addEntry(text, 'a', item)).to.equal('\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}')
+    expect(addEntry(text, 'a', 'A.')).to.equal(addEntry(text, 'a', item))
+    expect(addEntry('', 'b', bib)).to.equal(`${bib}\n`)
+    expect(hasEntry(addEntry('@misc{x,}', 'b', bib), 'b')).to.equal(true)
+    expect(hasEntry(text, 'a')).to.equal(false)
+  })
+
+  it('renameReferences follows a renamed file, keeping the way it was written', function () {
+    expect(renameReferences('\\input{ch/a} \\input{ch/a.tex} \\input{ch/ab} \\bibliography{x,ch/a}', 'ch/a.tex', 'ch/b.tex')).to.equal('\\input{ch/b} \\input{ch/b.tex} \\input{ch/ab} \\bibliography{x,ch/b}')
+    expect(renameReferences('\\includegraphics[width=1cm]{old.png}', 'old.png', 'new.png')).to.equal('\\includegraphics[width=1cm]{new.png}')
+  })
+})

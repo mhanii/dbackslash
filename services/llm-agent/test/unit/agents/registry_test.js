@@ -15,32 +15,15 @@ describe('agents/registry', function () {
         'bench-base',
         'bench-cot',
         'bench-htn',
-        'bench-htn-100',
-        'bench-htn-20',
-        'bench-htn-40',
-        'bench-htn-50',
-        'bench-htn-75',
-        'bench-htn-agent',
-        'bench-hybrid',
-        'bench-hybrid-100',
-        'bench-hybrid-20',
-        'bench-hybrid-40',
-        'bench-hybrid-50',
-        'bench-hybrid-75',
         'bench-multi',
-        'bench-orders',
         'bench-rag',
         'bench-rag-refine',
         'bench-react',
         'bench-refine',
-        'bench-req',
-        'bench-scoped',
         'bench-selfcritique',
         'default',
         'htn',
-        'orders',
         'readonly',
-        'scoped',
       ])
     })
 
@@ -253,9 +236,5 @@ describe('agents/registry', function () {
     it('returns the default agent', function () {
       expect(defaultAgent()).to.equal(AGENT_REGISTRY.default)
     })
-  })
-
-  it('bench-htn-agent can create the new files its objectives plan', function () {
-    expect(AGENT_REGISTRY['bench-htn-agent'].allowedTools).to.include('create_file')
   })
 })

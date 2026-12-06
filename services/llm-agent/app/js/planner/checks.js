@@ -1,0 +1,224 @@
+// @ts-check
+
+import { listAnchors, maskComments } from '../latex/structure.js'
+import { hasPackage } from '../latex/ops.js'
+import { tableSizes } from '../latex/tables.js'
+import { compileAndCheck } from '../tools/compile_and_check.js'
+import { fetchPdfText } from '../pdf/fetch.js'
+import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.js'
+import { contentOf } from './draft.js'
+
+/**
+ * What is checked after every write, without an LLM:
+ *   - always: the project compiles, what was written fits the page, and its
+ *     references exist;
+ *   - the plan's own checks: facts the request fixes (a size, a count, a
+ *     wording, a font), on an order's region or on the whole project.
+ * They judge the result, never which construct produced it.
+ *
+ * @typedef {{kind: string, params: Record<string, any>}} Check
+ * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any}} Evidence
+ *   text: the source checked (a region, or everything)
+ * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
+ *   says: the line the executor reads; run: the verdict
+ * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
+ */
+
+/** Content this far past the text width is visible; below it, it rarely is. */
+const MAX_OVERFLOW_PT = 10
+
+const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+const within = (n, p) => n >= (p.equals ?? p.min ?? (p.max == null ? 1 : 0)) && n <= (p.equals ?? p.max ?? Infinity)
+const range = p =>
+  p.equals != null ? `exactly ${p.equals}` : p.min != null && p.max != null ? `between ${p.min} and ${p.max}` : p.max != null ? `at most ${p.max}` : `at least ${p.min ?? 1}`
+
+/** "(?i)" in front of a pattern is not JavaScript. */
+const regex = p => {
+  const [, inline = '', source] = /** @type {RegExpExecArray} */ (/^(?:\(\?([ims]+)\))?([\s\S]*)$/.exec(String(p.pattern)))
+  return new RegExp(source, [...new Set(`${p.flags ?? ''}${inline}`.replace(/[^imsu]/g, ''))].join(''))
+}
+
+/** The names under which TeX Live embeds common fonts. */
+const FONTS = {
+  calibri: ['carlito', 'crlt'],
+  cambria: ['caladea'],
+  arial: ['arimo', 'liberationsans', 'helvetica', 'nimbussans', 'texgyreheros'],
+  helvetica: ['nimbussans', 'texgyreheros', 'arial', 'arimo'],
+  times: ['tinos', 'liberationserif', 'nimbusrom', 'termes'],
+  timesnewroman: ['times', 'tinos', 'liberationserif', 'nimbusrom', 'termes'],
+  palatino: ['pagella', 'palladio'],
+  computermodern: ['cmr', 'lmroman', 'latinmodern'],
+}
+
+/** @type {Record<string, CheckKind>} */
+export const CHECKS = {
+  // ── on the source ──
+  source_contains: {
+    says: p => `${p.absent ? 'must NOT contain' : 'must contain'} the exact text ${JSON.stringify(p.text)}`,
+    run: (p, e) => {
+      const found = e.text.includes(String(p.text))
+      return [found === !p.absent, found ? 'it is there' : 'it is not there']
+    },
+  },
+  source_regex: {
+    says: p => `${p.absent ? 'must NOT match' : 'must match'} the JavaScript regular expression /${p.pattern}/${p.flags ?? ''}`,
+    run: (p, e) => {
+      const found = regex(p).test(e.text)
+      return [found === !p.absent, found ? 'it matches' : 'it does not match']
+    },
+  },
+  table_dims: {
+    says: p => `must have a table with ${p.rows ?? 'any number of'} rows (or one more, if that does not count the header) and ${p.cols ?? 'any number of'} columns`,
+    run: (p, e) => {
+      const sizes = tableSizes(e.text)
+      const fits = t => (p.rows == null || t.rows === Number(p.rows) || t.rows === Number(p.rows) + 1) && (p.cols == null || t.cols === Number(p.cols))
+      return [sizes.some(fits), sizes.length ? `rows × columns, header included: ${sizes.map(t => `${t.rows}×${t.cols}`).join(', ')}` : 'there is no table']
+    },
+  },
+  env_count: {
+    says: p => `must contain ${range(p)} ${p.name} (environment, or sectioning command)`,
+    run: (p, e) => {
+      const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
+      const n = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
+      return [within(n, p), `there are ${n}`]
+    },
+  },
+  paragraph_count: {
+    says: p => `must contain ${range(p)} text paragraph(s) (separated by blank lines, outside environments)`,
+    run: (p, e) => {
+      const n = listAnchors(e.text).filter(a => a.kind === 'paragraph').length
+      return [within(n, p), `there are ${n}`]
+    },
+  },
+  package_loaded: {
+    says: p => `the project must load the package ${p.name}`,
+    run: (p, e) => [hasPackage(e.root, String(p.name)), 'judged on the preamble'],
+  },
+
+  // ── on the PDF ──
+  pdf_page_count: {
+    says: p => `the PDF must have ${range(p)} page(s)`,
+    run: (p, e) => [within(e.compiled.pageCount ?? 0, p), `it has ${e.compiled.pageCount}`],
+  },
+  pdf_text_on_page: {
+    says: p => `the text ${JSON.stringify(p.text)} must be in the PDF${p.page ? ` on page ${p.page}` : ''}${p.parity ? ` on ${p.parity} pages` : ''}`,
+    run: (p, e) => {
+      const on = e.pdf.pages.filter(x => norm(x.spans.map(s => s.text).join(' ')).includes(norm(p.text))).map(x => x.number)
+      const here = n => (p.page == null || n === Number(p.page)) && (p.parity == null || n % 2 === (p.parity === 'odd' ? 1 : 0))
+      // an even-page header cannot show in a document of one page
+      return [on.some(here) || (p.page == null && !e.pdf.pages.some(x => here(x.number))), on.length ? `it is on page(s) ${on.join(', ')}` : 'it is on no page']
+    },
+  },
+  pdf_text_position: {
+    says: p => `the text ${JSON.stringify(p.text)} must be at the ${p.position} of ${p.page ? `page ${p.page}` : 'its page'}`,
+    run: (p, e) => {
+      const found = e.pdf.pages
+        .filter(x => p.page == null || x.number === Number(p.page))
+        .flatMap(x => x.spans.filter(s => norm(s.text).includes(norm(p.text))).map(s => s.top / x.height))
+        .map(y => (y < 0.33 ? 'top' : y > 0.67 ? 'bottom' : 'middle'))
+      return [found.includes(p.position), found.length ? `it is at the ${[...new Set(found)].join(', ')}` : 'it is not there']
+    },
+  },
+  pdf_font: {
+    says: p => `the PDF must use the font ${p.family}`,
+    run: (p, e) => {
+      const used = [...new Set([...Object.values(e.pdf.fonts).map(f => f.family), ...e.pdf.fontNames.map(n => n.replace(/^[A-Z]{6}\+/, ''))])]
+      const names = [norm(p.family), ...(FONTS[norm(p.family)] ?? [])]
+      return [used.some(u => names.some(n => norm(u).includes(n))), `it uses ${used.slice(0, 8).join(', ')}`]
+    },
+  },
+  // an issue pdf/facts.js finds: stranded_heading, image_overflow, ...
+  pdf_no_issue: {
+    says: p => `the PDF must have no ${p.issue}`,
+    run: (p, e) => {
+      const hits = analyzePdf(e.pdf, e.compiled, e.files).issues.filter(i => i.type === p.issue && (p.page == null || i.page == null || i.page === p.page))
+      return [!hits.length, hits.length ? hits.slice(0, 3).map(i => i.detail).join(' | ') : 'none']
+    },
+  },
+}
+
+/**
+ * Compile the saved draft and judge it.
+ *
+ * @param {import('./draft.js').Draft} draft
+ * @param {{orders: Array<{id: string, checks: Check[]}>, checks: Check[]}} plan
+ * @param {Build} [build]
+ * @returns {Promise<{failures: string[], checked: number, badness: number}>} badness orders drafts: lower is better
+ */
+export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
+  const compiled = await build.compile({}, draft.ctx)
+  const errors = compiled.errors ?? []
+  const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
+  const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
+  const evidence = { root: draft.root?.text ?? '', files, compiled, pdf }
+  const failures = []
+  let checked = 0
+
+  const check = (/** @type {Check[]} */ checks, /** @type {string} */ where, /** @type {string} */ text) => {
+    for (const { kind, params } of checks) {
+      // with a compile error the PDF is missing or half made: fix that first
+      if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
+      checked++
+      const [pass, found] = verdict(kind, params, { ...evidence, text })
+      if (!pass) failures.push(`${where}: ${CHECKS[kind].says(params)}. Found: ${found}`)
+    }
+  }
+  for (const order of plan.orders) {
+    const segment = draft.segments.find(s => s.id === order.id)
+    if (!segment?.written) failures.push(`${order.id}: the region was not written`)
+    else check(order.checks, order.id, segment.text)
+  }
+  check(plan.checks, 'project', Object.values(files).join('\n'))
+
+  failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
+  if (!compiled.success && !errors.length) failures.push(`the project does not compile: ${compiled.hint ?? compiled.status}`)
+  if (!errors.length) failures.push(...overflows(compiled, draft), ...undefinedReferences(compiled, draft))
+  // no PDF is worse than errors, and errors are worse than any failed check
+  return { failures, checked: checked + 3, badness: (compiled.pageCount ? 0 : 1000) + (errors.length ? 100 : 0) + failures.length }
+}
+
+/** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
+function verdict(kind, params, evidence) {
+  try {
+    return CHECKS[kind].run(params, evidence)
+  } catch {
+    return [true, '']
+  }
+}
+
+/**
+ * The file a log entry is about and its lines; `at(n)` quotes line n, because
+ * the executor sees no line numbers.
+ */
+function source(entry, draft) {
+  const file = draft.file(entry.file?.replace(/^\.\//, '')) ?? draft.files.find(f => f.segments.includes(draft.root))
+  const lines = file ? contentOf(file).split('\n') : []
+  return { file, lines, at: n => (lines[n - 1] == null ? '' : ` at ${file.path}:${n}: ${lines[n - 1].trim().slice(0, 200)}`) }
+}
+
+const compileError = (e, draft) => `compile error: ${String(e.message).split('\n')[0]}${source(e, draft).at(Number(e.line))}`
+
+/** Boxes too wide for the page, on lines that were not in the file before. */
+function overflows(compiled, draft) {
+  const found = []
+  for (const t of compiled.typesetting ?? []) {
+    const range = reportLines(t.message)
+    if (!range || !/\\hbox/.test(t.message) || overfull(t.message) < MAX_OVERFLOW_PT) continue
+    const { file, lines, at } = source(t, draft)
+    const before = new Set(file?.original.split('\n').map(l => l.trim()))
+    if (!lines.slice(range[0] - 1, range[1]).some(l => l.trim() && !before.has(l.trim()))) continue
+    found.push(`everything must fit the text width. Found: ${Math.round(overfull(t.message))}pt too wide${at(range[0])}`)
+  }
+  return found.slice(0, 3)
+}
+
+/** Undefined \ref and \cite keys, in the text that was written. */
+function undefinedReferences(compiled, draft) {
+  const written = draft.segments.filter(s => s.written).map(s => s.text).join('\n')
+  return (compiled.warnings ?? [])
+    .map(w => String(w.message))
+    .filter(m => UNDEFINED_REF.test(m) && written.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
+    .slice(0, 3)
+    .map(m => `every reference and citation must resolve. Found: ${m.split('\n')[0]}`)
+}

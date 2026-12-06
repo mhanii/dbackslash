@@ -20,10 +20,7 @@ import { grep } from './grep.js'
 import { askQuestion } from './ask_question.js'
 import { searchDocs } from './search_docs.js'
 import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js'
-import { requestScope } from './request_scope.js'
-import { listAnchorsTool } from './scope.js'
 import { pdfFacts } from './pdf_facts.js'
-import { markDone } from './mark_done.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -299,39 +296,6 @@ export const TOOL_REGISTRY = {
         .describe('1-indexed page; omit for the whole document'),
     }),
     execute: pdfFacts,
-  },
-
-  list_anchors: {
-    description: loadPrompt('list_anchors'),
-    usagePrompt:
-      'List the anchors (preamble, sec:k, env:<name>:k, par:k) of a LaTeX file with their current line ranges.',
-    inputSchema: z.object({
-      path: z.string().describe('File path'),
-    }),
-    execute: listAnchorsTool,
-  },
-
-  request_scope: {
-    description: loadPrompt('request_scope'),
-    usagePrompt:
-      'Ask the planner to let you edit a region outside your current scope (give the anchor and why).',
-    inputSchema: z.object({
-      path: z.string().describe('File path'),
-      anchor: z
-        .string()
-        .describe('Anchor id from list_anchors, "file" for the whole file, or "new" to create the file'),
-      reason: z.string().describe('One sentence: why the task needs this region'),
-    }),
-    execute: requestScope,
-  },
-
-  mark_done: {
-    description: loadPrompt('mark_done'),
-    usagePrompt: 'Finish the current to-do objective (its checks and a compile run first).',
-    inputSchema: z.object({
-      id: z.string().describe('Id of the current objective, from the plan step'),
-    }),
-    execute: markDone,
   },
 }
 

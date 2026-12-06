@@ -33,8 +33,9 @@ export class AgentPipeline extends Pipeline {
    * @param {string} opts.userId    - owner of the throwaway projects
    * @param {string} opts.model     - overrides the agent's model
    * @param {number} [opts.temperature] - overrides the agent's temperature
+   * @param {number} [opts.features] - overrides a planned agent's number of features
    */
-  constructor({ agentName, userId, model, temperature }) {
+  constructor({ agentName, userId, model, temperature, features }) {
     super()
     if (!agentName) {
       throw new Error('agent pipeline requires --agent <bench agent name>')
@@ -51,6 +52,7 @@ export class AgentPipeline extends Pipeline {
     this.userId = userId
     this.model = model
     this.temperature = temperature
+    this.features = features
   }
 
   get name() {
@@ -99,6 +101,7 @@ export class AgentPipeline extends Pipeline {
       agentName: this.agentName,
       model: this.model,
       temperature: this.temperature,
+      features: this.features,
     })
 
     const runDoc = await getStepsForRunInProject(projectId, runId)

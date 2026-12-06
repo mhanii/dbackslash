@@ -179,120 +179,58 @@ The `req`/`htn` loop modes attached symbolic checks to the free agent loop: when
 - Check feedback said *what* failed but not *which region* it belonged to.
 - The executor saw a paraphrase of a check ("mentions the state vector"), not the check itself (literal `"state vector"`).
 
-### Work orders: the planner → executor contract
+### Work orders and HTN decomposition (2026-12-05)
 
-`planner/orders.js`:
+The answer to Phase C: one planner call that sees the whole project and writes **work orders** (region, intent, checks), then one executor call that writes every region. First measured on edits of existing documents, deepseek-v4-flash, t=0, 2 repetitions (code before the simplification below):
 
-1. **One planner call** sees the whole project, numbered, plus the anchor ids. It writes one **work order** per region: anchor, intent (its decisions, concise) and a **contract**, i.e. checks on that region's text.
-2. **One executor call**, which is not an agent:
-   - sees the project once, with every order's region marked inline (`%%>>> BEGIN w1 … %%<<< END w1`);
-   - gets each order's intent and its contract rendered exactly as it will be evaluated (`renderCheck`: "must contain the exact text …", "must NOT contain …");
-   - returns the full new text of every region.
-3. **Code** applies the edits end to start as tracked changes, compiles and checks.
-4. **Repair** happens only on failure:
-   - It gets only the owning orders, the failures, the offending source lines and the preamble.
-   - Compile errors are attributed to orders by line. CLSI paths come as `./main.tex`, so they are normalised first.
-   - Reference/PDF failures are dropped while the compile fails, because they are consequences of the error.
-5. **Context budget:**
-
-   | call | sees |
-   |---|---|
-   | planner | the whole project |
-   | executor | the project once, regions marked inline, no second copy |
-   | repair | failing orders + preamble only |
-
-   - Projects over 60k characters fall back to preambles + region texts.
-   - Output caps (planner 24k, fill 32k, repair 24k tokens) cut runaway reasoning; one repair had run to 65k tokens before the path bug was fixed.
-6. **Inspectability:** every planner/executor step stores its system prompt, prompt and raw reply on the run.
-
-**Results**, deepseek-v4-flash, t=0, 2 reps each (`compare-2026-12-05T18-00-04`, `scoped-edits-2026-12-05T18-06-20`):
-
-| scenario | `default` (free loop) | `htn` (work orders) |
+| scenario | `default` (free loop) | `htn` |
 |---|---|---|
 | 6 exact changes (9 gold checks) | 5–7 calls, ~35k input, 9/9 | 2 calls, ~3.1k input, 9/9 |
 | "improve how it looks" | 9–10 calls, rewrote 43–51% of lines | 2 calls, rewrote 14–17% |
 | "add details to Methods" | 5–9 calls | 2 calls |
 | 4 scoped-edit scenarios ×2 | 8/8 clean, avg 30.7k input, $0.0029, 9.1 s | 8/8 clean, avg 2.5k input, $0.0013, 6.9 s |
 
-- All 24 `htn` runs: exactly 2 LLM calls, 0 repairs, input tokens 12–15× lower.
-- On the exact-change task, cost and time are about even: the planner's hidden reasoning (~2k output tokens) offsets the input saving.
+### One planner (2026-12-06)
 
-### Phase D: HTN decomposition (2026-12-05)
+The planner had grown to five modes, with features that enforced constructs through checks, and rules for the cases where those checks contradicted each other or what compiles. It is now one pipeline (`services/llm-agent/app/js/planner/`; `index.js` gives the reading order):
 
-`planner/domain/latex.hddl` + `planner/hddl.js` (parser and domain checks) + `planner/htn.js` (total-order, SHOP-style decomposition with backtracking):
+1. **Plan** (`plan.js`, one LLM call): orders, features and tasks. Code checks the plan against the project and decomposes the tasks over `latex.hddl` (`htn.js`, total-order, SHOP-style). A plan that does not fit goes back once with the reason; if it still does not fit, the agent loop takes over. The LLM never writes HDDL: L2HP found it valid in 1.3% of cases.
+2. **Actions in code** (`execute.js`): packages, class options, bibliography entries, renames with their references, removals. They run before the executor, so it sees their result.
+3. **Write** (one LLM call): the project with the ordered regions marked, the orders, how to build their features, and the checks. The reply is the new text of each region.
+4. **Check** (`checks.js`), then repair: the same call with the failures listed, at most twice. The best draft is kept, and a repair that makes it worse is undone.
 
-- **The planner never writes HDDL.** L2HP found LLM-written HDDL valid in 1.3% of cases. Instead the planner emits a **task network** over the domain's compound tasks:
-  - `edit`, `new-file`, `cite`, `use-package`, `rename-file`, `remove-file`
-  - each region argument is a work order
-- **Preconditions are evaluated on the live project:** `package-loaded` (including options, class-loaded and package-loaded packages), `bib-has`, `entry-given`, `bib-target` (entry kind matches thebibliography vs .bib), `file-exists`, `referenced`.
-- **Methods encode what an agent tends to forget:**
-  - renaming updates every `\input`/`\include`/`\includegraphics`/`\bibliography` reference
-  - removing a still-referenced file has no method, and the planner is told where it is referenced
-  - citing a new key inserts its entry first
-  - every edit ends in `ensure-dependencies`
-- **A network that does not decompose goes back to the planner with the failed precondition,** e.g. `m-cite-new needs (entry-given b)`. It gets one correction round, shared with unknown-anchor errors.
-- **Primitives are either generative or deterministic:**
+Decisions that keep it small:
+- **Features are data and only advise** (`features.js`). What the planner reads (`is`) is separate from what the executor reads (`how`). They add no checks, so two features cannot contradict each other. A combination that needs its own construct is one more slot, e.g. `rowAndColumnColors`. `features: n` in the registry, or `--features N` in the benchmark, gives the planner the first n of 50.
+- **Checks are on outcomes.** Always: it compiles, nothing new is 10pt or more too wide, references resolve. Plus the facts of the request that the planner lists.
+- **Edits happen on a draft in memory** (`draft.js`) and are saved as tracked changes. Text a collaborator changed meanwhile is not overwritten.
 
-  | kind | primitives | run by |
-  |---|---|---|
-  | generative | `write-region`, `write-new-file` | one executor call |
-  | deterministic | `insert-package`, `insert-bib-entry`, `move-file`, `delete-file`, `update-references`, `ensure-dependencies` | code (`planner/latexOps.js`) |
+**TeXpert Hard**, n=40, deepseek-v4-flash, t=0, one run each:
 
-- **Execution order:** file operations, then the batched fill, then deterministic content steps in plan order, each re-checking its precondition on the live text.
-  - Code never edits text the executor is rewriting from an older copy.
-  - `ensure-dependencies` loads what the new text needs, using unambiguous provider facts in `planner/domain/packages.js`. It also moves any `\usepackage` the executor wrote into the body ("Can be used only in preamble", seen on TeXpert Hard).
-  - Package edge cases handled:
-    - a missing option is added in place, or via `\PassOptionsToPackage` when the class/another package loads it;
-    - new packages go before `hyperref`, except `cleveref`;
-    - inserts land after multi-line `\usepackage`.
-- **Repair order:**
-  1. symbolic: packages named by compile errors ("Undefined control sequence" on a line, "Environment X undefined") and stray `\usepackage`, with no LLM;
-  2. then the targeted LLM repair.
+| run | mean | no PDF | tokens per task |
+|---|---|---|---|
+| **one planner, 50 features** (run as 10 + 30 tasks) | **9.325** | 0 | 31.6k |
+| before, hybrid, 50 features | 9.225 | 0 | 33.9k |
+| before, htn, 50 features, placement rules | 9.125 | 0 | 29.9k |
+| before, htn, 8 features | 8.95 | 0 | 26.3k |
+| before, htn, 50 features | 8.925 | 1 | 32.9k |
 
-**Where a construct can go (`latex/placement.js`, 2026-12-06).** Some LaTeX constructs cannot compile in some containers, whichever feature or model wrote them. Six rules, each a fatal pdflatex error:
+**Reading:** the score held with about 6,000 fewer lines. Differences of 0.1–0.2 are within the noise of single runs, so this does not show the new version is better.
 
-| rule | construct | fails inside |
-|---|---|---|
-| `float` | figure, table, algorithm environments | a table cell, minipage, box command argument, note, another float |
-| `subfloat` / `caption` | subfigure, `\subcaptionbox`; `\caption` | anywhere without a float around it or `\captionsetup{type=..}` before it |
-| `longtable-caption` | `\caption`, `\captionof`, `\captionsetup`, sub-figures | a longtable cell (the table's caption is fine as a row of its own) |
-| `longtable-place` | longtable | multicols, a table cell, a two-column page |
-| `cell-alignment` | `\centering`, `\raggedright`, `\raggedleft` (in the cell or the last column's `>{..}`) | the last cell of a row ended by `\\` that more rows or rules follow |
-| `verbatim` | `\verb`, verbatim, lstlisting, minted | a command argument, a tabularx body |
+**Limits:**
+- Features are ordered by their use on TeXpert, and part of their advice was written after TeXpert failures, so part of the score may be specific to it.
+- The edits of existing documents above have not been measured again on this version.
+- The planner does not see a feature's `how`, so its intent can contradict it. F094789B (7): the planner dictated a layout with plain text instead of real sub-captions, and the executor followed it.
 
-- **Read from the source tree:** environments and command arguments, comments masked, `\iffalse` blocks and verbatim bodies skipped. The document's own commands are judged where they are used (their body replaces the use). What the document defines is not guessed at: definitions place nothing; inside its own environments the float, caption and verbatim rules say nothing; after it rebinds `\caption` the caption rules say nothing. `[H]` with the float package is not a float.
-- **Used twice:** every order gets a `placement` check (whole file, reported for the order's region) with the line and what to write instead; and `applyFeatures` drops a feature's hints and checks that require a construct which fails where the order puts the feature (`cellContents` puts figures in cells, `multipage` makes them longtable cells, `columns` puts content in columns), recorded as `placementConflicts`, showing the rule's alternative instead. A6F96BAB (figures with captions in a multipage table) failed to compile in both htn-50 runs on the direct DeepSeek provider because the figure feature asked for a float with sub-figures there; after the fix it scored 10 (one run).
-- **Verified:** `app/js/scripts/placement-matrix.mjs` compiles 176 construct × container and boundary cases with pdflatex and compares (0 disagreements). On the 1267 unique final documents of the benchmark runs: 0 reports on the 1022 that compile; 27 of the 245 that fail are reported, and every failure with one of these errors is reported except where the document rebinds `\caption` itself.
+## 7. Removed modes
 
-**Everything fits the text width (2026-12-06).** Overflow used to be checked only when the planner asked for it: a table 207pt too wide passed all 19 checks (B3AD614A). Every order now gets a `pdf_fits` check from TeX's own overfull reports: 10pt or more, on lines the order wrote (a wide table that was already in the region does not count). On the 80 documents of htn-50 and hybrid-50, the 12 above 10pt scored 8.67 on average, the rest 9.26.
+All of them run at commit `5941581340`.
 
-**`refs_resolved` reads named references only.** biblatex with the `ieee` style on the BibTeX backend makes LaTeX print "There were undefined references" when every citation resolves. The check believed it, and the repair added a second bibliography (40F05998).
+| mode | what it was | result | why it went |
+|---|---|---|---|
+| `scoped` | the agent loop, where a planner call sets the tools and the edit regions; `request_scope` asks for more | Phase B: 12/12 clean, 8% fewer input tokens than `default`; never run on TeXpert | no safety gain on those edits |
+| `req` | the agent loop, with symbolic checks fed back when it stops | 2 TeXpert tasks only: mean 9.0, 661k tokens per task | Phase C: 3–4× the calls for the same output |
+| `orders` | `htn` without the decomposition: the planner names preamble and bibliography regions itself | TeXpert Hard: 8.1 (3 failed), second version 8.9 (0 failed, 21.6k tokens) | a second strategy to maintain next to `htn` |
+| `hybrid` | `htn` with the planner writing the preamble itself | TeXpert Hard: 9.225 (33.9k tokens) | one more variant of the same pipeline, within noise of it |
+| `htn-agent` | the `htn` plan as a to-do list for the agent loop, `mark_done` checking each objective | 16 TeXpert Hard tasks: mean 8.438, 1 failed, 297k tokens per task | about 10× the tokens; archived in `services/llm-agent/archive/htn-agent/` |
 
-**Slots that paint over each other (`scripts/feature-pairs.mjs`, 2026-12-06).** Two slots can each compile and pass their checks while one hides the other in the PDF. `derive` gets all the order's features, so a slot can ask for the construct that shows both. The script renders each pair and reads the pixels or the page text:
-
-| slots | what went wrong | what the hint asks for |
-|---|---|---|
-| `rowColors` + `columnColors` | `\rowcolors` covers `\columncolor` completely | `\cellcolor` per column, shade picked by `\rownum` |
-| the same + a header row | `\rowcolor` on the header is covered | `\cellcolor` in each header cell |
-| `rowColors` or `columnColors` + `mergedCells` | the next row's colour covers part of a `\multirow` written in its first row | `\multirow{-n}` in the last row |
-| `oddEvenHeader` | longtable typesets `\endhead` once: `\ifodd\value{page}` in it shows the same header on every page | a second header (`\endevenhead`), chosen as each page starts |
-
-**Running the arms separately.** Work orders and HTN are two strategies of one pipeline (`planner/strategies.js`). They share the planner prompt skeleton, the executor, the checks and the repair, and differ in three things:
-
-| | `orders` | `htn` |
-|---|---|---|
-| tasks | `rename-file`, `remove-file` only | the domain's compound tasks |
-| expansion | one task → one primitive | HTN decomposition |
-| symbolic repair | yes (packages named by compile errors, option clashes) | yes |
-
-- Under `orders`, the planner must name implied regions as orders (preamble, bibliography).
-- Agents: `orders`/`bench-orders` and `htn`/`bench-htn`.
-
-**htn-agent: the plan as a to-do list (2026-12-06).** Same planner call, features and decomposition as `htn`, but the executor is the agent loop instead of one fill call (`planner/agenda.js`):
-- code runs the file operations only (renames with their reference updates, removals); packages, class options and bibliography entries are left to the agent
-- the to-do list: a `preamble` objective for the plan's packages and class options (folded into the order that owns the preamble, if any), then one objective per order with its intent, construct hints, citations and checks
-- only the current objective's regions may be edited, and only the tools they need are offered; a region an earlier objective changed is re-resolved by its anchor when its objective starts
-- `mark_done` runs the objective's checks plus a compile (errors only before the last objective, since the body may still be empty); failing checks refuse it twice, then it is accepted with the failures recorded
-- `request_scope` returns at once and the arbiter decides in the background; the decision appears in the plan step
-- an edit counts as in scope when the text it effectively changes lies in a region or the whitespace around one (`narrowEdit`): quoting `\begin{document}` to fill an empty body is no longer rejected. In the first smoke runs, about 50 of 58 rejections were of that kind.
-- The e2e scripts default to `--agents default,orders,htn`.
+Also removed: the placement rules (`latex/placement.js`, which constructs compile inside which containers) and the script that rendered pairs of feature slots. They existed because features enforced constructs. What they taught that is still needed is in the `how` texts of `features.js`.

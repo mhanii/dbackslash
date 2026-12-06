@@ -11,11 +11,11 @@
  *   - outside: fixed text segments (everything outside the gold regions) that
  *     no longer appear intact and in order: 0 means no collateral edits
  *   - checks: hard, symbolic checks of the request (all must pass)
- *   - compile errors, tokens, cost, latency, LLM steps, scope requests
+ *   - compile errors, tokens, cost, latency, LLM steps
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-scoped-edits.mjs \
- *     [--agents default,orders,htn] [--only <scenario>] [--reps 1]
+ *     [--agents default,htn] [--only <scenario>] [--reps 1]
  */
 
 import fs from 'node:fs'
@@ -30,7 +30,7 @@ import { mongoClient } from '../mongodb.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
-  default: { agents: 'default,orders,htn', reps: 1 },
+  default: { agents: 'default,htn', reps: 1 },
 })
 
 const SEED = String.raw`\documentclass{article}
@@ -87,7 +87,7 @@ const region = (doc, id) => {
 
 /**
  * Each scenario: request, gold anchors (resolved on SEED), hard checks on the
- * final main.tex. Anchor ids were checked against SEED with list_anchors.
+ * final main.tex. Anchor ids were checked against SEED with listAnchors (latex/structure.js).
  */
 const SCENARIOS = [
   {
@@ -210,7 +210,6 @@ async function main() {
         const checks = Object.fromEntries(
           Object.entries(scenario.checks).map(([name, fn]) => [name, !!fn(main)])
         )
-        const summary = out.steps.find(s => s.name === 'planner.summary')?.metadata ?? {}
         // every step that spent tokens is one LLM call (agent loop or planner)
         const llmSteps = out.steps.filter(s => (s.metadata?.inputTokens ?? 0) > 0).length
         const costUsd = out.steps.reduce((a, s) => a + (s.metadata?.costUsd ?? 0), 0)
@@ -230,15 +229,12 @@ async function main() {
           latencyMs: out.totals.latencyMs,
           wallMs,
           llmSteps,
-          scopeRequests: summary.scopeRequests ?? null,
-          scopeApproved: summary.scopeApproved ?? null,
-          outOfScopeRejections: summary.outOfScopeRejections ?? null,
           error: out.error ?? null,
           projectId: out.steps[0]?.metadata?.projectId,
         }
         rows.push(row)
         console.log(
-          `${scenario.id.padEnd(22)} ${agentName.padEnd(8)} outside=${row.outsideViolations} checks=${row.checksPassed}/${row.checksTotal} errors=${row.compileErrors} steps=${llmSteps} in=${row.inputTokens} $=${row.costUsd} ${Math.round(wallMs / 1000)}s scopeReq=${row.scopeRequests ?? '-'} rejected=${row.outOfScopeRejections ?? '-'}`
+          `${scenario.id.padEnd(22)} ${agentName.padEnd(8)} outside=${row.outsideViolations} checks=${row.checksPassed}/${row.checksTotal} errors=${row.compileErrors} steps=${llmSteps} in=${row.inputTokens} $=${row.costUsd} ${Math.round(wallMs / 1000)}s`
         )
       }
     }

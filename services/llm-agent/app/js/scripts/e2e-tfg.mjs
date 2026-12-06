@@ -16,7 +16,7 @@
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-tfg.mjs \
- *     [--agents default,orders,htn] [--scripts detailed,ambiguous] [--turns 8]
+ *     [--agents default,htn] [--scripts detailed,ambiguous] [--turns 8]
  */
 
 import fs from 'node:fs'
@@ -32,7 +32,7 @@ import { compileAndCheck } from '../tools/compile_and_check.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'scripts', 'model'],
-  default: { agents: 'default,orders,htn', scripts: 'detailed,ambiguous', turns: 8 },
+  default: { agents: 'default,htn', scripts: 'detailed,ambiguous', turns: 8 },
 })
 
 const SEED = String.raw`\documentclass[12pt,a4paper]{report}
