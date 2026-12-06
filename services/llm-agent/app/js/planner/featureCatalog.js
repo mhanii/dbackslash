@@ -58,13 +58,15 @@ export function extraFeatures(h) {
     }),
     'cross-references': simple('essential', 'labels (true when the request asks for references between parts), clever (true when references must name the kind, "Figure 2"), pageRefs (true)', {
       hints: ['cross-references: \\label right after the \\caption or the sectioning command, then \\ref / \\eqref / \\pageref; never a typed number'],
-      region: [['references something', String.raw`\\(?:ref|eqref|pageref|autoref|cref|Cref|nameref|vref)\{`]],
+      region: [['references something', String.raw`\\(?:ref|eqref|pageref|autoref|cref|Cref|nameref|vref|vpageref|crefrange|Crefrange|cpageref|Cpageref|labelcref|namecref)\*?\{`]],
       more(f, d) {
         if (yes(f.clever)) {
-          d.packages.push(['cleveref', ''])
+          // cleveref must load after hyperref: hyperref goes first here, so a
+          // later links feature cannot add it after cleveref
+          d.packages.push(['hyperref', ''], ['cleveref', ''])
           d.hints.push('\\cref{..} from cleveref (loaded after hyperref) names the kind for you; or \\autoref with hyperref')
         }
-        if (yes(f.pageRefs)) d.region.push(has('a page reference', String.raw`\\(?:pageref|vpageref|vref)\{`))
+        if (yes(f.pageRefs)) d.region.push(has('a page reference', String.raw`\\(?:pageref|vpageref|vref|cpageref|Cpageref)\*?\{`))
       },
     }),
     footnotes: simple('essential', 'count (how many the request asks for)', {
@@ -156,7 +158,7 @@ export function extraFeatures(h) {
     }),
 
     // ── extended (+30) ──
-    units: simple('extended', 'quantities (true)', { packages: ['siunitx'], hints: ['quantities with siunitx: \\qty{9.81}{\\metre\\per\\second\\squared}, numbers with \\num{..}, units alone with \\unit{..}'], region: [['siunitx quantities', String.raw`\\(?:qty|SI|si|unit|num|SIrange|qtyrange|ang)\b`]] }),
+    units: simple('extended', 'quantities (true)', { packages: ['siunitx'], hints: ['quantities with siunitx: \\qty{9.81}{\\metre\\per\\second\\squared}, numbers with \\num{..}, units alone with \\unit{..}'], region: [['siunitx quantities', String.raw`\\(?:qty|SI|si|unit|num|SIrange|qtyrange|ang|SIlist|qtylist|numlist|numrange|qtyproduct|numproduct|tablenum)\b`]] }),
     chemistry: simple('extended', 'formulas (true), reactions (true)', { packages: [['mhchem', 'version=4']], hints: ['chemical formulas and reactions with mhchem: \\ce{H2O}, \\ce{A + B -> C}'], region: [['chemical formulas', String.raw`\\ce\{|\\chemfig\{|\\ch\{`]] }),
     matrix: simple('extended', 'delimiters ("parentheses"|"brackets"|"bars"|"none"), size (e.g. "3x3")', { packages: ['amsmath'], hints: ['matrices with amsmath: pmatrix (parentheses), bmatrix (brackets), vmatrix (bars), matrix (none); rows end with \\\\'], region: [['a matrix', String.raw`\\begin\{(?:[pbvBV]?matrix|smallmatrix|array)\*?\}`]] }),
     cases: simple('extended', 'branches (how many)', { packages: ['amsmath'], hints: ['piecewise definitions with \\begin{cases} value & condition \\\\ ... \\end{cases} (amsmath)'], region: [['a cases environment', String.raw`\\begin\{(?:cases|dcases|rcases|numcases)\*?\}`]] }),

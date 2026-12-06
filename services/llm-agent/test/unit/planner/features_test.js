@@ -144,5 +144,21 @@ describe('planner/features', function () {
       expect([cols.test(inside), imgs.test(inside), lists.test(inside)]).to.deep.equal([true, true, true])
       expect([imgs.test(outside), lists.test(outside)]).to.deep.equal([false, false])
     })
+
+    it('loads hyperref before cleveref, whichever feature comes first', function () {
+      const p = plan()
+      applyFeatures(p, [order([{ kind: 'cross-references', clever: true }, { kind: 'links', clickable: true }])], 'essential')
+      const pkgs = p.tasks.filter(t => t[0] === 'use-package').map(t => t[1])
+      expect(pkgs.indexOf('hyperref')).to.be.below(pkgs.indexOf('cleveref'))
+    })
+
+    it('accepts the starred and range forms of references and siunitx lists', function () {
+      const all = featuresOf('extended')
+      const re = (kind, slots) => all[kind].derive(slots).region.map(c => toRegExp(c.params.pattern))
+      const [ref] = re('cross-references', {})
+      expect(['\\ref*{fig:x}', '\\crefrange{a}{b}', '\\cpageref{a}'].map(x => ref.test(x))).to.deep.equal([true, true, true])
+      const [units] = re('units', {})
+      expect(units.test('\\SIlist{1;2;3}{\\metre}')).to.equal(true)
+    })
   })
 })
