@@ -810,8 +810,22 @@ export async function executePlan(p) {
       const path = b.path || orders[0]?.path
       const content = contents[path]
       const a = content != null && b.anchor ? resolveAnchor(content, b.anchor) : null
-      if (!a || scope.regions.some(r => r.path === path && r.from < a.to && a.from < r.to)) {
-        extras.push({ path, anchor: b.anchor, applied: false })
+      if (!a) {
+        extras.push({ path, anchor: b.anchor, applied: false, reason: content == null ? `no file ${path}` : `no anchor ${b.anchor}` })
+        continue
+      }
+      // the same span as a region already granted (an order's, or an earlier
+      // repair's extra): write that region, as the order when it is one
+      const same = scope.regions.find(r => r.path === path && r.from === a.from && r.to === a.to)
+      if (same) {
+        const owner = orders.find(o => o.region === same)
+        writes.push(owner ? { order: owner, region: same, newText: b.text } : { region: same, newText: b.text })
+        extras.push({ path, anchor: b.anchor, applied: true, ...(owner ? { as: owner.id } : {}) })
+        continue
+      }
+      const overlap = scope.regions.find(r => r.path === path && r.from < a.to && a.from < r.to)
+      if (overlap) {
+        extras.push({ path, anchor: b.anchor, applied: false, reason: `overlaps the granted region ${overlap.anchor}` })
         continue
       }
       const region = grantRegion(scope, path, content, b.anchor)

@@ -197,6 +197,27 @@ describe('planner/orders', function () {
     expect(state.doc).to.include('% repaired')
   })
 
+  it('applies a repair block for a region the plan already owns (from benchmark runs)', async function () {
+    // 40F05998: the preamble was order w1; the repair sent it as an extra,
+    // which was dropped as overlapping instead of written as w1
+    const state = fakeDocUpdater(DOC)
+    const steps = []
+    const generate = fakeGenerate(
+      JSON.stringify({
+        orders: [
+          { id: 'w1', path: 'main.tex', anchor: 'preamble', intent: 'keep the class', checks: [] },
+          { id: 'w2', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] },
+        ],
+      }),
+      '<region id="w1">\n\\documentclass{article}\n</region>\n<region id="w2">\nIntro text.\n</region>',
+      '<region id="x" path="main.tex" anchor="preamble">\n\\documentclass{article}\n% repaired\n</region>\n<region id="w2">\nHello, intro text.\n</region>'
+    )
+    const p = await plan(state, generate, steps)
+    const out = await p.execute()
+    expect(out.extras).to.deep.equal([{ path: 'main.tex', anchor: 'preamble', applied: true, as: 'w1' }])
+    expect(state.doc).to.include('% repaired').and.include('Hello, intro text.')
+  })
+
   for (const planner of ['htn', 'orders'])
   it(`${planner}: fixes a missing package named by a compile error in code (symbolic repair)`, async function () {
     // a pre-existing \midrule outside any order breaks the build
