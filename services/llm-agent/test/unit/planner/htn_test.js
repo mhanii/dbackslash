@@ -62,6 +62,20 @@ describe('planner/htn', function () {
     expect(names(r)).to.deep.equal(['insert-bib-entry b', 'write-region w1', 'ensure-dependencies w1'])
   })
 
+  it('adds every given entry, cited or not, and creates the bibliography once it is needed', function () {
+    const plan = {
+      tasks: [['cite', 'k1', 'w1']],
+      orders: [{ id: 'w1', anchor: 'body' }],
+      bibEntries: { k1: '@article{k1, title={A}}', k2: '@article{k2, title={B}}', a: '\\bibitem{a} A.' },
+    }
+    const net = networkOf(plan, () => false, { entries: true })
+    expect(net).to.deep.equal([call('cite', 'k1', 'w1'), call('add-entry', 'k2'), call('add-entry', 'a')])
+    expect(networkOf(plan, () => false)).to.deep.equal([call('cite', 'k1', 'w1')])
+    const r = decompose(net, world({ bibEntries: plan.bibEntries }))
+    // no .bib yet: each BibTeX entry may create it (code re-checks the live project); a is known
+    expect(names(r)).to.deep.equal(['create-bibliography k1', 'write-region w1', 'ensure-dependencies w1', 'create-bibliography k2'])
+  })
+
   it('explains why a new key cannot be cited', function () {
     expect(names(decompose([call('cite', 'b', 'w1')], world()))).to.match(/m-cite-new needs \(entry-given b\)/)
   })
