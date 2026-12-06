@@ -337,9 +337,13 @@ async function planWithStrategy({ strategy, input, ctx, model, temperature, sign
     }
     bound = bindOrders(plan, files)
     // features become tasks, checks and hints before decomposition
-    if (strategy.features) applyFeatures(plan, bound.orders, strategy.featureTier)
+    const applied = strategy.features ? applyFeatures(plan, bound.orders, strategy.featureTier, request) : null
     expansion = strategy.expand({ plan, bound, files, paths })
-    await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, { strategy: strategy.name, ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }) })
+    await charge('planner.expand', { inputTokens: 0, outputTokens: 0, latencyMs: 0 }, {
+      strategy: strategy.name,
+      ...(applied?.dropped.length ? { unbackedSlots: applied.dropped } : {}),
+      ...(expansion.ok ? { primitives: expansion.primitives } : { error: expansion.error }),
+    })
     const problems = [
       ...(bound.unknown.length ? [`these anchors do not exist: ${bound.unknown.join(', ')} (use only ids from the listing, or "new" for a new file)`] : []),
       ...(expansion.ok ? [] : [`the tasks cannot be executed: ${expansion.error}`]),
