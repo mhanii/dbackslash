@@ -169,6 +169,16 @@ describe('planner/features', function () {
       expect([block.test('\\begin{quote}x\\end{quote}'), block.test("``inline''")]).to.deep.equal([true, false])
     })
 
+    it('accepts a boxed display in tcolorbox and fixed-width rules', function () {
+      const all = featuresOf('full')
+      const [boxed] = all['boxed-math'].derive({}).region.map(c => toRegExp(c.params.pattern))
+      expect(['\\begin{tcolorbox}\\[ E=mc^2 \\]\\end{tcolorbox}', '$\\boxed{x}$', '\\fbox{$x$}'].map(x => boxed.test(x))).to.deep.equal([true, true, true])
+      const [rule] = all['horizontal-rules'].derive({}).region.map(c => toRegExp(c.params.pattern))
+      expect(['\\rule{8cm}{0.4pt}', '\\rule{\\linewidth}{1pt}', '\\hrulefill'].map(x => rule.test(x))).to.deep.equal([true, true, true])
+      // an image placeholder box is not a rule
+      expect(rule.test('\\rule{4cm}{3cm}')).to.equal(false)
+    })
+
     it('accepts the starred and range forms of references and siunitx lists', function () {
       const all = featuresOf('extended')
       const re = (kind, slots) => all[kind].derive(slots).region.map(c => toRegExp(c.params.pattern))

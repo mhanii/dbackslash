@@ -305,7 +305,7 @@ export function extraFeatures(h) {
     'physics-notation': simple('full', 'braket (true), derivatives (true)', { hints: ['physics notation: \\ket, \\bra, \\braket (braket or physics), derivatives \\dv, \\pdv (physics) or \\frac{d}{dx} by hand'] }),
     // mathematics
     subequations: simple('full', 'count (sub-numbered equations)', { packages: ['amsmath'], hints: ['equations numbered (1a), (1b) with \\begin{subequations} around an align or several equation environments'], region: [['sub-numbered equations', String.raw`\\begin\{subequations\}|\\tag\{|\\begin\{subnumcases\}`]] }),
-    'boxed-math': simple('full', 'present (true)', { hints: ['framed equations: \\boxed{..} inside the math (amsmath), or empheq / tcolorbox for a whole display'], region: [['a framed equation', String.raw`\\boxed\{|\\begin\{empheq\}|\\fbox\{\s*\$|\\tcbhighmath`]] }),
+    'boxed-math': simple('full', 'present (true)', { hints: ['framed equations: \\boxed{..} inside the math (amsmath), or empheq / tcolorbox for a whole display'], region: [['a framed equation', String.raw`\\boxed\{|\\begin\{empheq\}|\\tcbhighmath|\\begin\{tcolorbox\}|\\tcbox|\\(?:f|color|fcolor|frame)box\s*(?:\{[^}]*\}\s*)*\{\s*\$`]] }),
     'math-symbols': simple('full', 'blackboard (true, \\mathbb), calligraphic (true, \\mathcal), boldVectors (true)', {
       hints: ['math alphabets: \\mathbb{R} (amssymb), \\mathcal{L}, \\mathfrak{g} (amssymb), bold vectors with \\bm{v} (bm) or \\mathbf{v}'],
       more(f, d) {
@@ -428,7 +428,7 @@ export function extraFeatures(h) {
         if (yes(f.levelStyles)) d.project.push(has('a style per list level', String.raw`\\setlist\s*\[[^\]]*\d|\\renewcommand\s*\{?\\(?:labelenum|labelitem|theenum)(?:i{1,3}|iv)\b|\\begin\{(?:enumerate|itemize)\}\s*\[`))
       },
     }),
-    'horizontal-rules': simple('full', 'between (what the rule separates)', { hints: ['a horizontal line between blocks: \\noindent\\rule{\\linewidth}{0.4pt}, \\hrule, or \\hrulefill'], region: [['a horizontal rule', String.raw`\\rule\s*(\[[^\]]*\])?\s*\{(?:\d*\.?\d*)?\\(?:line|text|column)width\}|\\hrule\b|\\hrulefill|\\HRule|\\titlerule|\\draw\b[^;]*--`]] }),
+    'horizontal-rules': simple('full', 'between (what the rule separates)', { hints: ['a horizontal line between blocks: \\noindent\\rule{\\linewidth}{0.4pt}, \\hrule, or \\hrulefill'], region: [['a horizontal rule', String.raw`\\rule\s*(\[[^\]]*\])?\s*\{[^{}]+\}\s*\{\s*\d*\.?\d+\s*(?:pt|mm|bp|em|ex|px)\s*\}|\\hrule\b|\\hrulefill|\\HRule|\\titlerule|\\draw\b[^;]*--`]] }),
     'text-decoration': simple('full', 'underline (true), strikeout (true), highlight (true)', { hints: ['underline with \\underline or \\uline (ulem, breaks across lines), strike-out with \\sout (ulem) or \\st (soul), highlight with \\hl (soul) or \\colorbox'], region: [['decorated text', String.raw`\\underline|\\uline|\\uuline|\\uwave|\\sout|\\xout|\\st\{|\\hl\{|\\ul\{|\\colorbox|\\highLight|\\hlc\b`]] }),
     multilingual: simple('full', 'languages (the languages the document mixes)', {
       hints: ['several languages: babel with all of them (\\usepackage[english,spanish]{babel}, last is main) and \\foreignlanguage{..}{..} / \\begin{otherlanguage}{..}'],
