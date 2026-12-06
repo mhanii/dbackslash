@@ -219,7 +219,15 @@ Decisions that keep it small:
 **Limits:**
 - Features are ordered by their use on TeXpert, and part of their advice was written after TeXpert failures, so part of the score may be specific to it.
 - Edits of an existing document were measured again on this version (`e2e-scoped-edits.mjs`, 4 scenarios × 3): 12/12 clean, all checks, 4.5k input tokens, 4.3 s. They caught a lost `\bibitem` key that TeXpert cannot show.
-- The planner does not see a feature's `how`, so its intent can contradict it. F094789B (7): the planner dictated a layout with plain text instead of real sub-captions, and the executor followed it.
+
+**The planner says what, the features say how (2026-12-06).** In F094789B (7) the planner dictated grey boxes and plain text as captions, against the figure feature's `how`, which it does not read. Now a feature's `is` carries the facts the planner decides with (TeX Live ships example images), the intent names no construct the request does not name, and the executor follows `how` when the two disagree.
+
+| tasks | before | after |
+|---|---|---|
+| the six that scored 7 or 8 | 7.67 | 9.17 and 9.0 (two runs) |
+| the first batch of 10 | 9.7 | 9.6 (37.3k tokens per task, before 29.9k) |
+
+The six were picked because they scored low, so part of their gain is regression to the mean. F094789B now uses real images in both runs and scores 8; in one of them its captions are still plain text.
 
 ## 7. Removed modes
 
