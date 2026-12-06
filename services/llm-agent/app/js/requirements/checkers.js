@@ -83,31 +83,43 @@ export function toRegExp(pattern, flags, extra = '') {
 
 /** @param {string} spec */
 export function countColumns(spec) {
-  let s = spec.replace(/\[[^\]]*\]/g, '') // S[table-format=..] and other options
-  // *{n}{inner}, the inner spec repeated (a nested repeat expands next round)
-  for (let m; (m = /\*\s*\{(\d+)\}\s*\{/.exec(s)); ) {
-    const open = m.index + m[0].length - 1
-    const end = groupEnd(s, open)
-    if (end < 0) return 0
-    s = s.slice(0, m.index) + s.slice(open + 1, end).repeat(Number(m[1])) + s.slice(end + 1)
-  }
-  // drop every braced group (>{..} <{..} @{..} !{..} and widths, nested
-  // braces included) and every command name; each letter left is a column
-  // type, the custom ones of \newcolumntype included
-  let out = ''
+  return columnsIn(spec, 0)
+}
+
+/**
+ * Columns of a spec: braced groups (>{..} <{..} @{..} !{..}, widths, nested
+ * braces included), options and command names count nothing; every other
+ * letter is a column type (custom \newcolumntype ones too); *{n}{inner}
+ * counts n times inner, multiplied, never expanded. 0 on unbalanced braces.
+ * @param {string} s
+ * @param {number} depth
+ */
+function columnsIn(s, depth) {
+  if (depth > 8) return 0
+  let n = 0
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === '{') {
+    const c = s[i]
+    if (c === '*') {
+      const m = /^\*\s*\{(\d+)\}\s*\{/.exec(s.slice(i))
+      if (!m) continue
+      const open = i + m[0].length - 1
+      const end = groupEnd(s, open)
+      if (end < 0) return 0
+      n += Number(m[1]) * columnsIn(s.slice(open + 1, end), depth + 1)
+      i = end
+    } else if (c === '{') {
       const end = groupEnd(s, i)
       if (end < 0) return 0
       i = end
-    } else if (s[i] === '\\') {
+    } else if (c === '[') {
+      const end = s.indexOf(']', i)
+      i = end < 0 ? s.length : end
+    } else if (c === '\\') {
       const m = /^\\(?:[A-Za-z]+|.)/.exec(s.slice(i))
       i += (m?.[0].length ?? 1) - 1
-    } else if (/[@!<>]/.test(s[i])) {
-      // its group follows; nothing to count
-    } else out += s[i]
+    } else if (/[A-Za-z]/.test(c)) n++
   }
-  return (out.match(/[A-Za-z]/g) ?? []).length
+  return n
 }
 
 /** Index of the "}" closing the group opened at s[i] === "{", or -1. */
@@ -155,7 +167,8 @@ export function tableRows(body) {
 
 export function countRows(body) {
   return body
-    .split(/\\\\(?:\[[^\]]*\])?|\\tabularnewline\b/)
+    // a row ends with \\\\ or \\tabularnewline, starred or not, with its spacing
+    .split(/(?:\\\\|\\tabularnewline\b)\*?(?:\s*\[[^\]]*\])?/)
     .map(r =>
       r
         .replace(/\\(hline|toprule|midrule|bottomrule|cline\{[^}]*\}|cmidrule(\([^)]*\))?\{[^}]*\}|rowcolor(\[[^\]]*\])?\{[^}]*\}|endhead|endfirsthead|endfoot|endlastfoot)/g, '')

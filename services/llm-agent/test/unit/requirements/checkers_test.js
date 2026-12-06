@@ -51,6 +51,9 @@ describe('requirements/checkers', function () {
     expect(countColumns('|>{\\ccA}p{0.22\\textwidth}|>{\\ccB}p{0.22\\textwidth}|')).to.equal(2)
     expect(countColumns('l S[table-format=2.3] D{.}{.}{2}')).to.equal(3)
     expect(countColumns('*{2}{*{3}{c}|}')).to.equal(6)
+    // counted by multiplication: no million-letter string
+    expect(countColumns('*{1000}{*{1000}{c}}')).to.equal(1_000_000)
+    expect(countColumns('l{c')).to.equal(0)
   })
 
   it('counts a longtable header once, without its caption, and no footers (from benchmark runs)', function () {
@@ -60,6 +63,14 @@ describe('requirements/checkers', function () {
     const withHeader = '\\caption{T}\\tabularnewline\n\\hline\nA&B\\\\\n\\endfirsthead\nA&B\\\\\n\\endhead\nx&y\\\\\n\\endfoot\n1&2\\\\ 3&4\\\\'
     expect(tableRows(withHeader)).to.equal(3)
     expect(countRows('a&b\\tabularnewline c&d\\\\')).to.equal(2)
+    expect(countRows('a&b\\tabularnewline[2pt] c&d\\tabularnewline*[1ex]')).to.equal(2)
+    expect(countRows('a&b\\\\*[3pt] c&d\\\\ [2pt]')).to.equal(2)
+  })
+
+  it('table_dims passes a table whose rows end with spacing arguments', async function () {
+    const files = { 'main.tex': MAIN.replace('\\end{document}', '\\begin{tabular}{ll} a&b\\tabularnewline[2pt] c&d\\\\[2pt]\n\\end{tabular}\n\\end{document}') }
+    const [r] = await runChecks([leaf('dims', 'table_dims', { rows: 2, cols: 2, exact: true, any: true })], env({ files }))
+    expect(r.pass, r.evidence).to.equal(true)
   })
 
   it('checks source, packages and tables', async function () {

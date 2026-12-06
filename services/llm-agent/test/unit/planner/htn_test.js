@@ -109,6 +109,9 @@ describe('planner/htn', function () {
     const plan = { tasks: [['use-package', 'xcolor', 'table']], orders: [], packageOptions: {} }
     expect(networkOf(plan, () => false)).to.deep.equal([call('use-package', 'xcolor')])
     expect(plan.packageOptions).to.deep.equal({ xcolor: 'table' })
+    const both = { tasks: [['use-package', 'xcolor', 'table,svgnames']], orders: [], packageOptions: { xcolor: 'dvipsnames, table' } }
+    networkOf(both, () => false)
+    expect(both.packageOptions).to.deep.equal({ xcolor: 'dvipsnames,table,svgnames' })
   })
 
   it('sets a class option once, and not at all when the class already passes it', function () {

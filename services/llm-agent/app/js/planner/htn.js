@@ -160,7 +160,10 @@ export function networkOf(plan, isNew) {
   for (const c of calls) {
     if (c.name !== 'use-package' || c.args.length !== 2) continue
     const [name, options] = c.args
-    if ('packageOptions' in plan) plan.packageOptions = { ...plan.packageOptions, [name]: plan.packageOptions?.[name] || options }
+    if ('packageOptions' in plan) {
+      const all = [plan.packageOptions?.[name], options].flatMap(o => String(o ?? '').split(',')).map(o => o.trim()).filter(Boolean)
+      plan.packageOptions = { ...plan.packageOptions, [name]: [...new Set(all)].join(',') }
+    }
     c.args = [name]
   }
   const mentioned = new Set(calls.flatMap(c => c.args))
