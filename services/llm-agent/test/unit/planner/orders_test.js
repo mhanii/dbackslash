@@ -499,6 +499,41 @@ describe('planner/orders', function () {
     expect(generate.calls[3].prompt).to.include('made the build worse and was undone')
   })
 
+  it('repairs again when the failures read the same but the compile errors changed (from benchmark runs)', async function () {
+    // A6F96BAB (htn-50): no PDF before and after the first repair, so every
+    // check said "compile failed"; the errors had changed, the second round never ran
+    const run = async (...repairs) => {
+      const state = fakeDocUpdater(DOC)
+      const steps = []
+      const generate = fakeGenerate(
+        JSON.stringify({ orders: [{ id: 'w1', path: 'main.tex', anchor: 'par:1', intent: 'say hello', checks: [{ text: 'hello', kind: 'source_contains', params: { text: 'Hello' } }] }] }),
+        '<region id="w1">\nsubfigure in a cell\n</region>',
+        ...repairs
+      )
+      const ctx = makeCtx()
+      ctx.context.files = [{ path: 'main.tex', docId: 'doc111' }]
+      const p = await preparePlan({
+        agent: /** @type {any} */ ({ allowedTools: ['read_file'], planner: 'htn' }),
+        input: /** @type {any} */ ({ userMessage: 'say hello' }),
+        ctx,
+        model: null,
+        charge: async name => steps.push(name),
+        generate,
+        checkEnv: async () => ({
+          files: { 'main.tex': state.doc },
+          mainPath: 'main.tex',
+          compile: async () => ({ success: false, errors: [{ file: 'main.tex', line: 3, message: state.doc.includes('subfigure') ? 'subfigure outside float' : 'Misplaced \\noalign' }], warnings: [], pageCount: null }),
+          pdf: async () => null,
+        }),
+      })
+      await p.execute()
+      return steps.filter(s => s === 'planner.repair').length
+    }
+    expect(await run('<region id="w1">\nsubcaptionbox in a cell\n</region>')).to.equal(2)
+    // the same errors after a repair: no second round
+    expect(await run('<region id="w1">\nsubfigure in a cell, again\n</region>')).to.equal(1)
+  })
+
   it('after undoing a bad repair, tries again with what it broke', async function () {
     const state = fakeDocUpdater(DOC)
     const steps = []

@@ -965,10 +965,11 @@ export async function executePlan(p) {
         continue
       }
     }
-    // A repair that left exactly the same failures (with the same evidence)
-    // will not do better on a second try (an unsatisfiable or misjudged
-    // contract): stop.
-    const signature = JSON.stringify(failing.map(f => [f.kind, f.order, f.text, f.evidence]))
+    // A repair that left exactly the same failures (with the same evidence
+    // and the same compile errors) will not do better on a second try (an
+    // unsatisfiable or misjudged contract): stop. Without a PDF the checks
+    // only say "compile failed", so the errors tell a changed build apart.
+    const signature = JSON.stringify([failing.map(f => [f.kind, f.order, f.text, f.evidence]), errors.map(e => [normPath(e.file), e.line, String(e.message).split('\n')[0]])])
     if (repairs >= MAX_REPAIRS || (repairs > 0 && signature === lastFailures)) break
     lastFailures = signature
     repairs++
