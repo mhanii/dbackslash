@@ -14,26 +14,22 @@ describe('planner/strategies', function () {
     })
   })
 
-  it('hybrid: an ensure-dependencies after every write, the orders expansion otherwise', function () {
-    const bound = { orders: [{ id: 'w1', isNew: false }, { id: 'w2', isNew: true }] }
-    const plan = { orders: [{ id: 'w1', anchor: 'preamble' }, { id: 'w2', anchor: 'new' }], tasks: [['remove-file', 'old.tex']] }
-    const out = STRATEGIES.hybrid.expand(/** @type {any} */ ({ plan, bound, files: [], paths: new Set() }))
-    expect(out.ok && out.primitives.map(p => `${p.name} ${p.args.join(' ')}`)).to.deep.equal([
-      'delete-file old.tex',
-      'write-region w1',
-      'ensure-dependencies w1',
-      'write-new-file w2',
-      'ensure-dependencies w2',
-    ])
-    expect(STRATEGIES.hybrid.features).to.equal(undefined)
-    expect(STRATEGIES.hybrid.prompt.implied).to.equal(STRATEGIES.orders.prompt.implied)
+  it('hybrid: htn with the planner naming the preamble itself', function () {
+    const { hybrid, htn, orders } = STRATEGIES
+    expect([hybrid.features, hybrid.taskNetwork, hybrid.proactiveDeps]).to.deep.equal([true, true, true])
+    expect(hybrid.expand).to.equal(htn.expand)
+    expect(hybrid.prompt.tasks).to.equal(htn.prompt.tasks)
+    expect(hybrid.prompt.features).to.equal(htn.prompt.features)
+    expect(hybrid.prompt.implied).to.include('Load packages in the preamble order yourself')
+    expect(htn.prompt.implied).to.include('do not write a preamble order only to load a package')
+    expect(orders.prompt.implied).to.include('the "preamble" when new commands need a package')
   })
 
   it('htn and hybrid guess packages from the text; orders repairs what the compile reports', function () {
     expect(Object.fromEntries(Object.values(STRATEGIES).map(s => [s.name, [s.symbolicRepair, s.proactiveDeps, s.taskNetwork]]))).to.deep.equal({
       orders: [true, false, false],
-      // orders' planning, htn's package fallback, no task network
-      hybrid: [true, true, false],
+      // htn, with the planner writing the preamble itself
+      hybrid: [true, true, true],
       htn: [true, true, true],
       // the domain-size variants are htn with a larger feature vocabulary
       'htn-20': [true, true, true],
