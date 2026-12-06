@@ -43,7 +43,9 @@ export function loadedPackages(content) {
         name,
         options: splitList(m[1]),
         index: m.index,
-        text: m[0],
+        // the source text (comments masked to spaces keep their length):
+        // callers replace it, so it must match the document
+        text: content.slice(m.index, m.index + m[0].length),
         single: names.length === 1,
       })
     }
