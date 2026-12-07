@@ -75,7 +75,7 @@ truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
 
 ### Planned agents (HTN research line, see [htn-llm-research.md](./htn-llm-research.md))
 
-An agent with `features: n` in its registry entry runs the planner (`planner/index.js`) instead of the agent loop: one call plans, code does packages and files, one call writes every region, and the result is compiled, checked and repaired at most twice. The planner knows the first `n` features of `planner/features.js`. When no plan fits the project, the agent loop runs with the rest of the entry.
+An agent with `features: n` in its registry entry runs the planner (`planner/index.js`) instead of the agent loop: the planner reads the project with its `plannerTools` and submits a plan (or answers the user, when nothing has to change), code does packages and files, one call writes every region, and the result is compiled, checked and repaired at most twice. The planner knows the first `n` features of `planner/features.js`. When the planner reaches neither a plan nor an answer, the agent loop runs with the rest of the entry.
 
 | Product | Benchmark | `features` |
 |---|---|---|

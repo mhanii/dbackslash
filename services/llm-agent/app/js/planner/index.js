@@ -8,8 +8,9 @@ import { makePlan } from './plan.js'
  * The htn planner (doc/htn-llm-research.md), which replaces the agent loop for
  * agents with `features` in their registry entry. Read in this order:
  *
- *   plan.js      request → orders, features and tasks (one LLM call), fitted
- *                to the project
+ *   plan.js      request → orders, features and tasks, fitted to the project;
+ *                the planner LLM reads what it needs with tools
+ *   view.js      what it sees of the project: a map, then what it reads
  *   features.js  what the system knows about building things, as data
  *   latex.hddl   which actions a task needs, depending on the project;
  *                htn.js decomposes with it, hddl.js reads it
@@ -21,17 +22,20 @@ import { makePlan } from './plan.js'
  *   input: import('../types.js').AgentInput,
  *   ctx: import('../types.js').RunContext,
  *   features: number,
- *   llm: {model: any, temperature?: number, abortSignal?: AbortSignal, generate?: any},
+ *   toolNames: string[],
+ *   llm: {model: any, temperature?: number, abortSignal: AbortSignal, generate?: any},
+ *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: {inputTokens?: number, outputTokens?: number, latencyMs?: number, trace?: object}, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
- * }} p  record: called after every LLM call, with its cost and outcome
- * @returns {Promise<string|null>} the reply to the user; null when no plan fits: the agent loop takes over
+ * }} p  toolNames: what the planner may read with; recordStep: for its calls; record: for the calls after it, with their cost and outcome
+ * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
-export async function runPlanner({ input, ctx, features, llm, record, build }) {
+export async function runPlanner({ input, ctx, features, toolNames, llm, recordStep, record, build }) {
   const draft = await Draft.load(ctx)
   const request = describeRequest(input, ctx)
-  const plan = await makePlan({ request, draft, features, llm, record })
-  if (!plan) return null
+  const planned = await makePlan({ request, selection: selectedLines(input, ctx), draft, features, toolNames, llm, recordStep })
+  if (!planned?.plan) return planned?.reply ?? null
+  const { plan } = planned
   const result = await executePlan({ request, plan, draft, llm, record, build })
   await record('summary', {}, { orders: plan.orders.length, actions: plan.actions.length, ...result })
 
@@ -57,13 +61,22 @@ export async function runPlanner({ input, ctx, features, llm, record, build }) {
 export function describeRequest(input, ctx) {
   const clip = t => (t.length > 1500 ? `${t.slice(0, 1500)} […]` : t)
   const turns = (input.chatHistory ?? []).filter(m => m.content?.trim()).slice(-6).map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${clip(m.content.trim())}`)
-  const sel = input.selection
-  const path = sel && ctx.context?.files?.find(f => 'docId' in f && f.docId === sel.docId)?.path
+  const sel = selectedLines(input, ctx)
   return [
     turns.length && `Earlier in this conversation (context only; it is already done):\n${turns.join('\n')}\n\nCurrent request (do this):`,
     input.userMessage,
-    path && `(The user selected ${path} lines ${(sel.fromLine ?? 0) + 1}-${(sel.toLine ?? 0) + 1}.)`,
+    sel && `(The user selected ${sel.path} lines ${sel.fromLine}-${sel.toLine}.)`,
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/**
+ * Where the selection is, with 1-based lines.
+ * @param {import('../types.js').AgentInput} input
+ * @param {import('../types.js').RunContext} ctx
+ */
+function selectedLines({ selection }, ctx) {
+  const path = selection && ctx.context?.files?.find(f => 'docId' in f && f.docId === selection.docId)?.path
+  return path ? { path, fromLine: (selection.fromLine ?? 0) + 1, toLine: (selection.toLine ?? 0) + 1 } : null
 }

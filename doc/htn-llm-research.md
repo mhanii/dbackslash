@@ -194,7 +194,7 @@ The answer to Phase C: one planner call that sees the whole project and writes *
 
 The planner had grown to five modes, with features that enforced constructs through checks, and rules for the cases where those checks contradicted each other or what compiles. It is now one pipeline (`services/llm-agent/app/js/planner/`; `index.js` gives the reading order):
 
-1. **Plan** (`plan.js`, one LLM call): orders, features and tasks. Code checks the plan against the project and decomposes the tasks over `latex.hddl` (`htn.js`, total-order, SHOP-style). A plan that does not fit goes back once with the reason; if it still does not fit, the agent loop takes over. The LLM never writes HDDL: L2HP found it valid in 1.3% of cases.
+1. **Plan** (`plan.js`): the planner starts from a map of the project, reads what it needs with tools, and submits orders, features and tasks (one LLM call on the whole project until 2026-12-07, see below). Code checks the plan against the project and decomposes the tasks over `latex.hddl` (`htn.js`, total-order, SHOP-style). A plan that does not fit goes back with the reason; when the planner reaches neither a plan nor an answer in 15 calls, the agent loop takes over. The LLM never writes HDDL: L2HP found it valid in 1.3% of cases.
 2. **Actions in code** (`execute.js`): packages, class options, bibliography entries, renames with their references, removals. They run before the executor, so it sees their result.
 3. **Write** (one LLM call): the project with the ordered regions marked, the orders, how to build their features, and the checks. The reply is the new text of each region.
 4. **Check** (`checks.js`), then repair: the same call with the failures listed, at most twice. The best draft is kept, and a repair that makes it worse is undone.
@@ -228,6 +228,13 @@ Decisions that keep it small:
 | the first batch of 10 | 9.7 | 9.6 (37.3k tokens per task, before 29.9k) |
 
 The six were picked because they scored low, so part of their gain is regression to the mean. F094789B now uses real images in both runs and scores 8; in one of them its captions are still plain text.
+
+**The planner reads the project itself (2026-12-07).** The whole project in the prompt does not scale: above 60k characters the planner saw only anchors. Now it gets a map (files, sections, line numbers) and the read-only tools, for projects of any size.
+- `view.js` remembers what it was shown. Code rejects an order for a region whose text it has not read completely.
+- Reads come from the draft, so ids and line numbers hold when a collaborator edits meanwhile.
+- The plan is a `submit_plan` call and a rejection is its result. Plain text is an answer to the user, so questions need no plan.
+
+Scoped edits, 4 scenarios × 3, deepseek-v4-flash: 12/12 clean, all checks, 16.4k input tokens, $0.0021, 6.7 s (before: 4.6k, $0.0015, 6.4 s in one repetition; `default`: 31.4k, $0.0029, 7.6 s). The increase is fixed, not per page: each planner call carries about 7k tokens of prompt, features and tool descriptions, and there is at least one more call. The first version was clean in 21 of 24 runs: it named the `links` feature for a plain citation, which loaded hyperref. The planner is now told to name no feature for an effect the user did not ask for. TeXpert was not run on this version.
 
 ## 7. Removed modes
 

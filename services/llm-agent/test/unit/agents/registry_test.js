@@ -38,7 +38,7 @@ describe('agents/registry', function () {
 
     it('every allowedTool exists in TOOL_REGISTRY', function () {
       for (const [name, agent] of Object.entries(AGENT_REGISTRY)) {
-        for (const toolName of agent.allowedTools) {
+        for (const toolName of [...agent.allowedTools, ...(agent.plannerTools ?? [])]) {
           expect(TOOL_REGISTRY, `${name} references unknown tool ${toolName}`)
             .to.have.property(toolName)
         }
@@ -54,6 +54,13 @@ describe('agents/registry', function () {
       for (const t of mutationTools) {
         expect(AGENT_REGISTRY.readonly.allowedTools).to.not.include(t)
       }
+    })
+
+    it('planners only read, and the benchmark one has no user to ask', function () {
+      for (const name of ['htn', 'bench-htn']) {
+        expect(AGENT_REGISTRY[name].plannerTools).to.include('read_file').and.not.include('edit_file')
+      }
+      expect(AGENT_REGISTRY['bench-htn'].plannerTools).to.not.include('ask_question')
     })
 
     it('readonly agent retains read/inspection, skills, search, and interaction tools', function () {

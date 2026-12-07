@@ -1,18 +1,24 @@
 // @ts-check
 
+import { generateText, jsonSchema, tool } from 'ai'
 import { z } from 'zod'
-import { listAnchors, resolveAnchor } from '../latex/structure.js'
+import { runAgentLoop } from '../agentLoop.js'
+import { ContextManager } from '../context/ContextManager.js'
+import { resolveAnchor } from '../latex/structure.js'
 import { classOptions, hasEntry, hasPackage, takesEntry } from '../latex/ops.js'
+import { buildTools } from '../tools/index.js'
 import { contentOf } from './draft.js'
 import { CHECKS } from './checks.js'
 import { describeFeatures, expandFeatures } from './features.js'
 import { decompose } from './htn.js'
-import { callJson } from './llmJson.js'
+import { extractJson } from './llmJson.js'
+import { View } from './view.js'
 
 /**
- * From a request to a plan: one LLM call writes orders, features and tasks;
- * code checks them against the project and decomposes the tasks into actions.
- * A plan that does not fit goes back once with the reason.
+ * From a request to a plan: the planner LLM reads the project and submits
+ * orders, features and tasks; code checks them against the project and
+ * decomposes the tasks into actions. A plan that does not fit goes back with
+ * the reason.
  *
  * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], how: string[]}} Order
  * @typedef {{orders: Order[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[]}} Plan
@@ -37,13 +43,18 @@ const PlanSchema = z.object({
 })
 
 /** @param {number} features  how many features the planner knows */
-export const planSystem = features => `You are the planner of a LaTeX editing system. You read the user's request and the whole project and decide exactly what will change. An executor then writes every region you order in one pass, seeing the project, the request and your orders. Code does your tasks before that, and compiles and checks the result after it.
+export const planSystem = features => `You are the planner of a LaTeX editing system. From the user's request and a map of the project (files, sections, line numbers) you decide exactly what will change. An executor then writes every region you order in one pass, seeing the project, the request and your orders. Code does your tasks before that, and compiles and checks the result after it.
+
+How you work:
+- Read what the request is about before you plan. read_file returns the text and the ids of the paragraphs and environments in it. You can only order regions whose text you have read completely; empty regions and new files need no reading. Read only what you need, and when you know several places, read them in one step.
+- Then call submit_plan. Only an accepted plan changes the project.
+- When the request needs no change (a question, thanks), answer the user in plain text instead, and never say that you changed something.
 
 Orders ("orders"), one per region whose text must be written:
-- "id": "w1", "w2", ...; "path": the file's current path; "anchor": an anchor id from the listing ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet.
+- "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet.
 - Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings.
 - "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The executor writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which request items go where.
-- "features": when the region builds one of the features below, name it with the slots the request fixes, and leave out the others (never guess one). Code loads its packages.
+- "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that exists, name no feature for an effect the user did not ask for.
 - "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
 
 Features:
@@ -59,46 +70,103 @@ Tasks ("tasks"), done by code:
 
 Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
 
-Reply with ONLY JSON: {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}]}], "tasks": [], "bibEntries": {}, "checks": []}`
+submit_plan takes {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}]}], "tasks": [], "bibEntries": {}, "checks": []}`
 
-/** Projects up to this size are shown whole. */
-const MAX_CHARS = 60_000
-
-/** @param {string} request @param {import('./draft.js').Draft} draft */
-function planPrompt(request, draft) {
-  const anchors = draft.files.map(f => [f.path, ...listAnchors(contentOf(f)).map(a => `  ${a.id.padEnd(16)} lines ${a.fromLine}-${a.toLine}  ${a.title}`)].join('\n'))
-  let room = MAX_CHARS
-  const sources = draft.files.map(f => {
-    const content = contentOf(f)
-    room -= content.length
-    const lines = content.split('\n').map((l, i) => `${String(i + 1).padStart(4)}| ${l}`)
-    return room < 0 ? `(${f.path} is not shown: plan from its anchors)` : `<file path="${f.path}">\n${lines.join('\n')}\n</file>`
-  })
-  return `User request:\n${request}\n\nAnchors:\n${anchors.join('\n\n')}\n\nProject (line numbers are not part of the text):\n${sources.join('\n\n')}`
-}
+/** LLM calls to reach a plan or an answer. */
+const MAX_STEPS = 15
 
 /**
- * @param {{request: string, draft: import('./draft.js').Draft, features: number, llm: object, record: (step: string, usage: any, output: object) => Promise<void>}} p
- * @returns {Promise<Plan|null>} null: no plan that fits the project
+ * The planner reads the project with tools until it submits a plan that fits,
+ * answers the user, or asks them something.
+ *
+ * @param {{
+ *   request: string,
+ *   selection: {path: string, fromLine: number, toLine: number}|null,
+ *   draft: import('./draft.js').Draft,
+ *   features: number,
+ *   toolNames: string[],
+ *   llm: {model: any, temperature?: number, abortSignal: AbortSignal, generate?: any},
+ *   recordStep: import('../agentLoop.js').RecordStep,
+ * }} p
+ * @returns {Promise<{plan: Plan, reply?: undefined} | {plan?: undefined, reply: string} | null>} null: neither, within the steps it has
  */
-export async function makePlan({ request, draft, features, llm, record }) {
-  const prompt = planPrompt(request, draft)
-  let correction = ''
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let reply
-    try {
-      reply = await callJson({ ...llm, system: planSystem(features), prompt: prompt + correction, schema: PlanSchema, maxOutputTokens: 64_000 })
-    } catch (err) {
-      if (!err.usage) throw err
-      await record('plan', err.usage, { error: err.message })
-      return null
-    }
-    const { plan, error } = fitPlan(reply.value, draft)
-    await record('plan', reply, { plan: reply.value, ...(plan ? { actions: plan.actions } : { error }) })
-    if (plan) return plan.actions.length ? plan : null
-    correction = `\n\nYour previous plan was rejected: ${error}. Send the corrected plan.`
+export async function makePlan({ request, selection, draft, features, toolNames, llm, recordStep }) {
+  const view = new View(draft)
+  const { ctx } = draft
+  /** @type {Plan|undefined} */
+  let plan
+  const tools = buildTools(ctx, toolNames)
+  const read = tools.read_file
+  tools.read_file = {
+    ...read,
+    execute: async (input, options) => {
+      const text = await read.execute(input, options)
+      // anything but numbered lines is an error
+      return (/^\d+: /.test(text) && view.show(input.path, input.fromLine, input.toLine)) || text
+    },
   }
-  return null
+  tools.submit_plan = tool({
+    description: 'Submit the plan. The result says whether it was accepted; if not, correct it and submit it again.',
+    // validated below, so that the planner is told what is wrong
+    inputSchema: jsonSchema(/** @type {any} */ (z.toJSONSchema(PlanSchema, { io: 'input' }))),
+    execute: async raw => {
+      if (plan) return 'A plan was already accepted.'
+      const parsed = PlanSchema.safeParse(raw)
+      if (!parsed.success) return `Rejected: ${parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}.`
+      const fitted = fitPlan(parsed.data, draft, view)
+      if (!fitted.plan) return `Rejected: ${fitted.error}.`
+      plan = fitted.plan
+      return 'Accepted.'
+    },
+  })
+
+  const selected = selection && view.show(selection.path, selection.fromLine, selection.toLine)
+  const cm = new ContextManager({
+    runId: ctx.runId,
+    projectId: ctx.projectId,
+    // the steps of the run hold every message
+    store: { appendContextItem: async () => {}, markContextItemReplaced: async () => {} },
+  })
+  await cm.add({ kind: 'system_prompt', role: 'system', source: { kind: 'agent', ref: 'planner' }, content: planSystem(features), addedBy: 'planner' })
+  await cm.add({
+    kind: 'user_message',
+    role: 'user',
+    source: { kind: 'user', ref: ctx.userId },
+    content: [
+      `User request:\n${request}`,
+      `Project map:\n${view.map()}`,
+      selected && `Selected text, ${selection.path}:\n${selected}`,
+    ].filter(Boolean).join('\n\n'),
+    addedBy: 'planner',
+  })
+
+  const { model, temperature, abortSignal, generate = generateText } = llm
+  let answered = false
+  const text = await runAgentLoop({
+    cm,
+    agentName: 'planner',
+    model,
+    tools,
+    temperature,
+    maxSteps: MAX_STEPS,
+    signal: abortSignal,
+    generate: options => generate({ ...options, maxOutputTokens: 64_000, experimental_repairToolCall: repairToolCall }),
+    recordStep: async step => {
+      // text next to a tool call is a remark, not the answer
+      answered = !(/** @type {any} */ (step.output).toolCalls.length)
+      await recordStep({ ...step, name: 'planner.plan' })
+    },
+    shouldStop: () => plan != null || ctx.pendingQuestion != null,
+  })
+  if (plan) return { plan }
+  if (ctx.pendingQuestion) return { reply: ctx.pendingQuestion.text }
+  return answered && text ? { reply: text } : null
+}
+
+/** LaTeX in the arguments of a call often has backslashes that are not valid JSON. */
+async function repairToolCall({ toolCall }) {
+  const input = extractJson(toolCall.input)
+  return input && { ...toolCall, input: JSON.stringify(input) }
 }
 
 /**
@@ -107,16 +175,19 @@ export async function makePlan({ request, draft, features, llm, record }) {
  *
  * @param {z.infer<typeof PlanSchema>} raw
  * @param {import('./draft.js').Draft} draft
+ * @param {View} view  what the planner has read
  * @returns {{plan: Plan, error?: undefined} | {plan?: undefined, error: string}}
  */
-export function fitPlan(raw, draft) {
+export function fitPlan(raw, draft, view) {
   const placed = raw.orders.map(o => {
     const file = draft.file(o.path)
     const at = file ? resolveAnchor(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
-    return { order: { ...o, how: [] }, file, isNew: !file && ['new', 'file'].includes(o.anchor), from: at?.from ?? -1, to: at?.to ?? -1 }
+    return { order: { ...o, how: [] }, file, isNew: !file && ['new', 'file'].includes(o.anchor), at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
-  if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the listing, or "new" for a new file)` }
+  if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
+  const unread = placed.filter(p => p.at && view.hides(p.order.path, p.at))
+  if (unread.length) return { error: `read these regions first: ${unread.map(p => `${p.order.path} ${p.order.anchor} (lines ${p.at?.fromLine}-${p.at?.toLine})`).join(', ')}` }
 
   // an order inside another one's region becomes part of it
   const regions = []
@@ -144,6 +215,7 @@ export function fitPlan(raw, draft) {
   ]
   const result = decompose(tasks, projectFacts(draft, raw.bibEntries))
   if (!result.actions) return { error: result.error }
+  if (!result.actions.length) return { error: 'it changes nothing: what it asks for is already there. If that is right, tell the user' }
 
   for (const file of draft.files) {
     const own = regions.filter(r => r.file === file).map(r => ({ id: r.order.id, from: r.from, to: r.to }))

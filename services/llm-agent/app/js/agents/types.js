@@ -16,6 +16,7 @@
  * @property {number} [temperature]
  * @property {number} [maxSteps]       - tool-call iterations cap
  * @property {number} [features]      - plan instead of looping (planner/index.js), with the first n features of planner/features.js
+ * @property {string[]} [plannerTools] - what the planner may read the project with
  */
 
 export {}
