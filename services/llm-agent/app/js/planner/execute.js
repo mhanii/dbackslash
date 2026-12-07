@@ -6,21 +6,21 @@ import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
 import { CHECKS, judge } from './checks.js'
+import { showProject } from './context.js'
 import { contentOf } from './draft.js'
 
 /**
  * Carry out a plan on the draft:
- *   1. code does the actions (packages, entries, files);
- *   2. the executor LLM writes every ordered region in one call, if there are any;
- *   3. the draft is saved, compiled and judged (checks.js);
- *   4. while something fails, back to 2 with the failures, from the best
- *      draft so far.
+ *   1. code does the actions that need no writing (packages, entries, files);
+ *   2. the executor LLM writes the groups of orders (schedule.js), each as soon
+ *      as the ones it needs are there; a group is saved when it is written;
+ *   3. the project is compiled and judged (checks.js);
+ *   4. while something fails, one call repairs the regions that fail, from the
+ *      best draft so far.
  */
 
 const MAX_REPAIRS = 2
 const BIB_FILE = 'references.bib'
-/** Larger projects show the executor only the regions, not what is around them. */
-const MAX_CHARS = 60_000
 
 /**
  * The actions of latex.hddl that code does. `write` is the executor's.
@@ -106,30 +106,27 @@ Reply with one block per region you write, containing the COMPLETE new text of t
 const showOrder = o => {
   const slots = f => Object.entries(f).filter(([k, v]) => k !== 'kind' && v !== false && v !== '').map(([k, v]) => (v === true ? k : `${k}: ${JSON.stringify(v)}`))
   const block = (title, items) => (items.length ? `${title}:\n${items.map(i => `- ${i}`).join('\n')}\n` : '')
+  const after = o.deps.filter(d => d.order).map(d => `${d.order}: ${d.why}`)
   return `<order id="${o.id}" path="${o.path}"${o.anchor === 'new' ? ' new file' : ''}>
 Intent: ${o.intent}
-${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${block('How to build them', o.how)}${block("Checks on the region's new text", o.checks.map(c => CHECKS[c.kind].says(c.params)))}</order>`
+${block('Builds on the new text of', after)}${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${block('How to build them', o.how)}${block("Checks on the region's new text", o.checks.map(c => CHECKS[c.kind].says(c.params)))}</order>`
 }
 
 /**
  * @param {string} request
  * @param {import('./draft.js').Draft} draft
  * @param {import('./plan.js').Plan} plan
+ * @param {import('./plan.js').Order[]} orders  the ones to write
  * @param {string[]} failures  of the draft, when this is a repair
  * @param {string[]} worse     what the last repair led to, when it was undone
  */
-export function writePrompt(request, draft, plan, failures = [], worse = []) {
-  const large = draft.segments.reduce((n, s) => n + s.text.length, 0) > MAX_CHARS
-  const show = s => {
-    const preamble = s.id?.startsWith('preamble:')
-    if (s.id && !s.id.startsWith('load:') && (!preamble || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
-    return large && !preamble ? '%% (not shown)\n' : s.text
-  }
-  const files = draft.files.filter(f => !large || f.segments.some(s => s.id)).map(f => `<file path="${f.path}">\n${f.segments.map(show).join('')}\n</file>`)
+export function writePrompt(request, draft, plan, orders, failures = [], worse = []) {
+  const others = plan.orders.filter(o => !orders.includes(o))
   return [
     `User request:\n${request}`,
-    `The project (the %%>>> and %%<<< lines mark the regions and are not part of the text; change only what is between them):\n${files.join('\n')}`,
-    `Work orders:\n${plan.orders.map(showOrder).join('\n\n')}`,
+    ...showProject(draft, plan, orders, failures.length > 0),
+    `Work orders:\n${orders.map(showOrder).join('\n\n')}`,
+    others.length && `Others do the rest of the request, so do not write it:\n${others.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0].slice(0, 200)}`).join('\n')}`,
     plan.checks.length && `Checks on the whole project:\n${plan.checks.map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
     failures.length && `Failures of the current text:\n${failures.map(f => `- ${f}`).join('\n')}`,
     worse.length && `An earlier attempt to fix them was undone because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
@@ -138,12 +135,17 @@ export function writePrompt(request, draft, plan, failures = [], worse = []) {
     .join('\n\n')
 }
 
-/** Put the executor's regions in the draft. @param {string} reply @param {import('./draft.js').Draft} draft */
-export function applyReply(reply, draft) {
+/**
+ * Put the executor's regions in the draft.
+ * @param {string} reply
+ * @param {import('./draft.js').Draft} draft
+ * @param {(id: string) => boolean} may  the regions it was given
+ */
+export function applyReply(reply, draft, may) {
   for (const [, id, block] of reply.matchAll(/<region\s+id="([^"]+)"[^>]*>\n?([\s\S]*?)\n?<\/region>/g)) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
-    if (!file || !segment) continue
+    if (!file || !segment || !may(id)) continue
     let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '')
     // lines a document has once, written again although they are around the region
     const around = file.segments.filter(s => s !== segment).map(s => s.text).join('')
@@ -172,39 +174,65 @@ export function applyReply(reply, draft) {
  * }} p
  */
 export async function executePlan({ request, plan, draft, llm, record, build }) {
-  for (const { name, args } of plan.actions) await ACTIONS[name](draft, plan, ...args)
+  const { generate = generateText, ...options } = llm
+  const act = async actions => {
+    for (const { name, args } of actions) await ACTIONS[name](draft, plan, ...args)
+  }
+  // a part is loaded when it is written: the document never loads a file that is not there
+  const isLoad = a => a.name === 'load-part'
+  await act(plan.actions.filter(a => !isLoad(a)))
   // a new document has no \documentclass until it is written: its settings follow then
   const late = draft.root ? [] : plan.actions.filter(a => ['load-package', 'set-class-option'].includes(a.name))
 
-  /** @type {{failures: string[], checked: number, badness: number, snapshot: ReturnType<typeof draft.snapshot>}|undefined} */
+  /** One call for some of the orders. @param {string} step @param {import('./plan.js').Order[]} orders @param {{failures?: string[], worse?: string[]}} [repair] */
+  const write = async (step, orders, { failures, worse } = {}) => {
+    const prompt = writePrompt(request, draft, plan, orders, failures, worse)
+    const started = Date.now()
+    const reply = await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 })
+    const ids = new Set(orders.map(o => o.id))
+    applyReply(reply.text ?? '', draft, id => ids.has(id) || (failures != null && id.startsWith('preamble:')))
+    await act(late)
+    await act(plan.actions.filter(a => isLoad(a) && ids.has(a.args[0]) && draft.segments.some(s => s.id === a.args[0] && s.written)))
+    await record(step, { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, { orders: [...ids] })
+    return await draft.save()
+  }
+
+  /** @type {Map<import('./schedule.js').Group, Promise<string[]>>} */
+  const calls = new Map()
+  for (const group of plan.groups) {
+    const before = Promise.allSettled(group.after.map(g => calls.get(g)))
+    calls.set(group, before.then(() => write('write', plan.orders.filter(o => group.ids.includes(o.id)))))
+  }
+  const results = await Promise.allSettled(calls.values())
+  const failed = results.filter(r => r.status === 'rejected')
+  // a call that failed leaves its regions to the repair, unless none worked
+  if (failed.length && (failed.length === results.length || llm.abortSignal?.aborted)) throw failed[0].reason
+  let unsaved = [...results.flatMap(r => (r.status === 'fulfilled' ? r.value : [])), ...(await draft.save())]
+
+  /** @type {{failures: import('./checks.js').Failure[], checked: number, badness: number, snapshot: ReturnType<typeof draft.snapshot>}|undefined} */
   let best
   let worse = []
   let repairs = 0
   for (;;) {
-    const prompt = writePrompt(request, draft, plan, best?.failures, worse)
-    const { generate = generateText, ...options } = llm
-    const started = Date.now()
-    // nothing to write: code did it all, and only a failure needs the LLM
-    const reply = plan.orders.length || best ? await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 }) : {}
-    applyReply(reply.text ?? '', draft)
-    for (const { name, args } of late) await ACTIONS[name](draft, plan, ...args)
-    const unsaved = await draft.save()
     const verdict = await judge(draft, plan, build)
-    verdict.failures.push(...unsaved)
-    await record(best ? 'repair' : plan.orders.length ? 'write' : 'check', { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, verdict)
-
-    const stuck = best && String(best.failures) === String(verdict.failures)
+    const texts = verdict.failures.map(f => f.text)
+    await record('check', {}, { failures: [...texts, ...unsaved], checked: verdict.checked, badness: verdict.badness })
+    const stuck = best && String(best.failures.map(f => f.text)) === String(texts)
     if (!best || verdict.badness <= best.badness) {
       best = { ...verdict, snapshot: draft.snapshot() }
       worse = []
     } else {
       draft.restore(best.snapshot)
-      worse = verdict.failures
+      worse = texts
     }
     if (!best.failures.length || unsaved.length || stuck || repairs === MAX_REPAIRS) break
     repairs++
+    // a failure of no region in particular concerns them all
+    const ids = new Set(best.failures.map(f => f.id))
+    const orders = [...plan.orders, ...plan.done].filter(o => ids.has(null) || ids.has(o.id))
+    unsaved = await write('repair', orders, { failures: best.failures.map(f => f.text), worse })
   }
   // the last repair may have been undone
-  const unsaved = await draft.save()
-  return { failures: [...new Set([...best.failures, ...unsaved])], checked: best.checked, repairs }
+  unsaved.push(...(await draft.save()))
+  return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], checked: best.checked, repairs, groups: plan.groups.length }
 }

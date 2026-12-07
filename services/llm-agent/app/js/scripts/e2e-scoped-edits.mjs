@@ -184,6 +184,21 @@ const SCENARIOS = [
     },
   },
   {
+    id: 'three-files',
+    request:
+      'Add three long sections between Results and Conclusion, each in its own file and about one page long: sections/related.tex "Related Systems" with a comparison table of four systems, sections/hardware.tex "Hardware Platform" with a TikZ block diagram, and sections/discussion.tex "Discussion", which must discuss the systems of the comparison table by name and the parts of the block diagram.',
+    gold: ['preamble', 'after:sec:3'],
+    checks: {
+      'three files, included in order': (doc, { files }) =>
+        ['related', 'hardware', 'discussion'].every(f => /\\section\{/.test(files[`sections/${f}.tex`] ?? '')) &&
+        /Results[\s\S]*sections\/related[\s\S]*sections\/hardware[\s\S]*sections\/discussion[\s\S]*\\section\{Conclusion\}/.test(doc),
+      'table and diagram': (_, { files }) => /\\begin\{tabular/.test(files['sections/related.tex'] ?? '') && /\\begin\{tikzpicture/.test(files['sections/hardware.tex'] ?? ''),
+      'references resolve': (_, { log }) => !/(Reference|Citation) .* undefined/.test(log),
+      'it fits': (_, { log }) => tooWide(log) === 0,
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
+  {
     id: 'first-citation',
     seed: NO_BIBLIOGRAPHY,
     request: 'At the end of the first sentence of the Methods section, cite R. E. Kalman, "A New Approach to Linear Filtering and Prediction Problems", Journal of Basic Engineering, 1960.',

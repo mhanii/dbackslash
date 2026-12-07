@@ -22,6 +22,7 @@ import { contentOf } from './draft.js'
  *   text: the source checked (a region, or everything)
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the executor reads; run: the verdict
+ * @typedef {{text: string, id: string|null}} Failure  id: the order whose region it is in, if it is in one
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -151,7 +152,7 @@ export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PD
  * @param {import('./draft.js').Draft} draft
  * @param {{orders: Array<{id: string, checks: Check[]}>, checks: Check[]}} plan
  * @param {Build} [build]
- * @returns {Promise<{failures: string[], checked: number, badness: number}>} badness orders drafts: lower is better
+ * @returns {Promise<{failures: Failure[], checked: number, badness: number}>} badness orders drafts: lower is better
  */
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
   const compiled = await whenAllowed(() => build.compile({}, draft.ctx))
@@ -159,27 +160,29 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
   const evidence = { root: draft.root?.text ?? '', files, compiled, pdf }
+  /** @type {Failure[]} */
   const failures = []
+  const all = texts => texts.map(text => ({ text, id: null }))
   let checked = 0
 
-  const check = (/** @type {Check[]} */ checks, /** @type {string} */ where, /** @type {string} */ text) => {
+  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text) => {
     for (const { kind, params } of checks) {
       // with a compile error the PDF is missing or half made: fix that first
       if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
       checked++
       const [pass, found] = verdict(kind, params, { ...evidence, text })
-      if (!pass) failures.push(`${where}: ${CHECKS[kind].says(params)}. Found: ${found}`)
+      if (!pass) failures.push({ id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
     }
   }
   for (const order of plan.orders) {
     const segment = draft.segments.find(s => s.id === order.id)
-    if (!segment?.written) failures.push(`${order.id}: the region was not written`)
+    if (!segment?.written) failures.push({ id: order.id, text: `${order.id}: the region was not written` })
     else check(order.checks, order.id, segment.text)
   }
-  check(plan.checks, 'project', Object.values(files).join('\n'))
+  check(plan.checks, null, Object.values(files).join('\n'))
 
-  failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
-  if (!compiled.success && !errors.length) failures.push(`the project does not compile: ${compiled.hint ?? compiled.status}`)
+  failures.push(...errors.slice(0, 8).map(e => ({ text: compileError(e, draft), id: regionOf(source(e, draft).file, errorLine(e)) })))
+  if (!compiled.success && !errors.length) failures.push(...all([`the project does not compile: ${compiled.hint ?? compiled.status}`]))
   if (!errors.length) failures.push(...overflows(compiled, draft), ...undefinedReferences(compiled, draft))
   // no PDF is worse than errors, and errors are worse than any failed check
   return { failures, checked: checked + 3, badness: (compiled.pageCount ? 0 : 1000) + (errors.length ? 100 : 0) + failures.length }
@@ -198,6 +201,17 @@ export async function whenAllowed(compile) {
     if (compiled?.status !== 'too-recently-compiled') return compiled
     await setTimeout(1000)
   }
+}
+
+/** The order that has this line. @param {import('./draft.js').DraftFile|undefined} file @param {number} line */
+function regionOf(file, line) {
+  let last = 0
+  for (const s of file?.segments ?? []) {
+    const first = last
+    last += s.text.split('\n').length - 1
+    if (s.id && !/^(preamble|load):/.test(s.id) && line > first && line <= last + (s.text.endsWith('\n') ? 0 : 1)) return s.id
+  }
+  return null
 }
 
 /** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
@@ -246,16 +260,19 @@ function overflows(compiled, draft) {
       const before = new Set(b.file.original.split('\n').map(l => l.trim()))
       return b.lines.slice(b.from - 1, b.to).some(l => l.trim() && !before.has(l.trim()))
     })
-    .map(b => `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}`)
+    .map(b => ({ id: regionOf(b.file, b.from), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}` }))
     .slice(0, 3)
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */
 function undefinedReferences(compiled, draft) {
-  const written = draft.segments.filter(s => s.written).map(s => s.text).join('\n')
+  const written = draft.segments.filter(s => s.written)
   return (compiled.warnings ?? [])
     .map(w => String(w.message))
-    .filter(m => UNDEFINED_REF.test(m) && written.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
+    .filter(m => UNDEFINED_REF.test(m))
+    .flatMap(m => {
+      const region = written.find(s => s.text.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
+      return region ? [{ id: region.id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}` }] : []
+    })
     .slice(0, 3)
-    .map(m => `every reference and citation must resolve. Found: ${m.split('\n')[0]}`)
 }

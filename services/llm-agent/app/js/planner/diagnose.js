@@ -12,7 +12,7 @@ import { contentOf } from './draft.js'
  * executor must write it. Which of the two happens is decided by the methods
  * of latex.hddl, on the facts found here.
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[]}} RawOrder
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[], deps: any[], solo: boolean}} RawOrder
  * @typedef {{tasks: string[][], orders: RawOrder[], facts: Record<string, (id: string) => boolean>, packages: Record<string, Array<[string, string]>>}} Diagnosis
  */
 
@@ -33,7 +33,7 @@ export async function diagnose(asked, draft, compile) {
   const add = (name, file, at, intent) => {
     const id = `${file.path} ${at.id}` // the reply to the user names it
     const same = found.orders.find(o => o.id === id)
-    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [] })
+    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [], deps: [], solo: false })
     else if (!same.intent.includes(intent)) same.intent += `\n${intent}`
     if (!found.tasks.some(t => t[0] === name && t[1] === id)) found.tasks.push([name, id])
     return id

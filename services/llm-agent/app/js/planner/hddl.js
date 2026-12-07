@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url'
  * @typedef {string | SExpr[]} SExpr
  * @typedef {{name: string, args: string[], negated: boolean}} Literal
  * @typedef {{name: string, args: string[]}} Call
- * @typedef {{name: string, params: string[]}} TaskDef
+ * @typedef {{name: string, params: string[], types: string[]}} TaskDef
  * @typedef {{name: string, params: string[], task: Call, pre: Literal[], subtasks: Call[]}} MethodDef
  * @typedef {{name: string, params: string[], pre: Literal[], effects: Literal[]}} ActionDef
- * @typedef {{name: string, predicates: string[], tasks: Record<string, TaskDef>, methods: MethodDef[], actions: Record<string, ActionDef>}} Domain
+ * @typedef {{name: string, predicates: string[], predicateTypes: Record<string, string[]>, tasks: Record<string, TaskDef>, methods: MethodDef[], actions: Record<string, ActionDef>}} Domain
  */
 
 /** @param {string} src @returns {SExpr} */
@@ -48,6 +48,19 @@ export function parseSexpr(src) {
 
 /** "(?a - t ?b ?c - u)" → ["?a", "?b", "?c"] */
 const params = list => (Array.isArray(list) ? list.filter(x => typeof x === 'string' && x.startsWith('?')) : [])
+
+/** "(?a - t ?b ?c - u)" → ["t", "u", "u"] */
+function typesOf(list) {
+  const types = []
+  let open = 0
+  for (let i = 0; i < (list?.length ?? 0); i++) {
+    if (list[i] === '-') {
+      types.push(...Array(open).fill(String(list[++i])))
+      open = 0
+    } else open++
+  }
+  return [...types, ...Array(open).fill('object')]
+}
 
 /** (:k1 v1 :k2 v2 ...) → {':k1': v1, ...} */
 function keywords(def) {
@@ -91,6 +104,7 @@ export function parseDomain(src) {
   const domain = {
     name: String(nameDecl?.[1] ?? ''),
     predicates: [],
+    predicateTypes: {},
     tasks: {},
     methods: [],
     actions: {},
@@ -101,11 +115,13 @@ export function parseDomain(src) {
     switch (def[0]) {
       case ':predicates':
         domain.predicates = def.slice(1).map(p => String(p[0]))
+        domain.predicateTypes = Object.fromEntries(def.slice(1).map(p => [String(p[0]), typesOf(p.slice(1))]))
         break
       case ':task':
         domain.tasks[String(def[1])] = {
           name: String(def[1]),
           params: params(kw[':parameters']),
+          types: typesOf(kw[':parameters']),
         }
         break
       case ':method': {
@@ -142,6 +158,52 @@ export function parseDomain(src) {
     }
   }
   return domain
+}
+
+/**
+ * A task network as an HDDL problem, to check a plan with another planner.
+ * Names in HDDL have no spaces, dots or slashes: the objects are numbered, and
+ * a comment says what each one is.
+ *
+ * @param {Domain} domain
+ * @param {Call[]} tasks
+ * @param {Array<[number, number]>} ordering  the first task of a pair comes before the second
+ * @param {Record<string, (...args: string[]) => boolean>} facts  a test per predicate
+ */
+export function writeProblem(domain, tasks, ordering, facts) {
+  /** @type {Map<string, {name: string, type: string, value: string}>} */
+  const objects = new Map()
+  const object = (value, type) => {
+    const key = `${type} ${value}`
+    if (!objects.has(key)) objects.set(key, { name: `${type}${objects.size + 1}`, type, value })
+    return objects.get(key)?.name
+  }
+  const network = tasks.map((t, i) => `(t${i + 1} (${[t.name, ...t.args.map((a, k) => object(a, domain.tasks[t.name].types[k]))].join(' ')}))`)
+
+  const init = []
+  for (const [name, types] of Object.entries(domain.predicateTypes)) {
+    /** @param {number} k @param {Array<{name: string, value: string}>} chosen */
+    const each = (k, chosen) => {
+      if (k === types.length) {
+        if (facts[name]?.(...chosen.map(o => o.value))) init.push(`(${[name, ...chosen.map(o => o.name)].join(' ')})`)
+        return
+      }
+      for (const o of objects.values()) if (o.type === types[k]) each(k + 1, [...chosen, o])
+    }
+    each(0, [])
+  }
+  return `(define (problem request)
+  (:domain ${domain.name})
+  (:objects
+${[...objects.values()].map(o => `    ${o.name} - ${o.type} ; ${JSON.stringify(o.value)}`).join('\n')}
+  )
+  (:htn :parameters ()
+    :subtasks (and
+${network.map(t => `      ${t}`).join('\n')})
+    :ordering (and${ordering.map(([a, b]) => ` (< t${a + 1} t${b + 1})`).join('')}))
+  (:init
+${init.map(f => `    ${f}`).join('\n')}))
+`
 }
 
 let cached = null

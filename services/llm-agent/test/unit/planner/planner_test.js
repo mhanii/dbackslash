@@ -83,7 +83,7 @@ describe('planner', function () {
       region('w1', '\\section{Methods}\nNew text. \\toprule'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('{article}\n', '{article}\n\\usepackage[table]{xcolor}\n\\usepackage{booktabs}\n').replace('We use a filter.', 'New text. \\toprule'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'write', 'summary'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'write', 'check', 'summary'])
     expect(reply).to.include('main.tex sec:2: write w1').and.include('checks pass')
     // the executor sees the package that code loaded, its region, and how to build the feature
     expect(prompts[1]).to.include('\\usepackage[table]{xcolor}').and.include('%%>>> BEGIN w1\n\\section{Methods}').and.include('\\rowcolors{').and.include('at least 1 text paragraph')
@@ -315,7 +315,7 @@ describe('planner', function () {
     const { docs, prompts, steps, reply } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:3', '\\section{End}\nBye.')], { compile, readAll: false })
     expect(docs['main.tex']).to.equal(broken.replace('{article}\n', '{article}\n\\usepackage{booktabs}\n').replace('\\foo', 'Bye.'))
     expect(prompts[1]).to.include('at the line: \\foo').and.not.include('at the line: \\toprule')
-    expect(steps).to.deep.equal(['planner.plan', 'write', 'summary'])
+    expect(steps).to.deep.equal(['planner.plan', 'write', 'check', 'summary'])
     expect(reply).to.include('load-missing main.tex sec:1')
     restoreFetch()
     const clean = await run({ 'main.tex': DOC }, [{ tasks: [['fix-errors']] }, 'It compiles.'])
@@ -360,6 +360,46 @@ describe('planner', function () {
       compile: () => ({ typesetting: [{ message: 'Overfull \\vbox (45.0pt too high) detected at line 6', file: 'main.tex' }] }),
     })
     expect(reply).to.include('45pt too high').and.not.include('no overflow')
+  })
+
+  it('writes what needs nothing at the same time, and the rest after what it needs', async function () {
+    const solo = (id, anchor, deps = []) => order(id, anchor, { solo: true, deps })
+    const { docs, prompts, steps } = await run({ 'main.tex': DOC }, [
+      { orders: [solo('w3', 'sec:3', [{ read: 'w1', why: 'it sums it up' }]), solo('w1', 'sec:1'), solo('w2', 'sec:2')] },
+      region('w1', '\\section{Intro}\nFirst.') + region('w2', 'not its region'),
+      region('w2', '\\section{Methods}\nSecond.'),
+      region('w3', '\\section{End}\nThird.'),
+    ])
+    expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'First.').replace('We use a filter.', 'Second.').replace('Bye.', 'Third.'))
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'write', 'write', 'write', 'check', 'summary'])
+    // w2 started before w1 was there, w3 after it
+    expect(prompts[2]).to.include('Intro text.').and.include('someone else is changing the following text: write w1')
+    expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')
+  })
+
+  it('rejects orders that need each other, and deps that do not exist', async function () {
+    const dep = read => [{ read, why: '' }]
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { deps: dep('w2') }), order('w2', 'sec:2', { deps: dep('main.tex sec:1') })] }, { orders: [order('w1', 'sec:1', { deps: dep('main.tex sec:9') })] }, 'ok'])
+    expect(prompts[1]).to.include('these orders need each other: w1 needs w2 needs w1')
+    expect(prompts[2]).to.include('w1 needs "main.tex sec:9", which is neither an order nor a region')
+  })
+
+  it('shows an executor what is near its region, needed or referred to, not the whole project', async function () {
+    const far = 'far away. '.repeat(2000)
+    const doc = DOC.replace('Intro text.', `See \\ref{tab:a}.\n\n${far}`).replace('Bye.', '\\label{sec:end} Bye.')
+    const { prompts } = await run({ 'main.tex': doc, 'data.tex': 'DATA\n\n\\begin{table}\nTHE TABLE \\label{tab:a}\n\\end{table}' }, [{ orders: [order('w1', 'par:1', { deps: [{ read: 'data.tex par:1', why: 'numbers' }] })] }, region('w1', 'Hi.')])
+    expect(prompts[1].length).to.be.below(9000)
+    expect(prompts[1]).to.include('characters not shown').and.include('>\nDATA\n<').and.include('THE TABLE').and.include('Labels in the project: sec:end, tab:a')
+  })
+
+  it('repairs only the region that fails', async function () {
+    const { prompts, docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3')] }, region('w1', '\\section{Intro}\nFine.') + region('w2', '\\section{End}\n\\bad'), region('w2', '\\section{End}\nGood.')],
+      { compile: d => ({ errors: d['main.tex'].includes('\\bad') ? [{ message: 'Undefined control sequence.', file: 'main.tex', line: d['main.tex'].split('\n').indexOf('\\bad') + 1 }] : [] }) }
+    )
+    expect(prompts[2]).to.include('BEGIN w2').and.not.include('BEGIN w1')
+    expect(docs['main.tex']).to.include('Fine.').and.include('Good.')
   })
 
   it('does not set up a second bibliography', async function () {

@@ -30,6 +30,8 @@ export class Draft {
    */
   constructor(ctx, files) {
     this.ctx = ctx
+    /** @type {Promise<any>} the last save */
+    this.saving = Promise.resolve()
     /** @type {DraftFile[]} */
     this.files = files.map(({ path, docId, content }) => ({ path, docId, original: content, segments: [{ id: null, text: content, saved: content }] }))
   }
@@ -90,9 +92,16 @@ export class Draft {
   /**
    * Send what changed since the last save to the project. Text that someone
    * else edited meanwhile is never overwritten: it is reported instead.
+   * Regions are written at the same time, but saved one after the other.
    * @returns {Promise<string[]>} what could not be saved
    */
-  async save() {
+  save() {
+    const result = this.saving.then(() => this.send())
+    this.saving = result.catch(() => {})
+    return result
+  }
+
+  async send() {
     const problems = []
     // new files first: a file that loads one must find it
     for (const f of [...this.files].sort((a, b) => Number(a.docId != null) - Number(b.docId != null))) {

@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { parseDomain } from '../../../app/js/planner/hddl.js'
+import { latexDomain, parseDomain, parseSexpr, writeProblem } from '../../../app/js/planner/hddl.js'
 import { decompose } from '../../../app/js/planner/htn.js'
 
 const facts = (...true_) => new Proxy({}, { get: (_, name) => (...args) => true_.includes([name, ...args].join(' ')) })
@@ -39,6 +39,14 @@ describe('planner/htn', function () {
       (:method m3 :parameters () :task (u) :precondition (q) :ordered-subtasks (and))
       (:action a :parameters () :effect (p)) (:action b :parameters () :effect (q)))`)
     expect(actions(decompose([task('t'), task('u')], facts(), domain))).to.deep.equal(['b'])
+  })
+
+  it('writes a network as an HDDL problem, with the facts that hold', function () {
+    const tasks = [task('use-package', 'tikz', ''), task('edit', 'w1'), task('edit', 'w2')]
+    const problem = writeProblem(latexDomain(), tasks, [[0, 1], [0, 2], [1, 2]], facts('package-loaded tikz ', 'has-document'))
+    expect(problem).to.include('package1 - package ; "tikz"').and.include('(t2 (edit region3))').and.include(':ordering (and (< t1 t2) (< t1 t3) (< t2 t3))')
+    expect(problem).to.include('(package-loaded package1 option2)').and.include('(has-document)').and.not.include('(written')
+    expect(parseSexpr(problem)[0]).to.equal('define')
   })
 
   it('rejects a domain that is not well formed', function () {

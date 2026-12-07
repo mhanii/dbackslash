@@ -50,21 +50,21 @@ describe('planner/checks', function () {
 
   it('always reports compile errors with their line, and then no PDF check', async function () {
     const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [{ message: 'Undefined control sequence.', file: './main.tex', line: 4 }] }))
-    expect(v.failures).to.deep.equal(['compile error: Undefined control sequence. at main.tex:4: \\oops'])
+    expect(v.failures).to.deep.equal([{ id: 'w1', text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
     expect(v.badness).to.be.above(100)
   })
 
   it('reports content that is too wide only where the text is new', async function () {
     const wide = line => ({ message: `Overfull \\hbox (25.0pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' })
     expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(3)] }))).failures).to.deep.equal([])
-    expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures.join()).to.include('fit the text width')
+    expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures[0].text).to.include('fit the text width')
   })
 
   it('reports undefined references only of the text that was written', async function () {
     const warnings = ["Reference `fig:a' on page 1 undefined on input line 4.", "Reference `fig:old' on page 1 undefined on input line 3.", 'There were undefined references.'].map(message => ({ message }))
     const v = await judge(draftOf(DOC, '\\ref{fig:a}'), plan(), build({ warnings }))
     expect(v.failures).to.have.lengthOf(1)
-    expect(v.failures[0]).to.include('fig:a')
+    expect(v.failures[0].text).to.include('fig:a')
   })
 
   it('a check that cannot be evaluated is not a failure', async function () {
