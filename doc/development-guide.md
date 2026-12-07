@@ -307,4 +307,4 @@ The LLM reads the document, processes for 2–10 seconds, then posts the edit. I
 
 **Problem:** If a tool throws or times out, the Vercel AI SDK rejects the next `generateText` call because a `tool_call` lacks a matching `tool_result`.
 
-**Fix:** `AgentManager.run()` synthesizes an error `tool_output` for any `tool_call` that did not get paired with a result, with a message telling the model to try a smaller request or call the tool alone instead of in parallel.
+**Fix:** `runAgentLoop()` (`agentLoop.js`) synthesizes an error `tool_output` for any `tool_call` that did not get paired with a result, with a message telling the model to try a smaller request or call the tool alone instead of in parallel.
