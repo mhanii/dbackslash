@@ -40,7 +40,7 @@ There is no `Agent.run()` method. Agents are pure data consumed by `AgentManager
 2. Seed context items (`systemPrompt`, chat history, current file, selection, user message) via `ContextManager`.
 3. Build tools via `buildTools(runCtx, agent.allowedTools)`.
 4. Create model via `createModel(agent.model)`.
-5. Run Vercel AI SDK `generateText()` loop up to `agent.maxSteps` iterations.
+5. Run the tool loop (`runAgentLoop()` in `agentLoop.js`, Vercel AI SDK `generateText()`) up to `agent.maxSteps` iterations.
 
 This keeps agents as data so future runtimes (ReAct, Self-Refine, HITL) can consume the same registry without code changes.
 

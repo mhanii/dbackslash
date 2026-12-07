@@ -1,6 +1,6 @@
 # LLM Providers
 
-The provider layer builds Vercel AI SDK model instances routed through Portkey's unified gateway. `AgentManager.run()` calls `generateText({ model, tools, messages, ... })` directly — there is no hand-written `complete()` wrapper. The `model` object is the only thing that changes when swapping providers.
+The provider layer builds Vercel AI SDK model instances routed through Portkey's unified gateway. `runAgentLoop()` (`agentLoop.js`) calls `generateText({ model, tools, messages, ... })` directly — there is no hand-written `complete()` wrapper. The `model` object is the only thing that changes when swapping providers.
 
 ## `createModel(modelSlug?)`
 
@@ -47,7 +47,7 @@ Set in environment / `develop/.env`:
 
 ## Reasoning Models
 
-Reasoning models (DeepSeek-R1 family, some Anthropic/OpenAI variants) expose chain-of-thought on a separate field. `AgentManager.run()` captures `result.reasoning` (if present) in the run step's `output.reasoningText` for debugging. It is not sent to the user or used by callers.
+Reasoning models (DeepSeek-R1 family, some Anthropic/OpenAI variants) expose chain-of-thought on a separate field. `runAgentLoop()` captures `result.reasoning` (if present) in the run step's `output.reasoningText` for debugging. It is not sent to the user or used by callers.
 
 ## DeepSeek directly (no Portkey)
 

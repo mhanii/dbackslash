@@ -2,7 +2,6 @@
 
 import logger from '@overleaf/logger'
 import settings from '@overleaf/settings'
-import { generateText } from 'ai'
 
 import {
   appendContextItem,
@@ -11,6 +10,7 @@ import {
   incrementUsage,
   markContextItemReplaced,
 } from './AgentStore.js'
+import { runAgentLoop } from './agentLoop.js'
 import { getAgent, defaultAgent } from './agents/registry.js'
 import { buildTools } from './tools/index.js'
 import { createModel } from './providers/vercelPortkey.js'
@@ -108,7 +108,7 @@ export function cancelRun(runId) {
 }
 
 /**
- * Entry point for the agent loop. Called without await (fire-and-forget)
+ * Entry point of a run. Called without await (fire-and-forget)
  * so the HTTP response can return immediately with the runId.
  *
  * @param {string} runId
@@ -169,6 +169,29 @@ export async function run(runId, input, startedAt, opts = {}) {
     const temperature = opts.temperature ?? agent.temperature
     const maxSteps = opts.maxSteps ?? agent.maxSteps ?? 20
 
+    const modelName = opts.model ?? agent.model ?? settings.llm?.defaultModel
+
+    /** @type {import('./agentLoop.js').RecordStep} every LLM call is a step of the run, and is billed */
+    const recordStep = async ({ usage, startedAt: stepStart, finishedAt, ...step }) => {
+      const { inputTokens, outputTokens } = usage
+      const costUsd = calcCostUsd(modelName, inputTokens, outputTokens)
+      totalOutputTokens += outputTokens
+      totalCostUsd += costUsd
+      await appendStep(runId, {
+        ...step,
+        startedAt: stepStart,
+        finishedAt,
+        metadata: {
+          model: modelName,
+          inputTokens,
+          outputTokens,
+          costUsd,
+          latencyMs: finishedAt.getTime() - stepStart.getTime(),
+        },
+      })
+      await incrementUsage(runId, { inputTokens, outputTokens, costUsd })
+    }
+
     // Planned agents (planner/index.js) need no loop, unless no plan fits.
     const planned = agent.features != null
       ? await runPlanner({
@@ -180,166 +203,37 @@ export async function run(runId, input, startedAt, opts = {}) {
             abortSignal: signal,
             ...(temperature != null ? { temperature } : {}),
           },
-          // its LLM calls are steps of the run, billed like any other
           record: async (name, usage, output) => {
             const { inputTokens = 0, outputTokens = 0, latencyMs = 0 } = usage
             const { replies, ...prompt } = usage.trace ?? {}
-            const stepModel = opts.model ?? agent.model ?? settings.llm?.defaultModel
-            const costUsd = calcCostUsd(stepModel, inputTokens, outputTokens)
-            totalOutputTokens += outputTokens
-            totalCostUsd += costUsd
             const finishedAt = new Date()
-            await appendStep(runId, {
+            await recordStep({
               name: `planner.${name}`,
               startedAt: new Date(finishedAt.getTime() - latencyMs),
               finishedAt,
               input: prompt,
               output: { ...output, ...(replies ? { replies } : {}) },
-              metadata: { model: stepModel, inputTokens, outputTokens, costUsd, latencyMs },
+              usage: { inputTokens, outputTokens },
             })
-            await incrementUsage(runId, { inputTokens, outputTokens, costUsd })
           },
         })
       : null
-    let finalText = planned ?? ''
-
-    for (let i = 0; planned == null && i < maxSteps; i++) {
-      if (signal.aborted) break
-      const stepStart = new Date()
-      const messages = await cm.render()
-
-      const result = await generateText({
+    const finalText =
+      planned ??
+      (await runAgentLoop({
+        cm,
+        agentName: agent.name,
         model,
         tools,
-        messages,
-        abortSignal: signal,
-        ...(temperature != null ? { temperature } : {}),
-      })
-
-      const stepEnd = new Date()
-      // Persist reasoning per step so subsequent turns can replay it. Some
-      // models (DeepSeek-R1 family) require the prior assistant's reasoning
-      // to be round-tripped or they reject the next request. ReasoningPart's
-      // metadata field is providerOptions in @ai-sdk/provider-utils.
-      const reasoning = (result.reasoning ?? []).map(r => ({
-        text: r.text ?? '',
-        providerOptions: r.providerOptions ?? null,
+        temperature,
+        maxSteps,
+        signal,
+        recordStep,
+        // ask_question terminates the run: the user owes the next message and
+        // the model has no useful work to do until they reply. The tool execute
+        // function sets runCtx.pendingQuestion.
+        shouldStop: () => runCtx.pendingQuestion != null,
       }))
-      const stepModel = opts.model ?? agent.model ?? settings.llm?.defaultModel
-      const stepInputTokens =
-        result.usage?.inputTokens ?? result.usage?.promptTokens ?? 0
-      const stepOutputTokens =
-        result.usage?.outputTokens ?? result.usage?.completionTokens ?? 0
-      const stepCostUsd = calcCostUsd(
-        stepModel,
-        stepInputTokens,
-        stepOutputTokens
-      )
-      totalOutputTokens += stepOutputTokens
-      totalCostUsd += stepCostUsd
-      await appendStep(runId, {
-        name: 'llm.complete',
-        startedAt: stepStart,
-        finishedAt: stepEnd,
-        input: { messages },
-        output: {
-          text: result.text ?? '',
-          reasoning,
-          toolCalls: result.toolCalls ?? [],
-          toolResults: result.toolResults ?? [],
-          finishReason: result.finishReason,
-        },
-        metadata: {
-          model: stepModel,
-          inputTokens: stepInputTokens,
-          outputTokens: stepOutputTokens,
-          costUsd: stepCostUsd,
-          latencyMs: stepEnd.getTime() - stepStart.getTime(),
-        },
-      })
-      await incrementUsage(runId, {
-        inputTokens: stepInputTokens,
-        outputTokens: stepOutputTokens,
-        costUsd: stepCostUsd,
-      })
-
-      // Emit reasoning into the context BEFORE tool_calls so the rendered
-      // assistant message has reasoning parts at the start of its content.
-      for (const r of reasoning) {
-        if (!r.text) continue
-        await cm.add({
-          kind: 'reasoning',
-          role: 'assistant',
-          source: { kind: 'agent', ref: agent.name },
-          content: r.text,
-          addedBy: 'llm:assistant',
-          meta: { stepIndex: i, providerOptions: r.providerOptions },
-        })
-      }
-
-      const toolCalls = result.toolCalls ?? []
-      const toolResults = result.toolResults ?? []
-      for (const tc of toolCalls) {
-        await cm.add({
-          kind: 'tool_call',
-          role: 'assistant',
-          source: { kind: 'tool', ref: tc.toolName },
-          content: {
-            toolCallId: tc.toolCallId,
-            name: tc.toolName,
-            args: tc.input ?? tc.args ?? {},
-          },
-          addedBy: 'llm:assistant',
-          meta: { toolCallId: tc.toolCallId, stepIndex: i },
-        })
-      }
-      const resultIds = new Set(toolResults.map(tr => tr.toolCallId))
-      for (const tr of toolResults) {
-        await cm.add({
-          kind: 'tool_output',
-          role: 'tool',
-          source: { kind: 'tool', ref: tr.toolName },
-          content: tr.output ?? tr.result ?? null,
-          addedBy: `tool:${tr.toolName}`,
-          meta: { toolCallId: tr.toolCallId, stepIndex: i },
-        })
-      }
-      // Synthesize an error tool_output for any tool_call that did not get
-      // paired with a result (e.g. parallel call timed out or threw). The
-      // Vercel SDK rejects the next prompt if any tool_call lacks a matching
-      // tool_result, so we emit a placeholder that's still informative to the
-      // model.
-      for (const tc of toolCalls) {
-        if (resultIds.has(tc.toolCallId)) continue
-        await cm.add({
-          kind: 'tool_output',
-          role: 'tool',
-          source: { kind: 'tool', ref: tc.toolName },
-          content: `Tool ${tc.toolName} did not return a result (timed out or failed). Try a smaller request, or call this tool alone instead of in parallel.`,
-          addedBy: `tool:${tc.toolName}`,
-          meta: { toolCallId: tc.toolCallId, stepIndex: i, synthesized: true },
-        })
-      }
-      if (result.text) {
-        await cm.add({
-          kind: 'assistant_message',
-          role: 'assistant',
-          source: { kind: 'agent', ref: agent.name },
-          content: result.text,
-          addedBy: 'llm:assistant',
-          meta: { stepIndex: i },
-        })
-        finalText = result.text
-      }
-
-      // ask_question terminates the run: the user owes the next message and
-      // the model has no useful work to do until they reply. The tool execute
-      // function sets runCtx.pendingQuestion; we check after the step so the
-      // tool's call/result pair has been persisted into the run trace.
-      if (runCtx.pendingQuestion) break
-
-      if (!(result.toolCalls?.length > 0)) break
-    }
 
     let output
     if (signal.aborted) {
