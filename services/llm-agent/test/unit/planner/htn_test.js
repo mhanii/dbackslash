@@ -25,7 +25,7 @@ describe('planner/htn', function () {
   })
 
   it('says why a task cannot be done', function () {
-    expect(decompose([task('rename-file', 'a', 'b')], facts('file-exists a', 'file-exists b')).error).to.equal('(rename-file a b) cannot be done: m-rename needs not (file-exists b)')
+    expect(decompose([task('rename-file', 'a', 'b')], facts('file-exists a', 'file-exists b')).error).to.include('(rename-file a b) cannot be done: m-rename needs not (file-exists b)')
     expect(decompose([task('add-entry', 'k', 'bibtex')], facts('has-bibliography')).error).to.include('(bib-takes bibtex)')
     expect(decompose([task('dance')], facts()).error).to.include('unknown task "dance"')
     expect(decompose([task('edit')], facts()).error).to.include('takes 1 argument')

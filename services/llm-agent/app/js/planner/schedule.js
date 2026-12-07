@@ -5,11 +5,11 @@
  *
  * An order that needs the new text of another one is written after it: these
  * are the ordering constraints of the task network. Everything else may happen
- * at the same time. A group is one LLM call: small writes share one, because a
- * call of their own would cost more than the text they do not need.
+ * at the same time. A group is one writer: small writes share one, because a
+ * writer of their own would cost more than the text they do not need.
  *
  * @typedef {{id: string, after: string[], solo?: boolean, size: number}} Write
- *   after: the orders it needs; size: characters the executor must see for it
+ *   after: the orders it needs; size: characters the writer must see for it
  * @typedef {{ids: string[], after: Group[]}} Group
  */
 

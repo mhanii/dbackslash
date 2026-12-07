@@ -4,55 +4,66 @@ import { listAnchors, maskComments } from '../latex/structure.js'
 import { contentOf } from './draft.js'
 
 /**
- * What the executor sees of the project for the regions it writes: the
- * regions, the text next to them, the preamble, what they refer to, what the
- * planner says they need, and the names of everything else.
+ * What a writer sees of the project for the regions it writes: the
+ * regions, whole; the text next to them; the preamble; what they refer to and
+ * what the planner says they need, whole too; and the names of everything else.
+ * The rest it can look up (writer.js).
  */
 
 /** Characters shown on each side of a region. */
 const NEAR = 3000
-/** Characters of one thing a region refers to or needs. */
-const MAX_READ = 12_000
 const MAX_NAMES = 300
 
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n%% (the rest is not shown)` : text)
+/** The orders that someone else is writing. @param {import('./plan.js').Plan} plan @param {(id: string|null) => boolean} own */
+export const othersIn = (plan, own) => plan.orders.filter(o => !own(o.id) && plan.groups.some(g => g.ids.includes(o.id)))
+
+/** A region as a writer sees it. @param {import('./draft.js').Segment} s */
+export const showRegion = s => `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
 
 /**
- * A preamble nobody was ordered to write ("preamble:<file>"): a repair may
- * change it, and so may whoever writes the whole text of that document.
- * @param {import('./draft.js').Draft} draft
+ * A preamble nobody was ordered to write ("preamble:<file>") may be changed by
+ * whoever writes the whole text of that document.
  * @param {import('./plan.js').Order[]} orders
- * @param {boolean} repair
- * @param {string|null} id
+ * @param {string} id
  */
-export const mayWritePreamble = (draft, orders, repair, id) =>
-  !!id?.startsWith('preamble:') && (repair || orders.some(o => o.anchor === 'body' && id === `preamble:${o.path}`))
+export const mayWritePreamble = (orders, id) => orders.some(o => o.anchor === 'body' && id === `preamble:${o.path}`)
 
 /**
  * @param {import('./draft.js').Draft} draft
  * @param {import('./plan.js').Plan} plan
  * @param {import('./plan.js').Order[]} orders  the ones being written
- * @param {boolean} repair
+ * @param {string[]} preambles  the ones that may be rewritten too
  */
-export function showProject(draft, plan, orders, repair) {
-  const own = new Set(orders.map(o => o.id))
-  const mine = s => own.has(s.id) || mayWritePreamble(draft, orders, repair, s.id)
+export function showProject(draft, plan, orders, preambles) {
+  /** @type {Set<string|null>} */
+  const own = new Set([...orders.map(o => o.id), ...preambles])
   const files = draft.files
-    .filter(f => f.segments.some(s => mine(s) || s === draft.root))
-    .map(f => `<file path="${f.path}">\n${f.segments.map((s, i) => show(f.segments, i)).join('')}\n</file>`)
+    .filter(f => f.segments.some(s => own.has(s.id) || s === draft.root))
+    .map(f => `<file path="${f.path}">\n${showFile(f, draft, plan, own)}\n</file>`)
+  return [
+    `The project (the %%>>> and %%<<< lines mark the regions and are not part of the text; change only what is between them):\n${files.join('\n')}`,
+    ...needed(draft, orders, own),
+    names(draft),
+  ].filter(Boolean)
+}
 
-  /** @param {import('./draft.js').Segment[]} segments @param {number} i */
-  function show(segments, i) {
-    const s = segments[i]
-    if (mine(s)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
-    const other = plan.orders.find(o => o.id === s.id)
+/**
+ * @param {import('./draft.js').DraftFile} file
+ * @param {import('./draft.js').Draft} draft
+ * @param {import('./plan.js').Plan} plan
+ * @param {Set<string|null>} own
+ */
+function showFile({ segments }, draft, plan, own) {
+  return segments.map((s, i) => {
+    if (own.has(s.id)) return showRegion(s)
+    const other = othersIn(plan, id => own.has(id)).find(o => o.id === s.id)
     const note = other && !s.written ? `%% (someone else is changing the following text: ${other.intent.split('\n')[0].slice(0, 200)})\n` : ''
     const preamble = s === draft.root ? s.text.split('\\begin{document}')[0] : ''
     // how far the nearest regions being written are
     const distance = step => {
       let between = 0
       for (let k = i + step; segments[k]; k += step) {
-        if (mine(segments[k])) return between
+        if (own.has(segments[k].id)) return between
         between += segments[k].text.length
       }
       return Infinity
@@ -62,29 +73,23 @@ export function showProject(draft, plan, orders, repair) {
     if (start + end >= s.text.length) return note + s.text
     const tail = end ? s.text.slice(-end) : ''
     return `${note}${s.text.slice(0, start)}\n%% (${s.text.length - start - end} characters not shown)\n${tail}`
-  }
-
-  return [
-    `The project (the %%>>> and %%<<< lines mark the regions and are not part of the text; change only what is between them):\n${files.join('\n')}`,
-    ...needed(draft, orders, own),
-    names(draft),
-  ].filter(Boolean)
+  }).join('')
 }
 
-/** What the orders refer to or need, that is not in front of the executor anyway. */
+/** What the orders refer to or need, that is not in front of the writer anyway. */
 function needed(draft, orders, own) {
   const blocks = new Map()
   for (const o of orders) {
     for (const d of o.deps) {
       if (own.has(d.order)) continue
       const text = d.order ? draft.segments.find(s => s.id === d.order)?.text : d.text
-      if (text?.trim()) blocks.set(d.read, `<needed for="${o.id}" from="${d.read}" why="${d.why}">\n${clip(text.trim(), MAX_READ)}\n</needed>`)
+      if (text?.trim()) blocks.set(d.read, `<needed for="${o.id}" from="${d.read}" why="${d.why}">\n${text.trim()}\n</needed>`)
     }
     const region = maskComments(draft.segments.find(s => s.id === o.id)?.text ?? '')
     for (const key of keysIn(region, /\\(?:auto|page|eq|c|C)?ref\*?\s*\{([^}]*)\}/g)) {
       if (region.includes(`\\label{${key}}`) || blocks.has(key)) continue
       const target = labelled(draft, key)
-      if (target) blocks.set(key, `<referred key="${key}">\n${clip(target, MAX_READ / 4)}\n</referred>`)
+      if (target) blocks.set(key, `<referred key="${key}">\n${target}\n</referred>`)
     }
   }
   return blocks.size ? [`What the regions need or refer to (do not write it again):\n${[...blocks.values()].join('\n')}`] : []

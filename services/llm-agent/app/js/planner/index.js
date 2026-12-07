@@ -2,7 +2,7 @@
 
 import { Draft } from './draft.js'
 import { executePlan } from './execute.js'
-import { makePlan } from './plan.js'
+import { Planner } from './plan.js'
 
 /**
  * The htn planner (doc/htn-llm-research.md), which replaces the agent loop for
@@ -15,8 +15,12 @@ import { makePlan } from './plan.js'
  *   latex.hddl   which actions a task needs, depending on the project;
  *                htn.js decomposes with it, hddl.js reads it
  *   diagnose.js  what is wrong with the project, for the tasks fix-errors and fit
- *   execute.js   actions in code → regions in one LLM call, if any → check → repair
- *   checks.js    what is checked after every write
+ *   execute.js   the loop: decompose → actions → compile → test the facts → decompose again
+ *   actions.js   the actions that code does
+ *   writer.js    the agents that write regions; context.js is what they see,
+ *                schedule.js who writes what, turns.js who waits for whom
+ *   checks.js    the facts about regions, tested on the result
+ *   agent.js     an LLM with tools and a conversation: the planner and the writers
  *   draft.js     the project in memory, and how it is saved as tracked changes
  *
  * @param {{
@@ -28,28 +32,59 @@ import { makePlan } from './plan.js'
  *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: {inputTokens?: number, outputTokens?: number, latencyMs?: number, trace?: object}, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
- * }} p  toolNames: what the planner may read with; recordStep: for its calls; record: for the calls after it, with their cost and outcome
+ * }} p  toolNames: what the planner may read with; recordStep: for its calls; and those of the writers; record: what code finds after each compile
  * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
 export async function runPlanner({ input, ctx, features, toolNames, llm, recordStep, record, build }) {
-  const draft = await Draft.load(ctx)
   const request = describeRequest(input, ctx)
-  const planned = await makePlan({ request, selection: selectedLines(input, ctx), draft, features, toolNames, llm, recordStep, compile: build?.compile })
-  if (!planned?.plan) return planned?.reply ?? null
-  const { plan } = planned
-  const result = await executePlan({ request, plan, draft, llm, record, build })
-  await record('summary', {}, { orders: plan.orders.length, actions: plan.actions.length, ...result })
-
-  const done = draft.segments.filter(s => s.written).map(s => plan.orders.find(o => o.id === s.id)).filter(o => o != null)
-  const code = plan.actions.filter(a => a.name !== 'write').map(a => `${a.name} ${a.args.filter(Boolean).join(' ')}`)
-  return [
-    plan.reply || `Changed ${done.length} region(s):`,
-    ...(plan.reply ? [] : [...done.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0]}`), ...code.map(c => `- ${c}`)]),
-    '',
-    result.failures.length ? 'Still failing:' : plan.reply ? '' : `All ${result.checked} checks pass${result.repairs ? ` after ${result.repairs} repair(s)` : ''}.`,
-    ...result.failures.map(f => `- ${f}`),
-  ].join('\n').trim()
+  const planner = new Planner({ ctx, features, toolNames, llm, recordStep, compile: build?.compile })
+  let draft = await Draft.load(ctx)
+  let next = await planner.next(draft, view => describeStart(request, selectedLines(input, ctx), view))
+  /** @type {{plan: import('./plan.js').Plan, result: Awaited<ReturnType<typeof executePlan>>}|undefined} */
+  let last
+  for (let plans = 1; next?.plan; plans++) {
+    const { plan } = next
+    const result = await executePlan({ request, plan, draft, llm, recordStep, record, build })
+    await record('summary', {}, { orders: plan.orders.length, actions: plan.actions.length, ...result })
+    last = { plan, result }
+    draft = await Draft.load(ctx, draft)
+    next = await planner.next(draft, view => describeResult(result, view, plans < MAX_PLANS), plans < MAX_PLANS)
+  }
+  return next?.reply ?? (last ? summarize(last.plan, last.result) : null)
 }
+
+/** Plans for one request: the first, and those for what it did not achieve. */
+const MAX_PLANS = 3
+
+/** @param {string} request @param {ReturnType<typeof selectedLines>} selection @param {import('./view.js').View} view */
+function describeStart(request, selection, view) {
+  const selected = selection && view.show(selection.path, selection.fromLine, selection.toLine)
+  return [`User request:\n${request}`, `Project map:\n${view.map()}`, selected && `Selected text, ${selection.path}:\n${selected}`].filter(Boolean).join('\n\n')
+}
+
+const list = items => items.map(i => `- ${i}`).join('\n')
+
+/** What the planner is told about its plan. @param {Awaited<ReturnType<typeof executePlan>>} result @param {import('./view.js').View} view @param {boolean} mayPlan */
+function describeResult({ failures, notes, pages }, view, mayPlan) {
+  const open = mayPlan && (failures.length > 0 || notes.length > 0)
+  return [
+    `Your plan was carried out, and the project compiled${pages ? ` (${pages} pages)` : ': there is no PDF'}. ${failures.length ? `This is not right, and the writers could not fix it:\n${list(failures)}` : 'The result has everything the plan says: every fact was tested.'}`,
+    notes.length && `Notes of the writers:\n${list(notes)}`,
+    open && `Project map, as it is now:\n${view.map()}`,
+    open ? 'Submit a plan for what is not right, if that can solve it; otherwise answer the user.' : 'Answer the user now.',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** The answer when the planner gives none. @param {import('./plan.js').Plan} plan @param {Awaited<ReturnType<typeof executePlan>>} result */
+const summarize = (plan, { failures }) =>
+  [
+    `Changed:\n${list([...plan.orders.map(o => `${o.path} ${o.anchor}: ${o.goes ? 'deleted' : o.intent.split('\n')[0]}`), ...plan.actions.filter(a => a.name !== 'write').map(a => [a.name, ...a.args].join(' ').trim())])}`,
+    failures.length && `Still failing:\n${list(failures)}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 
 /**
  * The request with what it refers to: a follow-up ("yes, do that") means

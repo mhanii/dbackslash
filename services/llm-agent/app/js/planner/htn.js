@@ -11,7 +11,10 @@ import { latexDomain } from './hddl.js'
  * @typedef {Map<string, boolean>} State  what earlier actions made true or false
  */
 
-const show = (/** @type {Call} */ { name, args }) => `(${[name, ...args].join(' ')})`
+export const show = (/** @type {Call} */ { name, args }) => `(${[name, ...args].join(' ')})`
+
+/** A literal, task or action of the domain with the arguments of `call` for `params`. @param {Call} x @param {string[]} params @param {Call} call */
+const bind = (x, params, call) => ({ name: x.name, args: x.args.map(a => call.args[params.indexOf(a)] ?? a) })
 
 /**
  * @param {Call[]} tasks
@@ -30,13 +33,10 @@ export function decompose(tasks, facts, domain = latexDomain()) {
   /** @param {Call[]} agenda @param {State} state @returns {Call[]|null} */
   const expand = ([call, ...rest], state) => {
     if (!call) return []
-    /** @param {{name: string, args: string[]}} x @param {string[]} params */
-    const bind = (x, params) => ({ name: x.name, args: x.args.map(a => call.args[params.indexOf(a)] ?? a) })
-
     const action = domain.actions[call.name]
     if (action) {
       const next = new Map(state)
-      for (const e of action.effects) next.set(show(bind(e, action.params)), !e.negated)
+      for (const e of action.effects) next.set(show(bind(e, action.params, call)), !e.negated)
       const tail = expand(rest, next)
       return tail && [call, ...tail]
     }
@@ -44,14 +44,14 @@ export function decompose(tasks, facts, domain = latexDomain()) {
     const why = []
     for (const method of domain.methods.filter(m => m.task.name === call.name)) {
       const unmet = method.pre.find(p => {
-        const fact = bind(p, method.task.args)
+        const fact = bind(p, method.task.args, call)
         return (state.get(show(fact)) ?? facts[fact.name](...fact.args)) === p.negated
       })
       if (unmet) {
-        why.push(`${method.name} needs ${unmet.negated ? 'not ' : ''}${show(bind(unmet, method.task.args))}`)
+        why.push(`${method.name} needs ${unmet.negated ? 'not ' : ''}${show(bind(unmet, method.task.args, call))}`)
         continue
       }
-      const actions = expand([...method.subtasks.map(s => bind(s, method.task.args)), ...rest], state)
+      const actions = expand([...method.subtasks.map(s => bind(s, method.task.args, call)), ...rest], state)
       if (actions) return actions
     }
     error ||= `${show(call)} cannot be done: ${why.join('; ')}`
@@ -60,4 +60,23 @@ export function decompose(tasks, facts, domain = latexDomain()) {
 
   const actions = expand(tasks, new Map())
   return actions ? { actions } : { error }
+}
+
+/**
+ * The effects the actions should have had, all together, and have not.
+ * @param {Call[]} actions  carried out, in order
+ * @param {Record<string, (...args: string[]) => boolean>} facts
+ * @param {import('./hddl.js').Domain} [domain]
+ * @returns {Array<{fact: Call, holds: boolean, by: Call}>}  holds: what it should be
+ */
+export function unmetEffects(actions, facts, domain = latexDomain()) {
+  const expected = new Map()
+  for (const by of actions) {
+    const { params, effects } = domain.actions[by.name]
+    for (const e of effects) {
+      const fact = bind(e, params, by)
+      expected.set(show(fact), { fact, holds: !e.negated, by })
+    }
+  }
+  return [...expected.values()].filter(({ fact, holds }) => facts[fact.name](...fact.args) !== holds)
 }

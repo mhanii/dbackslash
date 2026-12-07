@@ -218,4 +218,4 @@ export const loadsFile = (text, path) => [...maskComments(text).matchAll(FILE_RE
  * @param {string} to
  */
 export const renameReferences = (text, from, to) =>
-  text.replace(FILE_REF, (_, command, names) => command + names.split(',').map(n => (n.trim() === from ? to : n.trim() === stem(from) ? stem(to) : n)).join(','))
+  text.replace(FILE_REF, (_, command, names) => command + names.split(',').map(n => ({ [from]: to, [stem(from)]: stem(to) })[n.trim().replace(/^\.\//, '')] ?? n).join(','))

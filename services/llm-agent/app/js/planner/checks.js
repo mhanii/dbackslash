@@ -2,7 +2,7 @@
 
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { hasPackage } from '../latex/ops.js'
+import { fitImages, hasPackage, loadsFile, missingPackages } from '../latex/ops.js'
 import { tableSizes } from '../latex/tables.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
@@ -10,19 +10,23 @@ import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.j
 import { contentOf } from './draft.js'
 
 /**
- * What is checked after every write, without an LLM:
- *   - always: the project compiles, what was written fits the page, and its
- *     references exist;
- *   - the plan's own checks: facts the request fixes (a size, a count, a
- *     wording, a font), on an order's region or on the whole project.
+ * The facts of latex.hddl about the text of a region and about the PDF, tested
+ * on the result without an LLM. Each thing that is wrong is a failure, and a
+ * fact holds when it has none:
+ *   - changed, kept, deleted: what the plan says about the old text;
+ *   - compiles, fits: always, for what was written;
+ *   - meets-checks: its references exist, and the plan's own checks hold:
+ *     facts the request fixes (a size, a count, a wording, a font), on an
+ *     order's region or on the whole project.
  * They judge the result, never which construct produced it.
  *
  * @typedef {{kind: string, params: Record<string, any>}} Check
  * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any}} Evidence
  *   text: the source checked (a region, or everything)
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
- *   says: the line the executor reads; run: the verdict
- * @typedef {{text: string, id: string|null}} Failure  id: the order whose region it is in, if it is in one
+ *   says: the line the writer reads; run: the verdict
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, image?: boolean}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; image: it is one image, which code can scale
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -77,6 +81,11 @@ export const CHECKS = {
       const fits = t => (p.rows == null || t.rows === Number(p.rows) || t.rows === Number(p.rows) + 1) && (p.cols == null || t.cols === Number(p.cols))
       return [sizes.some(fits), sizes.length ? `rows × columns, header included: ${sizes.map(t => `${t.rows}×${t.cols}`).join(', ')}` : 'there is no table']
     },
+  },
+  // not for the planner: code adds it for a part inside a region that is rewritten
+  loads_file: {
+    says: p => `must load the file ${p.path}`,
+    run: (p, e) => [loadsFile(e.text, p.path), 'no command loads it'],
   },
   env_count: {
     says: p => `must contain ${range(p)} ${p.name} (environment, or sectioning command)`,
@@ -146,13 +155,34 @@ const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading'
 /** Is it one of the checks the planner was told about? @param {Check} c */
 export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PDF_ISSUES.includes(c.params.issue))
 
+const REGION_FACTS = ['changed', 'kept', 'deleted', 'meets-checks', 'compiles', 'fits']
+
+/**
+ * The predicates of latex.hddl about regions.
+ * @param {Failure[]} failures
+ * @param {import('./plan.js').Order[]} orders
+ * @returns {Record<string, (...args: string[]) => boolean>}
+ */
+export function regionFacts(failures, orders) {
+  const of = (fact, id) => failures.filter(f => f.fact === fact && f.id === id)
+  /** does it explain all the failures there are? */
+  const all = (found, explains) => found.length > 0 && found.every(explains)
+  return {
+    ...Object.fromEntries(REGION_FACTS.map(fact => [fact, id => !of(fact, id).length])),
+    goes: id => !!orders.find(o => o.id === id)?.goes,
+    'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
+    'one-image': id => all(of('fits', id), f => f.image),
+  }
+}
+
 /**
  * Compile the saved draft and judge it.
  *
  * @param {import('./draft.js').Draft} draft
- * @param {{orders: Array<{id: string, checks: Check[]}>, checks: Check[]}} plan
+ * @param {Pick<import('./plan.js').Plan, 'orders'|'checks'>} plan
  * @param {Build} [build]
- * @returns {Promise<{failures: Failure[], checked: number, badness: number}>} badness orders drafts: lower is better
+ * @returns {Promise<{failures: Failure[], checked: number, broken: number, evidence: Omit<Evidence, 'text'>}>}
+ *   broken: 0 when it compiles, more without a PDF than with errors
  */
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
   const compiled = await whenAllowed(() => build.compile({}, draft.ctx))
@@ -162,7 +192,6 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   const evidence = { root: draft.root?.text ?? '', files, compiled, pdf }
   /** @type {Failure[]} */
   const failures = []
-  const all = texts => texts.map(text => ({ text, id: null }))
   let checked = 0
 
   const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text) => {
@@ -171,22 +200,46 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
       if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
       checked++
       const [pass, found] = verdict(kind, params, { ...evidence, text })
-      if (!pass) failures.push({ id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
+      if (!pass) failures.push({ fact: 'meets-checks', id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
     }
   }
   for (const order of plan.orders) {
-    const segment = draft.segments.find(s => s.id === order.id)
-    if (!segment?.written) failures.push({ id: order.id, text: `${order.id}: the region was not written` })
-    else check(order.checks, order.id, segment.text)
+    const old = oldText(order, draft)
+    failures.push(...old)
+    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '')
   }
   failures.push(...duplicates(draft))
   check(plan.checks, null, Object.values(files).join('\n'))
 
-  failures.push(...errors.slice(0, 8).map(e => ({ text: compileError(e, draft), id: regionOf(source(e, draft).file, errorLine(e)) })))
-  if (!compiled.success && !errors.length) failures.push(...all([`the project does not compile: ${compiled.hint ?? compiled.status}`]))
-  if (!errors.length) failures.push(...overflows(compiled, draft), ...undefinedReferences(compiled, draft))
-  // no PDF is worse than errors, and errors are worse than any failed check
-  return { failures, checked: checked + 3, badness: (compiled.pageCount ? 0 : 1000) + (errors.length ? 100 : 0) + failures.length }
+  failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
+  if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
+  if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft))
+  return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
+}
+
+const squeeze = text => text.replace(/\s+/g, ' ').trim()
+const count = (texts, part) => texts.reduce((n, t) => n + t.split(part).length - 1, 0)
+
+/** What the order says about the text that was there. @param {import('./plan.js').Order} order @param {import('./draft.js').Draft} draft @returns {Failure[]} */
+function oldText(order, draft) {
+  const { id } = order
+  const segment = draft.segments.find(s => s.id === id)
+  const now = squeeze(segment?.text ?? '')
+  if (order.change && now === squeeze(segment?.original ?? '')) return [{ fact: 'changed', id, text: `${id}: the region must change, and is as it was` }]
+  const quote = t => `"${t.length > 160 ? `${t.slice(0, 80)} [...] ${t.slice(-80)}` : t}"`
+  // deleted: there is one less in the whole project, because it may have been moved
+  const texts = draft.files.map(f => squeeze(contentOf(f)))
+  const before = draft.files.map(f => squeeze(f.segments.map(s => s.original).join('')))
+  return [
+    ...order.keep.map(squeeze).filter(t => !now.includes(t)).map(t => ({ fact: 'kept', id, text: `${id}: this text must be in the region as it was, word for word: ${quote(t)}` })),
+    ...order.delete.flatMap(pieces).filter(t => count(texts, t) >= count(before, t)).map(t => ({ fact: 'deleted', id, text: `${id}: this text must go, and is still in the project: ${quote(t)}` })),
+  ]
+}
+
+/** Text that had to go is there as long as one of its paragraphs is. */
+function pieces(text) {
+  const paragraphs = text.split(/\n\s*\n/).map(squeeze).filter(p => p.length >= 40)
+  return paragraphs.length ? paragraphs : [squeeze(text)].filter(Boolean)
 }
 
 /**
@@ -226,7 +279,7 @@ function verdict(kind, params, evidence) {
 
 /**
  * The file a log entry is about and its lines; `at(n)` quotes line n, because
- * the executor sees no line numbers.
+ * the writer sees no line numbers.
  */
 export function source(entry, draft) {
   const file = draft.file(entry.file?.replace(/^\.\//, '')) ?? draft.files.find(f => f.segments.includes(draft.root))
@@ -237,7 +290,15 @@ export function source(entry, draft) {
 /** "\\begin{itemize} on input line 12 ended by ...": the line it names is where the mistake is. */
 export const errorLine = e => Number(/on input line (\d+)/.exec(e.message)?.[1] ?? e.line)
 
-const compileError = (e, draft) => `compile error: ${String(e.message).split('\n')[0]}${source(e, draft).at(Number(e.line))}`
+/** @returns {Failure} */
+function compileError(e, draft) {
+  const { file, lines, at } = source(e, draft)
+  const line = errorLine(e)
+  return { fact: 'compiles', id: regionOf(file, line), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
+}
+
+/** Is it too wide because of the only image in the text? */
+export const isOneImage = text => (text.match(/\\includegraphics/g) ?? []).length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(text) && fitImages(text) !== text
 
 /** Boxes too wide for the text, and slides too high, that the log places in the source. */
 export function tooBig(compiled, draft) {
@@ -254,14 +315,18 @@ export function tooBig(compiled, draft) {
   })
 }
 
-/** What is too big, on lines that were not in the file before. */
-function overflows(compiled, draft) {
+/** What is too big, on lines that were not in the file before or in regions that had to be fixed. */
+function overflows(compiled, draft, orders) {
   return tooBig(compiled, draft)
     .filter(b => {
+      if (orders.some(o => !o.change && o.id === regionOf(b.file, b.from))) return true
       const before = new Set(b.file.original.split('\n').map(l => l.trim()))
       return b.lines.slice(b.from - 1, b.to).some(l => l.trim() && !before.has(l.trim()))
     })
-    .map(b => ({ id: regionOf(b.file, b.from), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}` }))
+    .map(b => {
+      const id = regionOf(b.file, b.from)
+      return { fact: 'fits', id, image: !b.high && isOneImage(b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}` }
+    })
     .slice(0, 3)
 }
 
@@ -271,14 +336,13 @@ const LONG_PARAGRAPH = 200
 /** Paragraphs that were written a second time, usually in place of another one. */
 function duplicates(draft) {
   const paragraphs = text => text.split(/\n\s*\n/).map(p => p.trim()).filter(p => p.length >= LONG_PARAGRAPH)
-  const count = (texts, p) => texts.reduce((n, t) => n + t.split(p).length - 1, 0)
   const now = draft.files.filter(f => f.path.endsWith('.tex')).map(contentOf)
   const before = draft.files.map(f => f.original)
   const found = new Map()
   for (const s of draft.segments.filter(s => s.written)) {
-    for (const p of paragraphs(s.text)) if (count(now, p) > Math.max(1, count(before, p))) found.set(p, s.id)
+    for (const p of paragraphs(s.text)) if (!s.original.includes(p) && count(now, p) > Math.max(1, count(before, p))) found.set(p, s.id)
   }
-  return [...found].slice(0, 3).map(([p]) => ({ id: null, text: `the same paragraph must not be in the document twice; if it replaced another one, put that back: "${p.slice(0, 120)}..."` }))
+  return [...found].slice(0, 3).map(([p, id]) => ({ fact: 'kept', id, text: `the same paragraph must not be in the document twice; if it replaced another one, put that back: "${p.slice(0, 120)}..."` }))
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */
@@ -289,7 +353,7 @@ function undefinedReferences(compiled, draft) {
     .filter(m => UNDEFINED_REF.test(m))
     .flatMap(m => {
       const region = written.find(s => s.text.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
-      return region ? [{ id: region.id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}` }] : []
+      return region ? [{ fact: 'meets-checks', id: region.id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}` }] : []
     })
     .slice(0, 3)
 }

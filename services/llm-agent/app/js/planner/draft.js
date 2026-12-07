@@ -12,8 +12,8 @@ import { autoAcceptTrackChangesBeforeEdit } from '../tools/auto_accept_track_cha
  * reaches the user's document until save(), which sends every changed segment
  * as a tracked change.
  *
- * @typedef {{id: string|null, text: string, saved: string, written?: boolean}} Segment
- * @typedef {{path: string, docId: string|null, original: string, segments: Segment[]}} DraftFile
+ * @typedef {{id: string|null, text: string, saved: string, original: string, written?: boolean}} Segment  original: before the plan
+ * @typedef {{path: string, docId: string|null, original: string, segments: Segment[]}} DraftFile  original: before the run
  */
 
 /** Characters before an insertion that must still be there. */
@@ -33,12 +33,17 @@ export class Draft {
     /** @type {Promise<any>} the last save */
     this.saving = Promise.resolve()
     /** @type {DraftFile[]} */
-    this.files = files.map(({ path, docId, content }) => ({ path, docId, original: content, segments: [{ id: null, text: content, saved: content }] }))
+    this.files = files.map(({ path, docId, content }) => ({ path, docId, original: content, segments: [{ id: null, text: content, saved: content, original: content }] }))
   }
 
-  /** @param {import('../types.js').RunContext} ctx */
-  static async load(ctx) {
-    return new Draft(ctx, (await fetchDocs(ctx)).filter(f => SOURCE.test(f.path)))
+  /**
+   * @param {import('../types.js').RunContext} ctx
+   * @param {Draft} [before]  the draft of an earlier plan of the run
+   */
+  static async load(ctx, before) {
+    const draft = new Draft(ctx, (await fetchDocs(ctx)).filter(f => SOURCE.test(f.path)))
+    if (before) for (const f of draft.files) f.original = before.file(f.path)?.original ?? ''
+    return draft
   }
 
   /** @param {string} path */
@@ -63,7 +68,7 @@ export class Draft {
    */
   cut(file, ranges) {
     const content = contentOf(file)
-    const segment = (id, from, to) => ({ id, text: content.slice(from, to), saved: content.slice(from, to) })
+    const segment = (id, from, to) => ({ id, text: content.slice(from, to), saved: content.slice(from, to), original: content.slice(from, to) })
     let at = 0
     file.segments = []
     for (const r of [...ranges].sort((a, b) => a.from - b.from || a.to - b.to)) {
@@ -76,7 +81,7 @@ export class Draft {
 
   /** @param {string} path @param {string|null} id  null: code writes it */
   addFile(path, id) {
-    this.files.push({ path, docId: null, original: '', segments: [{ id, text: '', saved: '' }] })
+    this.files.push({ path, docId: null, original: '', segments: [{ id, text: '', saved: '', original: '' }] })
   }
 
   /** The text of every segment, to go back to with restore(). */

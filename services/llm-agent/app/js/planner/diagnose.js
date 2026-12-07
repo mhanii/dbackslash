@@ -2,18 +2,18 @@
 
 import { missingPackages } from '../latex/ops.js'
 import { listAnchors } from '../latex/structure.js'
-import { errorLine, source, tooBig, whenAllowed } from './checks.js'
+import { errorLine, isOneImage, source, tooBig, whenAllowed } from './checks.js'
 import { contentOf } from './draft.js'
 
 /**
  * The tasks "fix-errors" and "fit" name no region: code compiles the project
  * and finds them. Every error, and everything too big for the page, becomes a
- * task on the smallest region that holds it, with an order in case the
- * executor must write it. Which of the two happens is decided by the methods
- * of latex.hddl, on the facts found here.
+ * failure of the smallest region that holds it, with an order in case a writer
+ * must solve it. Whether code or a writer does is decided by the methods of
+ * latex.hddl, on the facts that follow from the failures (checks.js).
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[], deps: any[], solo: boolean}} RawOrder
- * @typedef {{tasks: string[][], orders: RawOrder[], facts: Record<string, (id: string) => boolean>, packages: Record<string, Array<[string, string]>>}} Diagnosis
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[], deps: any[], keep: string[], delete: string[], solo: boolean}} RawOrder
+ * @typedef {{orders: RawOrder[], failures: import('./checks.js').Failure[]}} Diagnosis
  */
 
 const MAX_FOUND = 6
@@ -27,16 +27,15 @@ const MAX_FOUND = 6
 export async function diagnose(asked, draft, compile) {
   const compiled = await whenAllowed(() => compile({}, draft.ctx))
   /** @type {Diagnosis} */
-  const found = { tasks: [], orders: [], packages: {}, facts: {} }
-  const images = new Set()
-  /** @param {string} name @param {import('./draft.js').DraftFile} file @param {import('../latex/structure.js').Anchor} at @param {string} intent */
-  const add = (name, file, at, intent) => {
+  const found = { orders: [], failures: [] }
+  /** @param {import('./draft.js').DraftFile} file @param {import('../latex/structure.js').Anchor} at @param {Omit<import('./checks.js').Failure, 'id'>} failure */
+  const add = (file, at, failure) => {
+    const intent = failure.text
     const id = `${file.path} ${at.id}` // the reply to the user names it
     const same = found.orders.find(o => o.id === id)
-    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [], deps: [], solo: false })
+    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [], deps: [], keep: [], delete: [], solo: false })
     else if (!same.intent.includes(intent)) same.intent += `\n${intent}`
-    if (!found.tasks.some(t => t[0] === name && t[1] === id)) found.tasks.push([name, id])
-    return id
+    found.failures.push({ ...failure, id })
   }
 
   for (const [task, path, anchor] of asked) {
@@ -47,11 +46,8 @@ export async function diagnose(asked, draft, compile) {
       const placed = errors.map(e => ({ e, line: errorLine(e), ...source(e, draft) })).filter(p => p.file && p.lines[p.line - 1]?.trim())
       if (!placed.length) return { error: `fix-errors: the log does not say where the errors are, so order the region yourself: ${errors.slice(0, 3).map(e => String(e.message).split('\n')[0]).join('; ')}` }
       for (const { e, line, file, lines } of placed.slice(0, MAX_FOUND)) {
-        const missing = missingPackages(lines[line - 1], draft.root?.text ?? '')
-        const at = regionAt(contentOf(file), line)
-        const id = add('fix-error', file, at, `Fix this compile error, and change nothing else: ${String(e.message).split('\n')[0]}, at the line: ${lines[line - 1].trim().slice(0, 200)}. (If an error before it causes it, there is nothing to fix here.)`)
-        // a region lacks only packages when that explains all its errors
-        found.packages[id] = missing.length && found.packages[id]?.length !== 0 ? [...(found.packages[id] ?? []), ...missing] : []
+        const packages = missingPackages(lines[line - 1], draft.root?.text ?? '')
+        add(file, regionAt(contentOf(file), line), { fact: 'compiles', packages, text: `Fix this compile error, and change nothing else: ${String(e.message).split('\n')[0]}, at the line: ${lines[line - 1].trim().slice(0, 200)}. (If an error before it causes it, there is nothing to fix here.)` })
       }
     } else {
       const file = draft.file(path)
@@ -63,13 +59,10 @@ export async function diagnose(asked, draft, compile) {
         const content = contentOf(file)
         const at = regionAt(content, b.from)
         const text = content.slice(at.from, at.to)
-        const id = add('fit-region', file, at, `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${advice(text, b.high)}`)
-        if (!b.high && (text.match(/\\includegraphics/g) ?? []).length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(text)) images.add(id)
+        add(file, at, { fact: 'fits', image: !b.high && isOneImage(text), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${advice(text, b.high)}` })
       }
     }
   }
-  found.facts['lacks-package'] = id => !!found.packages[id]?.length
-  found.facts['one-image'] = id => images.has(id)
   return found
 }
 

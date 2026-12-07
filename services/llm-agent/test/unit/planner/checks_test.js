@@ -18,7 +18,7 @@ function draftOf(doc, written) {
 }
 const DOC = '\\documentclass{article}\n\\begin{document}\nwide old line\n@\n\\end{document}'
 const build = compiled => ({ compile: async () => /** @type {any} */ ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 2, ...compiled }), pdf: async () => /** @type {any} */ (PDF) })
-const plan = (...checks) => ({ orders: [{ id: 'w1', checks }], checks: [] })
+const plan = (...checks) => /** @type {any} */ ({ orders: [{ id: 'w1', checks, keep: [], delete: [], change: true }], checks: [] })
 
 describe('planner/checks', function () {
   it('checks the source', function () {
@@ -50,8 +50,8 @@ describe('planner/checks', function () {
 
   it('always reports compile errors with their line, and then no PDF check', async function () {
     const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [{ message: 'Undefined control sequence.', file: './main.tex', line: 4 }] }))
-    expect(v.failures).to.deep.equal([{ id: 'w1', text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
-    expect(v.badness).to.be.above(100)
+    expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
+    expect(v.broken).to.equal(1)
   })
 
   it('reports content that is too wide only where the text is new', async function () {
@@ -70,5 +70,44 @@ describe('planner/checks', function () {
   it('a check that cannot be evaluated is not a failure', async function () {
     const v = await judge(draftOf(DOC, 'x'), plan({ kind: 'source_regex', params: { pattern: '(' } }, { kind: 'invented', params: {} }), build({}))
     expect(v.failures).to.deep.equal([])
+  })
+
+  // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
+  // and a third was written over with another one
+  describe('the old text', function () {
+    const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
+    const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })
+    /** @param {Record<string, string>} texts  what is in a, b and c now */
+    const facts = async (texts, ...orders) => {
+      const content = `${A}\n\n${B}\n\n${C}\n`
+      const draft = new Draft(/** @type {any} */ (makeCtx()), [{ path: 'main.tex', docId: 'd', content }])
+      const cut = (id, text) => ({ id, from: content.indexOf(text), to: content.indexOf(text) + text.length })
+      draft.cut(draft.files[0], [cut('a', A), cut('b', B), cut('c', C)])
+      for (const s of draft.segments) if (s.id && s.id in texts) Object.assign(s, { text: texts[s.id], written: true })
+      const { failures } = await judge(draft, /** @type {any} */ ({ orders, checks: [] }), build({}))
+      return failures.map(f => `${f.fact} ${f.id}`)
+    }
+
+    it('must be kept where it was: not swapped, nor written over', async function () {
+      const orders = [order('a', { keep: [A] }), order('b', { keep: [B] }), order('c', { keep: [C] })]
+      expect(await facts({ a: `${A}\n\nNew.`, b: `New.\n\n${B.replaceAll(' ', '\n')}`, c: `${C} New.` }, ...orders)).to.deep.equal([])
+      expect(await facts({ a: `${B}\n\nNew.`, b: `${A}\n\nNew.`, c: `${C} New.` }, ...orders)).to.deep.equal(['kept a', 'kept b'])
+      expect(await facts({ c: `${A}\n\nNew.` }, orders[2])).to.deep.equal(['kept c', 'kept c'])
+      // also when the plan names no text to keep
+      expect(await facts({ c: `${A}\n\nNew.` }, order('c'))).to.deep.equal(['kept c'])
+    })
+
+    it('must have changed, more than its spaces', async function () {
+      expect(await facts({ a: A.replace(' ', '\n') }, order('a'))).to.deep.equal(['changed a'])
+      expect(await facts({}, order('a'), order('b', { change: false }))).to.deep.equal(['changed a'])
+      expect(await facts({ a: `${A}!` }, order('a'))).to.deep.equal([])
+    })
+
+    it('must be gone, and not only moved', async function () {
+      const orders = [order('a', { delete: [A] }), order('b')]
+      expect(await facts({ a: '', b: 'New.' }, ...orders)).to.deep.equal([])
+      expect(await facts({ a: `New. ${A}`, b: 'New.' }, ...orders)).to.deep.equal(['deleted a'])
+      expect(await facts({ a: '', b: `${B} ${A}` }, ...orders)).to.deep.equal(['deleted a'])
+    })
   })
 })

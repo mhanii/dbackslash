@@ -236,7 +236,7 @@ export const AGENT_REGISTRY = {
   htn: {
     name: 'htn',
     description:
-      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, one call writes the text, and the result is compiled, checked and repaired.',
+      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, writers do the text at the same time, and the plan is tested on the compiled result and decomposed again until it holds.',
     systemPrompt: withAllowedTools(loadPrompt('default'), DEFAULT_ALLOWED_TOOLS),
     allowedTools: DEFAULT_ALLOWED_TOOLS,
     maxSteps: 25,

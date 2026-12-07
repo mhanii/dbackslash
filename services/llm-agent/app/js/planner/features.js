@@ -7,14 +7,14 @@
  * every slot may say
  *   is       what it means, and any fact the planner needs to decide well
  *            (the planner reads this)
- *   how      how to build it (the executor reads this when it is used)
+ *   how      how to build it (the writer reads this when it is used)
  *   use      packages it needs, "name" or "name[options]"
  *   options  class options it needs
  * A slot that is only a string has just the meaning.
  *
  * Features advise, they never check: whether the result is right is judged on
  * the document (planner/checks.js), however it was built. So a feature cannot
- * contradict another one, or a construct the executor had good reason to use.
+ * contradict another one, or a construct the writer had good reason to use.
  * When two things need a third construct together, that is one more slot.
  *
  * The list is ordered by how often plans used each feature on TeXpert Hard;
@@ -354,7 +354,7 @@ export const describeFeatures = n =>
     .join('\n')
 
 /**
- * What the features of an order bring: how to build them, for the executor,
+ * What the features of an order bring: how to build them, for the writer,
  * and the tasks they imply, for the decomposition. Kinds and slots that do
  * not exist bring nothing.
  *
