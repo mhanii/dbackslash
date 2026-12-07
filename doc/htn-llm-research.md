@@ -236,6 +236,14 @@ The six were picked because they scored low, so part of their gain is regression
 
 Scoped edits, 4 scenarios × 3, deepseek-v4-flash: 12/12 clean, all checks, 16.4k input tokens, $0.0021, 6.7 s (before: 4.6k, $0.0015, 6.4 s in one repetition; `default`: 31.4k, $0.0029, 7.6 s). The increase is fixed, not per page: each planner call carries about 7k tokens of prompt, features and tool descriptions, and there is at least one more call. The first version was clean in 21 of 24 runs: it named the `links` feature for a plain citation, which loaded hyperref. The planner is now told to name no feature for an effect the user did not ask for. TeXpert was not run on this version.
 
+**More tasks in the domain (2026-12-07).** Work the LLM did with a full rewrite, or could not place, is now a task:
+- `after:<id>` is an empty place to insert at, so adding text no longer means retyping the paragraph next to it.
+- `add-part` writes a new file and loads it in the document. `add-entry` sets up a bibliography when there is none.
+- `fix-errors` and `fit` name no region: `diagnose.js` compiles the project and finds them in the log. A method of `latex.hddl` then decides who acts: code for a missing package or a single image that is too wide, the executor for the rest.
+- A compile that web refuses because it came too soon after another one is repeated; it says nothing about the document.
+
+TeXpert Hard, the first 10 tasks, one run each: 9.2, against 9.4 without these tasks and 9.3 before the planner had tools. Ten tasks cannot separate differences of that size. They are new documents, so they do not use the new tasks; `e2e-scoped-edits.mjs` has scenarios that do.
+
 ## 7. Removed modes
 
 All of them run at commit `5941581340`.
