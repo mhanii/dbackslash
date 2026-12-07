@@ -9,7 +9,7 @@ import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, loadsFi
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { contentOf } from './draft.js'
-import { isKnown } from './checks.js'
+import { isKnown, whenAllowed } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { describeFeatures, expandFeatures } from './features.js'
 import { decompose } from './htn.js'
@@ -114,6 +114,8 @@ export async function makePlan({ request, selection, draft, features, toolNames,
       return text
     },
   }
+  const compileTool = tools.compile_and_check
+  if (compileTool) tools.compile_and_check = { ...compileTool, execute: (input, options) => whenAllowed(() => compileTool.execute(input, options)) }
   tools.submit_plan = tool({
     description: 'Submit the plan. The result says whether it was accepted; if not, correct it and submit it again.',
     // validated below, so that the planner is told what is wrong

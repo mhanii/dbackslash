@@ -154,7 +154,7 @@ export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PD
  * @returns {Promise<{failures: string[], checked: number, badness: number}>} badness orders drafts: lower is better
  */
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
-  const compiled = await compileDraft(draft, build.compile)
+  const compiled = await whenAllowed(() => build.compile({}, draft.ctx))
   const errors = compiled.errors ?? []
   const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
@@ -186,18 +186,18 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
 }
 
 /**
- * Compile the project as it is saved. Web refuses a compile right after
- * another one, which says nothing about the document: wait, and try again.
- * @param {import('./draft.js').Draft} draft
- * @param {Build['compile']} compile
+ * Web refuses a compile within a second of another one. That says nothing
+ * about the document, so nobody is told: wait until it compiles.
+ * @template {{status?: string}} T
+ * @param {() => Promise<T>} compile
+ * @returns {Promise<T>}
  */
-export async function compileDraft(draft, compile) {
-  let compiled = await compile({}, draft.ctx)
-  for (let tries = 0; compiled.status === 'too-recently-compiled' && tries < 5; tries++) {
+export async function whenAllowed(compile) {
+  for (;;) {
+    const compiled = await compile()
+    if (compiled?.status !== 'too-recently-compiled') return compiled
     await setTimeout(1000)
-    compiled = await compile({}, draft.ctx)
   }
-  return compiled
 }
 
 /** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */

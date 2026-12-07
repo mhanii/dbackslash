@@ -2,7 +2,7 @@
 
 import { missingPackages } from '../latex/ops.js'
 import { listAnchors } from '../latex/structure.js'
-import { compileDraft, errorLine, source, tooBig } from './checks.js'
+import { errorLine, source, tooBig, whenAllowed } from './checks.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -25,7 +25,7 @@ const MAX_FOUND = 6
  * @returns {Promise<(Diagnosis & {error?: undefined}) | {error: string}>}
  */
 export async function diagnose(asked, draft, compile) {
-  const compiled = await compileDraft(draft, compile)
+  const compiled = await whenAllowed(() => compile({}, draft.ctx))
   /** @type {Diagnosis} */
   const found = { tasks: [], orders: [], packages: {}, facts: {} }
   const images = new Set()
