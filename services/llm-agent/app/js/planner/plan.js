@@ -100,9 +100,11 @@ export async function makePlan({ request, selection, draft, features, toolNames,
   tools.read_file = {
     ...read,
     execute: async (input, options) => {
-      const text = await read.execute(input, options)
-      // anything but numbered lines is an error
-      return (/^\d+: /.test(text) && view.show(input.path, input.fromLine, input.toLine)) || text
+      const text = view.show(input.path, input.fromLine, input.toLine)
+      // not in the draft: another kind of file, or a mistake the tool explains
+      if (text == null) return await read.execute(input, options)
+      await ctx.onToolEvent?.({ toolCallId: options?.toolCallId, toolName: 'read_file', status: 'completed', input })
+      return text
     },
   }
   tools.submit_plan = tool({
@@ -158,8 +160,9 @@ export async function makePlan({ request, selection, draft, features, toolNames,
     },
     shouldStop: () => plan != null || ctx.pendingQuestion != null,
   })
-  if (plan) return { plan }
+  // first: a plan submitted next to a question must wait for the answer
   if (ctx.pendingQuestion) return { reply: ctx.pendingQuestion.text }
+  if (plan) return { plan }
   return answered && text ? { reply: text } : null
 }
 

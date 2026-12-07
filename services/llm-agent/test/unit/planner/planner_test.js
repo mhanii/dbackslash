@@ -144,6 +144,12 @@ describe('planner', function () {
     expect(reply).to.include('checks pass')
   })
 
+  it('reads lines that a collaborator has removed meanwhile', async function () {
+    const read = { calls: [['read_file', { path: 'main.tex', fromLine: 7, toLine: 7 }]] }
+    const { prompts } = await run({ 'main.tex': DOC }, [read, read, 'ok'], { readAll: false, meanwhile: d => (d['main.tex'] = 'short') })
+    expect(prompts[2].match(/7: We use a filter\./g)).to.have.lengthOf(2)
+  })
+
   it('shows the selection, which is then read', async function () {
     const { prompts, docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', 'Hi.')], { readAll: false, input: { selection: { docId: 'main.tex', fromLine: 6, toLine: 6 } } })
     expect(prompts[0]).to.include('Selected text, main.tex:\n7: We use a filter.').and.include('par:2')
@@ -159,6 +165,11 @@ describe('planner', function () {
     const asked = await run({ 'main.tex': DOC }, [{ calls: [['ask_question', { questions }]] }])
     expect(asked.reply).to.include('Which one?')
     expect(asked.ctx.pendingQuestion.questions).to.equal(questions)
+    restoreFetch()
+    // a plan next to the question waits for the answer
+    const both = await run({ 'main.tex': DOC }, [{ calls: [['submit_plan', { orders: [order('w1', 'par:2')] }], ['ask_question', { questions }]] }, region('w1', 'Hi.')])
+    expect(both.reply).to.include('Which one?')
+    expect(both.docs['main.tex']).to.equal(DOC)
   })
 
   it('says what is wrong with a plan that is malformed or changes nothing', async function () {

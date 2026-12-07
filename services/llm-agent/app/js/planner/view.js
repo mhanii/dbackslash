@@ -38,15 +38,17 @@ export class View {
    * @param {string} path
    * @param {number} [fromLine]  1-based, inclusive
    * @param {number} [toLine]
-   * @returns {string|null} null: not a file of the draft
+   * @returns {string|null} null: the draft has no such file or lines
    */
   show(path, fromLine = 1, toLine = Infinity) {
     const file = this.draft.file(path)
     if (!file) return null
     const content = contentOf(file)
+    const lines = content.split('\n').slice(fromLine - 1, toLine)
+    if (!lines.length) return null
     const shown = this.shown.get(path) ?? new Set()
     this.shown.set(path, shown)
-    const text = content.split('\n').slice(fromLine - 1, toLine).map((line, i) => {
+    const text = lines.map((line, i) => {
       shown.add(fromLine + i)
       return `${fromLine + i}: ${line}`
     })
