@@ -108,16 +108,22 @@ export class Draft {
 
   async send() {
     const problems = []
+    /** the parts that could not be created: nothing may load them */
+    const missing = new Set()
     // new files first: a file that loads one must find it
     for (const f of [...this.files].sort((a, b) => Number(a.docId != null) - Number(b.docId != null))) {
       const changed = f.segments.filter(s => s.text !== s.saved)
       if (!changed.length) continue
       if (!f.docId) {
-        const created = await createFile({ path: f.path, content: contentOf(f) }, this.ctx)
-        if (typeof created === 'string') problems.push(`${f.path}: ${created}`)
-        else {
+        // another writer may change the text while this is sent
+        const sent = f.segments.map(s => s.text)
+        const created = await createFile({ path: f.path, content: sent.join('') }, this.ctx)
+        if (typeof created === 'string') {
+          problems.push(`${f.path}: ${created}`)
+          for (const s of f.segments) missing.add(`load:${s.id}`)
+        } else {
           f.docId = created.docId
-          for (const s of f.segments) s.saved = s.text
+          f.segments.forEach((s, i) => (s.saved = sent[i]))
         }
         continue
       }
@@ -131,10 +137,11 @@ export class Draft {
       let offset = f.segments.reduce((n, s) => n + s.saved.length, 0)
       for (const [i, s] of [...f.segments.entries()].reverse()) {
         offset -= s.saved.length
-        if (s.text === s.saved) continue
+        const sent = s.text
+        if (sent === s.saved || missing.has(s.id)) continue
         // an insertion replaces nothing: the text before it says where it goes
         const before = s.saved ? '' : f.segments.slice(0, i).map(x => x.saved).join('').slice(-CONTEXT)
-        const [old, text] = [before + s.saved, before + s.text]
+        const [old, text] = [before + s.saved, before + sent]
         const pos = locate(live, old, offset - before.length)
         const result = pos === -1 ? 'someone else changed this text meanwhile' : await sendEdit(f.path, f.docId, old, text, this.ctx, pos)
         if (result !== 'Change applied.') {
@@ -142,7 +149,7 @@ export class Draft {
           continue
         }
         live = live.slice(0, pos) + text + live.slice(pos + old.length)
-        s.saved = s.text
+        s.saved = sent
       }
     }
     return problems

@@ -117,6 +117,7 @@ export class Planner {
     this.ctx = ctx
     this.toolNames = toolNames
     this.compile = compile
+    this.signal = llm.abortSignal
     this.agent = new Agent({ name: 'plan', system: planSystem(features), ctx, llm, recordStep })
   }
 
@@ -146,7 +147,7 @@ export class Planner {
       },
     }
     const compileTool = tools.compile_and_check
-    if (compileTool) tools.compile_and_check = { ...compileTool, execute: (input, options) => whenAllowed(() => compileTool.execute(input, options)) }
+    if (compileTool) tools.compile_and_check = { ...compileTool, execute: (input, options) => whenAllowed(() => compileTool.execute(input, options), this.signal) }
     tools.submit_plan = tool({
       description: 'Submit the plan. The result says whether it was accepted; if not, correct it and submit it again.',
       // validated below, so that the planner is told what is wrong
@@ -158,7 +159,7 @@ export class Planner {
         if (!parsed.success) return `Rejected: ${parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}.`
         const measured = t => ['fix-errors', 'fit'].includes(t[0])
         const asked = parsed.data.tasks.filter(measured)
-        const found = asked.length ? await diagnose(asked, draft, this.compile) : undefined
+        const found = asked.length ? await diagnose(asked, draft, this.compile, this.signal) : undefined
         if (found?.error != null) return `Rejected: ${found.error}.`
         const fitted = fitPlan({ ...parsed.data, tasks: parsed.data.tasks.filter(t => !measured(t)) }, draft, view, found)
         if (!fitted.plan) return `Rejected: ${fitted.error}.`
@@ -202,13 +203,14 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
     }
     const isFound = found.orders.some(f => f.id === o.id)
     const goes = !!text.trim() && o.delete.includes(o.anchor) && !o.intent.trim() && !o.features.length
-    const unknown = o.delete.filter(id => textOf(id) == null)
+    // where nothing is replaced, there is nothing to keep
+    const unknown = [...o.delete, ...(text.trim() ? o.keep : [])].filter(id => textOf(id) == null)
     return { unknown, order: { ...o, keep: o.keep.flatMap(id => textOf(id) ?? []), delete: o.delete.flatMap(id => textOf(id) ?? []), change: !isFound, goes, how: [], items, solo: o.solo || (isNew && /\.tex$/i.test(o.path)) }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
   if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
   const outside = placed.find(p => p.unknown.length)
-  if (outside) return { error: `${outside.order.id} deletes ${outside.unknown.join(', ')}, which is not in its region ${outside.order.anchor}: order that text itself` }
+  if (outside) return { error: `${outside.order.id} keeps or deletes ${outside.unknown.join(', ')}, which is not in its region ${outside.order.anchor}: use ids inside it, or order that text itself` }
   const unread = placed.filter(p => p.at && !found.orders.some(o => o.id === p.order.id) && view.hides(p.order.path, p.at))
   if (unread.length) return { error: `read these regions first: ${unread.map(p => `${p.order.path} ${p.order.anchor} (lines ${p.at?.fromLine}-${p.at?.toLine})`).join(', ')}` }
 

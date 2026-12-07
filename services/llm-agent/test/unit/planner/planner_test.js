@@ -345,22 +345,40 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\usepackage{booktabs}').and.not.include('\\foo')
   })
 
-  it('fits what the log measures: an image by code, a table by a writer', async function () {
+  it('fits what the log measures: an image, a table and a drawing by code', async function () {
     const image = '\\begin{figure}\n\\includegraphics[scale=3,angle=90]{a}\n\\end{figure}'
-    const table = '\\begin{table}\n\\begin{tabular}{l}\nlong\n\\end{tabular}\n\\end{table}'
-    const wide = DOC.replace('Intro text.', image).replace('Bye.', table)
-    const box = (pt, line) => ({ message: `Overfull \\hbox (${pt}pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' })
-    const compile = d => ({ typesetting: [...(d['main.tex'].includes('scale=3') ? [box(80, 5)] : []), ...(d['main.tex'].includes('{tabular}') ? [box(50.2, 13)] : [])] })
+    const tabular = '\\begin{tabular}{l}\nlong\n\\end{tabular}'
+    const wide = DOC.replace('Intro text.', image).replace('Bye.', `\\begin{table}\n${tabular}\n\\end{table}`)
+    const box = (pt, from, to = from) => ({ message: `Overfull \\hbox (${pt}pt too wide) in paragraph at lines ${from}--${to}`, file: './main.tex' })
+    const log = d => [...(d.includes('scale=3') ? [box(80, 5)] : []), ...(d.includes('{adjustbox}') ? [] : [box(50.2, 13, 16)])]
+    const compile = d => ({ typesetting: log(d['main.tex']) })
     const one = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:1']] }], { compile })
     expect(one.docs['main.tex']).to.equal(wide.replace('scale=3,angle=90', 'width=\\linewidth,angle=90'))
-    expect(one.steps).to.include('check').and.not.include('planner.write')
     restoreFetch()
-    const all = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'body']] }, region('main.tex env:table:1', 'small')], { compile })
-    expect(all.prompts[1]).to.include('50pt too wide').and.include('Let the long cells wrap').and.not.include('80pt')
-    expect(all.docs['main.tex']).to.include('small').and.include('width=\\linewidth')
+    const all = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'body']] }], { compile })
+    expect(all.docs['main.tex']).to.include(`\\begin{adjustbox}{max width=\\linewidth}\n${tabular}\n\\end{adjustbox}`).and.include('width=\\linewidth,').and.include('\\usepackage{adjustbox}')
+    expect(all.steps).to.include('check').and.not.include('planner.write')
     restoreFetch()
     const none = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:2']] }, 'ok'], { compile })
     expect(none.prompts[1]).to.include('reports nothing there')
+  })
+
+  // the run of 2026-12-07: two writers' fixes left a table of 19pt too wide at 15pt
+  it('scales what a writer made a little too wide, without asking it again', async function () {
+    const drawing = '\\begin{tikzpicture}\n\\node{a};\n\\end{tikzpicture}'
+    const compile = d => ({ typesetting: d['main.tex'].includes('{tikzpicture}') && !d['main.tex'].includes('{adjustbox}') ? [{ message: 'Overfull \\hbox (81.0pt too wide) in paragraph at lines 10--11', file: './main.tex' }] : [] })
+    const { docs, steps, reply } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', drawing)], { compile })
+    expect(docs['main.tex']).to.include(`{max width=\\linewidth}\n${drawing}\n\\end{adjustbox}`)
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    expect(reply).to.include('every fact was tested')
+  })
+
+  it('tells the writer, and then the planner, why a table does not fit and what helps', async function () {
+    const table = '\\begin{tabular}{p{1cm}l}\nFingerprinting & a \\\\\n\\end{tabular}'
+    const compile = d => ({ typesetting: d['main.tex'].includes('Fingerprinting') ? [{ message: `Overfull \\hbox (15.0pt too wide) in paragraph at lines ${d['main.tex'].split('\n').findIndex(l => l.startsWith('Finger')) + 1}--8`, file: './main.tex' }] : [] })
+    const { prompts, results, docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', table)], { compile })
+    for (const told of [prompts[2], results[0]]) expect(told).to.include('wider than its column').and.include('The columns are: \\begin{tabular}{p{1cm}l}')
+    expect(docs['main.tex']).to.not.include('adjustbox')
   })
 
   it('judges a slide that is too high, and ignores checks the planner was not told about', async function () {
@@ -474,7 +492,10 @@ describe('planner', function () {
     expect(part.docs['main.tex']).to.not.include('a filter')
     restoreFetch()
     const outside = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:2', { delete: ['par:1'] })] }, 'ok'])
-    expect(outside.prompts[1]).to.include('w1 deletes par:1, which is not in its region sec:2')
+    expect(outside.prompts[1]).to.include('w1 keeps or deletes par:1, which is not in its region sec:2')
+    restoreFetch()
+    const keeps = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:2', { keep: ['par:9'] })] }, 'ok'])
+    expect(keeps.prompts[1]).to.include('w1 keeps or deletes par:9')
   })
 
   it('keeps a good document when the LLM fails during a fix', async function () {
@@ -499,10 +520,11 @@ describe('planner', function () {
     const { prompts, docs } = await run({ 'main.tex': DOC }, [
       { orders: [solo('w1', 'par:1'), solo('w2', 'par:2')] },
       { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] },
-      region('w2', 'Second.'),
+      region('w2', 'Second.\n\nOne.\n\nMore.'),
       region('w1', 'First, like the second.'),
     ])
-    expect(prompts[3]).to.include('7: Second.')
+    // all of it, also when it has become longer
+    expect(prompts[3]).to.include('7: Second.').and.include('11: More.')
     expect(docs['main.tex']).to.include('First, like the second.').and.include('Second.')
   })
 

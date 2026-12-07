@@ -2,7 +2,7 @@
 
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { fitImages, hasPackage, loadsFile, missingPackages } from '../latex/ops.js'
+import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { tableSizes } from '../latex/tables.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
@@ -25,13 +25,19 @@ import { contentOf } from './draft.js'
  *   text: the source checked (a region, or everything)
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
- * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, image?: boolean}} Failure
- *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; image: it is one image, which code can scale
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, box?: string|null}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; box: the source of what is too wide, if code can scale it
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
 /** Content this far past the text width is visible; below it, it rarely is. */
 const MAX_OVERFLOW_PT = 10
+
+/** Less, for a table, a drawing or a cell: they have an edge, or text right next to them. */
+const MAX_BOX_OVERFLOW_PT = 3
+
+/** A table or drawing wider than this is too small to read when it is scaled to the text width. */
+const MAX_SCALED_PT = 100
 
 const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -171,7 +177,7 @@ export function regionFacts(failures, orders) {
     ...Object.fromEntries(REGION_FACTS.map(fact => [fact, id => !of(fact, id).length])),
     goes: id => !!orders.find(o => o.id === id)?.goes,
     'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
-    'one-image': id => all(of('fits', id), f => f.image),
+    'can-scale': id => all(of('fits', id), f => f.box),
   }
 }
 
@@ -181,11 +187,12 @@ export function regionFacts(failures, orders) {
  * @param {import('./draft.js').Draft} draft
  * @param {Pick<import('./plan.js').Plan, 'orders'|'checks'>} plan
  * @param {Build} [build]
+ * @param {AbortSignal} [signal]
  * @returns {Promise<{failures: Failure[], checked: number, broken: number, evidence: Omit<Evidence, 'text'>}>}
  *   broken: 0 when it compiles, more without a PDF than with errors
  */
-export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
-  const compiled = await whenAllowed(() => build.compile({}, draft.ctx))
+export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }, signal) {
+  const compiled = await whenAllowed(() => build.compile({}, draft.ctx), signal)
   const errors = compiled.errors ?? []
   const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
@@ -244,16 +251,18 @@ function pieces(text) {
 
 /**
  * Web refuses a compile within a second of another one. That says nothing
- * about the document, so nobody is told: wait until it compiles.
+ * about the document, so nobody is told: wait until it compiles, or the run is
+ * cancelled.
  * @template {{status?: string}} T
  * @param {() => Promise<T>} compile
+ * @param {AbortSignal} [signal]
  * @returns {Promise<T>}
  */
-export async function whenAllowed(compile) {
+export async function whenAllowed(compile, signal) {
   for (;;) {
     const compiled = await compile()
     if (compiled?.status !== 'too-recently-compiled') return compiled
-    await setTimeout(1000)
+    await setTimeout(1000, undefined, { signal })
   }
 }
 
@@ -297,8 +306,41 @@ function compileError(e, draft) {
   return { fact: 'compiles', id: regionOf(file, line), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
 }
 
-/** Is it too wide because of the only image in the text? */
-export const isOneImage = text => (text.match(/\\includegraphics/g) ?? []).length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(text) && fitImages(text) !== text
+/**
+ * The source of what code can scale to make it fit: the only image of the
+ * region, or the table or drawing that the log measured.
+ * @param {ReturnType<typeof tooBig>[number]} big
+ * @param {string} region  its text
+ */
+export function scalable(big, region) {
+  if (big.high) return null
+  const images = region.match(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/g) ?? []
+  if (images.length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(region) && fitImages(images[0]) !== images[0]) return images[0]
+  const box = big.pt <= MAX_SCALED_PT ? wideBox(contentOf(big.file), big.from, big.to) : null
+  return box && region.includes(box) ? box : null
+}
+
+/** The line that begins the table this line is inside of. @param {string[]} lines @param {number} n */
+function tableAround(lines, n) {
+  const at = lines.slice(0, n - 1).findLastIndex(l => /\\(begin|end)\{(tabular|longtable)/.test(l))
+  return at !== -1 && /\\begin\{(tabular|longtable)(?!.*\\end\{)/.test(lines[at]) && !/\\end\{(tabular|longtable)/.test(lines[n - 1]) ? lines[at].trim() : null
+}
+
+/**
+ * Why it does not fit, and what helps: for the writer, and for the planner if
+ * that one does not solve it.
+ * @param {ReturnType<typeof tooBig>[number]} big
+ */
+export function howToFit({ lines, from, to, high, whole }) {
+  const here = lines.slice(from - 1, to).join('\n')
+  const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
+  const table = tableAround(lines, from)
+  if (high) return isTable ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
+  if (table && !whole) return `The table itself is not the problem: something in this row is wider than its column, such as a word that cannot be broken. Make that column wider (never narrower), and take the space from a column with short words. The columns are: ${table}`
+  if (isTable || table) return 'The table as a whole is too wide, because l, c and r columns never wrap. Let the long cells wrap (tabularx, or p columns that add up to the text width, each wide enough for its longest word), with a smaller font and less space between columns if they are many.'
+  if (/\\(begin|end)\{(tikzpicture|circuitikz)\}/.test(here)) return 'The drawing as a whole is too wide. Put its parts closer together, or in more rows.'
+  return 'Something there cannot be broken over lines, such as a long formula, a URL or code: break it, or put it on lines of its own.'
+}
 
 /** Boxes too wide for the text, and slides too high, that the log places in the source. */
 export function tooBig(compiled, draft) {
@@ -306,12 +348,14 @@ export function tooBig(compiled, draft) {
     const range = reportLines(t.message)
     const pt = overfull(t.message)
     const { file, lines, at } = source(t, draft)
-    if (!range || !file || pt < MAX_OVERFLOW_PT) return []
+    if (!range || !file) return []
+    const isBox = tableAround(lines, range[0]) || /\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(range[0] - 1, range[1]).join('\n'))
+    if (pt < (isBox ? MAX_BOX_OVERFLOW_PT : MAX_OVERFLOW_PT)) return []
     const high = !/\\hbox/.test(t.message)
     // a slide is reported at its end
     const frame = high ? listAnchors(contentOf(file)).find(a => a.id.startsWith('env:frame:') && a.fromLine <= range[1] && range[1] <= a.toLine) : null
     if (high && !frame) return []
-    return [{ file, lines, at, pt, high, from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
+    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
   })
 }
 
@@ -325,7 +369,7 @@ function overflows(compiled, draft, orders) {
     })
     .map(b => {
       const id = regionOf(b.file, b.from)
-      return { fact: 'fits', id, image: !b.high && isOneImage(b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}` }
+      return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
 }

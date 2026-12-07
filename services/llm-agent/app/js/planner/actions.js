@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitImages, renameReferences, stem, takesEntry } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitBox, fitImages, renameReferences, stem, takesEntry } from '../latex/ops.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
@@ -31,9 +31,14 @@ export const ACTIONS = {
   'load-missing': ({ draft, failures }, id) => {
     for (const [name, options] of failures.flatMap(f => (f.id === id && f.packages) || [])) onRoot(draft, text => addPackage(text, name, options))
   },
-  'scale-image': ({ draft }, id) => {
+  scale: ({ draft, failures }, id) => {
     const segment = draft.segments.find(s => s.id === id)
-    if (segment) segment.text = fitImages(segment.text)
+    if (!segment) return
+    for (const box of new Set(failures.flatMap(f => (f.id === id && f.box) || []))) {
+      const isImage = box.startsWith('\\includegraphics')
+      segment.text = segment.text.replaceAll(box, () => (isImage ? fitImages(box) : fitBox(box)))
+      if (!isImage) onRoot(draft, text => addPackage(text, 'adjustbox'))
+    }
   },
   'delete-region': ({ draft }, id) => {
     const segment = draft.segments.find(s => s.id === id)

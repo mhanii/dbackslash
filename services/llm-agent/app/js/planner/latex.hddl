@@ -38,7 +38,7 @@
     (compiles ?r - region)
     (fits ?r - region)                         ; the page
     (lacks-package ?r - region)                ; a missing package explains its errors
-    (one-image ?r - region))                   ; what is too wide in it is its only image
+    (can-scale ?r - region))                   ; all that is too wide in it is images, tables or drawings that stay readable when scaled
 
   (:task edit             :parameters (?r - region))
   (:task add-part         :parameters (?r - region ?f - file ?p - place))
@@ -117,16 +117,16 @@
     :precondition (compiles ?r)
     :ordered-subtasks (and))
 
-  (:method m-fit-image
+  (:method m-fit-scale
     :parameters (?r - region)
     :task (fit-region ?r)
-    :precondition (and (not (fits ?r)) (one-image ?r))
-    :ordered-subtasks (and (t1 (scale-image ?r))))
+    :precondition (and (not (fits ?r)) (can-scale ?r))
+    :ordered-subtasks (and (t1 (scale ?r))))
 
   (:method m-fit-text
     :parameters (?r - region)
     :task (fit-region ?r)
-    :precondition (and (not (fits ?r)) (not (one-image ?r)))
+    :precondition (and (not (fits ?r)) (not (can-scale ?r)))
     :ordered-subtasks (and (t1 (write ?r))))
 
   (:method m-fit-done
@@ -213,7 +213,7 @@
   (:action delete-region     :parameters (?r - region) :effect (and (changed ?r) (deleted ?r)))
   (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
   (:action load-missing      :parameters (?r - region) :effect (compiles ?r))
-  (:action scale-image       :parameters (?r - region) :effect (fits ?r))
+  (:action scale             :parameters (?r - region) :effect (fits ?r))
   (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
   (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))
   (:action set-up-bibliography :parameters (?b - kind) :effect (and (has-bibliography) (bib-takes ?b)))

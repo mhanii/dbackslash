@@ -100,7 +100,7 @@ export async function executePlan({ request, plan, draft, llm, recordStep, recor
 
   /** Compile, and compare the result with the plan. */
   const inspect = async () => {
-    const verdict = await judge(draft, plan, build)
+    const verdict = await judge(draft, plan, build, llm.abortSignal)
     // what a writer alone did wrong needs no place in the log
     const only = plan.groups.length === 1 ? plan.groups[0].ids[0] : null
     const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? only }))

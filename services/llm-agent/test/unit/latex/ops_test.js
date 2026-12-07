@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -73,6 +73,18 @@ describe('latex/ops', function () {
   it('renameReferences follows a renamed file, keeping the way it was written', function () {
     expect(renameReferences('\\input{ch/a} \\input{ch/a.tex} \\input{ch/ab} \\bibliography{x,ch/a}', 'ch/a.tex', 'ch/b.tex')).to.equal('\\input{ch/b} \\input{ch/b.tex} \\input{ch/ab} \\bibliography{x,ch/b}')
     expect(renameReferences('\\includegraphics[width=1cm]{old.png}', 'old.png', 'new.png')).to.equal('\\includegraphics[width=1cm]{new.png}')
+  })
+
+  it('wideBox finds the table or drawing that is too wide as a whole', function () {
+    const table = '\\begin{tabular}{l}\na\n\\end{tabular}'
+    expect(wideBox(`x\n${table}\ny`, 2, 5)).to.equal(table)
+    expect(wideBox(`x\n${table}\ny`, 4, 5)).to.equal(table) // a drawing is reported at its end
+    expect(wideBox(`x\n${table}\ny`, 3, 3)).to.equal(null) // a cell
+    expect(wideBox(`${table}\n${table}`, 1, 6)).to.equal(null) // next to each other
+    expect(wideBox(`\\begin{adjustbox}{max width=\\linewidth}\n${table}\n\\end{adjustbox}`, 2, 5)).to.equal(null)
+    expect(wideBox(`\\resizebox{1.2\\linewidth}{!}{%\n${table}}`, 2, 5)).to.equal(null)
+    const nested = `\\begin{tikzpicture}\n\\node{${table}};\n\\end{tikzpicture}`
+    expect(wideBox(nested, 5, 6)).to.equal(nested)
   })
 
   it('finds the TikZ libraries a picture needs', function () {

@@ -239,7 +239,7 @@ Scoped edits, 4 scenarios × 3, deepseek-v4-flash: 12/12 clean, all checks, 16.4
 **More tasks in the domain (2026-12-07).** Work the LLM did with a full rewrite, or could not place, is now a task:
 - `after:<id>` is an empty place to insert at, so adding text no longer means retyping the paragraph next to it.
 - `add-part` writes a new file and loads it in the document. `add-entry` sets up a bibliography when there is none.
-- `fix-errors` and `fit` name no region: `diagnose.js` compiles the project and finds them in the log. A method of `latex.hddl` then decides who acts: code for a missing package or a single image that is too wide, the executor for the rest.
+- `fix-errors` and `fit` name no region: `diagnose.js` compiles the project and finds them in the log. A method of `latex.hddl` then decides who acts: code for a missing package or what it can scale, a writer for the rest.
 - A compile that web refuses because it came too soon after another one is repeated; it says nothing about the document.
 
 TeXpert Hard, the first 10 tasks, one run each: 9.2, against 9.4 without these tasks and 9.3 before the planner had tools. Ten tasks cannot separate differences of that size. They are new documents, so they do not use the new tasks; `e2e-scoped-edits.mjs` has scenarios that do.
@@ -250,8 +250,10 @@ The loop (`execute.js`):
 1. The network is decomposed into actions, on the facts as they are.
 2. Code does its actions. Each writer writes its regions as soon as the text it needs is there. An order's `deps` are the ordering constraints of the network.
 3. One compile, for all writers. Then every effect is tested on the project and the PDF.
-4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, scale an image) come before a writer. At most two fixes; the best draft is kept.
+4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, scale an image, a table or a drawing) come before a writer. At most two fixes; the best draft is kept.
 5. What no method solves, or belongs to no region (a page count, an error elsewhere), goes to the planner. It may make three plans, and answers the user last, from the result.
+
+**What does not fit is code's work first.** In a recorded run a table was 19pt too wide. Two rewrites by the LLM left it at 15pt: it narrowed the columns until one word no longer fitted its own. The log tells the two cases apart, because a box that is too wide as a whole is reported at its first or last line, and a cell at its row. Up to 100pt, code scales the box to the text width (`adjustbox`); beyond that it would be too small to read. The rest goes to a writer with the cause and what helps (`howToFit`), and the planner gets the same text if the writer fails. A table, a drawing or a cell may stick out 3pt, other text 10pt.
 
 | fact of a region | true when |
 |---|---|

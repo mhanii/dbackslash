@@ -60,6 +60,13 @@ describe('planner/checks', function () {
     expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures[0].text).to.include('fit the text width')
   })
 
+  it('allows a table or a drawing less than text', async function () {
+    const typesetting = [{ message: 'Overfull \\hbox (7.8pt too wide) in paragraph at lines 4--6', file: './main.tex' }]
+    expect((await judge(draftOf(DOC, 'a\nb\nc'), plan(), build({ typesetting }))).failures).to.deep.equal([])
+    const box = '\\begin{tabular}{l}\na\n\\end{tabular}'
+    expect((await judge(draftOf(DOC, box), plan(), build({ typesetting }))).failures[0]).to.include({ fact: 'fits', id: 'w1', box })
+  })
+
   it('reports undefined references only of the text that was written', async function () {
     const warnings = ["Reference `fig:a' on page 1 undefined on input line 4.", "Reference `fig:old' on page 1 undefined on input line 3.", 'There were undefined references.'].map(message => ({ message }))
     const v = await judge(draftOf(DOC, '\\ref{fig:a}'), plan(), build({ warnings }))

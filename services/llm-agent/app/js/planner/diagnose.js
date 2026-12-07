@@ -2,7 +2,7 @@
 
 import { missingPackages } from '../latex/ops.js'
 import { listAnchors } from '../latex/structure.js'
-import { errorLine, isOneImage, source, tooBig, whenAllowed } from './checks.js'
+import { errorLine, howToFit, scalable, source, tooBig, whenAllowed } from './checks.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -22,10 +22,11 @@ const MAX_FOUND = 6
  * @param {string[][]} asked  the plan's fix-errors and fit tasks
  * @param {import('./draft.js').Draft} draft
  * @param {import('./checks.js').Build['compile']} compile
+ * @param {AbortSignal} [signal]
  * @returns {Promise<(Diagnosis & {error?: undefined}) | {error: string}>}
  */
-export async function diagnose(asked, draft, compile) {
-  const compiled = await whenAllowed(() => compile({}, draft.ctx))
+export async function diagnose(asked, draft, compile, signal) {
+  const compiled = await whenAllowed(() => compile({}, draft.ctx), signal)
   /** @type {Diagnosis} */
   const found = { orders: [], failures: [] }
   /** @param {import('./draft.js').DraftFile} file @param {import('../latex/structure.js').Anchor} at @param {Omit<import('./checks.js').Failure, 'id'>} failure */
@@ -59,18 +60,11 @@ export async function diagnose(asked, draft, compile) {
         const content = contentOf(file)
         const at = regionAt(content, b.from)
         const text = content.slice(at.from, at.to)
-        add(file, at, { fact: 'fits', image: !b.high && isOneImage(text), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${advice(text, b.high)}` })
+        add(file, at, { fact: 'fits', box: scalable(b, text), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${howToFit(b)}` })
       }
     }
   }
   return found
-}
-
-/** @param {string} text @param {boolean} high */
-function advice(text, high) {
-  const table = /\\begin\{(tabular|longtable)/.test(text)
-  if (high) return table ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
-  return table ? 'Let the long cells wrap (tabularx or p columns that add up to the text width), with a smaller font and less space between columns if they are many.' : ''
 }
 
 /**

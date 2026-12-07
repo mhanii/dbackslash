@@ -144,10 +144,42 @@ export function takePackages(text) {
   return { text: rest, packages }
 }
 
-// ── images ──
+// ── what is too wide ──
 
 /** Make the images as wide as the text around them. @param {string} text */
 export const fitImages = text => text.replace(/\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{/g, (_, options) => `\\includegraphics[${['width=\\linewidth', ...list(options).filter(o => !/^(width|height|totalheight|scale|keepaspectratio)\b/.test(o))].join(',')}]{`)
+
+const BOX = /\\(begin|end)\s*\{(?:tabular|tikzpicture|circuitikz)\}/g
+
+/**
+ * The one table or drawing that is too wide as a whole, when the log reports
+ * these lines: a report about the box has its first or last line, one about a
+ * cell has neither. Null when there is none, or scaling it would not help.
+ * @param {string} text
+ * @param {number} fromLine
+ * @param {number} toLine
+ */
+export function wideBox(text, fromLine, toLine) {
+  const masked = maskComments(text)
+  const lineAt = at => masked.slice(0, at).split('\n').length
+  const reported = at => fromLine <= lineAt(at) && lineAt(at) <= toLine
+  const found = []
+  let depth = 0
+  let from = 0
+  for (const m of masked.matchAll(BOX)) {
+    if (m[1] === 'begin' && depth++ === 0) from = m.index
+    if (m[1] === 'end' && --depth === 0 && (reported(from) || reported(m.index))) found.push([from, m.index + m[0].length])
+  }
+  if (found.length !== 1) return null
+  const before = masked.slice(0, found[0][0])
+  const isScaled = /\\(begin\s*\{adjustbox\}|adjustbox|resizebox|scalebox)[^\n]*\s*$/.test(before)
+  // it measures its table itself
+  const hasNotes = before.lastIndexOf('\\begin{threeparttable}') > before.lastIndexOf('\\end{threeparttable}')
+  return isScaled || hasNotes ? null : text.slice(...found[0])
+}
+
+/** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
+export const fitBox = box => `\\begin{adjustbox}{max width=\\linewidth}\n${box}\n\\end{adjustbox}`
 
 // ── bibliography ──
 
