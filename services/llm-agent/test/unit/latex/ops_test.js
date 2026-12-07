@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, entryKind, hasEntry, hasPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -73,5 +73,13 @@ describe('latex/ops', function () {
   it('renameReferences follows a renamed file, keeping the way it was written', function () {
     expect(renameReferences('\\input{ch/a} \\input{ch/a.tex} \\input{ch/ab} \\bibliography{x,ch/a}', 'ch/a.tex', 'ch/b.tex')).to.equal('\\input{ch/b} \\input{ch/b.tex} \\input{ch/ab} \\bibliography{x,ch/b}')
     expect(renameReferences('\\includegraphics[width=1cm]{old.png}', 'old.png', 'new.png')).to.equal('\\includegraphics[width=1cm]{new.png}')
+  })
+
+  it('finds the TikZ libraries a picture needs', function () {
+    const picture = '\\begin{tikzpicture}[b/.style={diamond, draw}, arrow/.style={-Latex}]\n\\node[b, right=1cm of a] {x};\n\\end{tikzpicture}'
+    expect(missingTikzLibraries(picture, '')).to.deep.equal(['arrows.meta', 'positioning', 'shapes.geometric'])
+    expect(missingTikzLibraries(picture, '\\usetikzlibrary{arrows.meta, positioning,shapes.geometric}')).to.deep.equal([])
+    expect(missingTikzLibraries('The Latex tool, right=1 of a. \\begin{tikzpicture}\\draw[->] (0,0) -- (1,1);\\end{tikzpicture}', '')).to.deep.equal([])
+    expect(addTikzLibrary('\\documentclass{article}\n\\begin{document}', 'calc')).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{calc}\n\\begin{document}')
   })
 })

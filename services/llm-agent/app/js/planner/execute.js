@@ -1,12 +1,12 @@
 // @ts-check
 
 import { generateText } from 'ai'
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitImages, missingPackages, renameReferences, stem, takePackages, takesEntry } from '../latex/ops.js'
+import { addTikzLibrary, missingTikzLibraries, addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitImages, missingPackages, renameReferences, stem, takePackages, takesEntry } from '../latex/ops.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
 import { CHECKS, judge } from './checks.js'
-import { showProject } from './context.js'
+import { mayWritePreamble, showProject } from './context.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -93,9 +93,11 @@ function onRoot(draft, change) {
   if (draft.root) draft.root.text = change(draft.root.text)
 }
 
-const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
+const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
-When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite a "preamble:<file>" region if it is marked.
+When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is.
+
+A marked "preamble:<file>" region is there in case you need it: rewrite it only for settings of the whole document or commands your text uses (the style of headings, captions or page headers; own commands and colours), and keep what it has.
 
 Reply with one block per region you write, containing the COMPLETE new text of that region (not a diff), and nothing else:
 <region id="w1">
@@ -160,6 +162,7 @@ export function applyReply(reply, draft, may) {
     segment.text = segment.text.trim() ? before + text.trim() + after : segment.text ? `${before}${text.trim()}\n` : apart(file, segment, text)
     segment.written = true
     if (/\.tex$/i.test(file.path)) {
+      for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
       for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
     }
   }
@@ -190,7 +193,7 @@ export async function executePlan({ request, plan, draft, llm, record, build }) 
     const started = Date.now()
     const reply = await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 })
     const ids = new Set(orders.map(o => o.id))
-    applyReply(reply.text ?? '', draft, id => ids.has(id) || (failures != null && id.startsWith('preamble:')))
+    applyReply(reply.text ?? '', draft, id => ids.has(id) || mayWritePreamble(draft, orders, failures != null, id))
     await act(late)
     await act(plan.actions.filter(a => isLoad(a) && ids.has(a.args[0]) && draft.segments.some(s => s.id === a.args[0] && s.written)))
     await record(step, { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, { orders: [...ids] })

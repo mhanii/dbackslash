@@ -18,14 +18,25 @@ const MAX_NAMES = 300
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n%% (the rest is not shown)` : text)
 
 /**
+ * A preamble nobody was ordered to write ("preamble:<file>"): a repair may
+ * change it, and so may whoever writes the whole text of that document.
+ * @param {import('./draft.js').Draft} draft
+ * @param {import('./plan.js').Order[]} orders
+ * @param {boolean} repair
+ * @param {string|null} id
+ */
+export const mayWritePreamble = (draft, orders, repair, id) =>
+  !!id?.startsWith('preamble:') && (repair || orders.some(o => o.anchor === 'body' && id === `preamble:${o.path}`))
+
+/**
  * @param {import('./draft.js').Draft} draft
  * @param {import('./plan.js').Plan} plan
  * @param {import('./plan.js').Order[]} orders  the ones being written
- * @param {boolean} repair  the preamble may be rewritten too
+ * @param {boolean} repair
  */
 export function showProject(draft, plan, orders, repair) {
   const own = new Set(orders.map(o => o.id))
-  const mine = s => own.has(s.id) || (repair && s === draft.root && s.id?.startsWith('preamble:'))
+  const mine = s => own.has(s.id) || mayWritePreamble(draft, orders, repair, s.id)
   const files = draft.files
     .filter(f => f.segments.some(s => mine(s) || s === draft.root))
     .map(f => `<file path="${f.path}">\n${f.segments.map((s, i) => show(f.segments, i)).join('')}\n</file>`)

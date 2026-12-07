@@ -390,6 +390,24 @@ describe('planner', function () {
     expect(prompts[3]).to.match(/in full.*\n- footnotes in both tables\n/).and.not.include('- tikz')
   })
 
+  it('lets whoever writes the whole text write the preamble, and nobody else', async function () {
+    const pre = region('preamble:main.tex', '\\documentclass{article}\n\\newcommand{\\x}{X}')
+    const body = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body')] }, region('w1', '\\x') + pre])
+    expect(body.docs['main.tex']).to.include('\\newcommand{\\x}')
+    restoreFetch()
+    const part = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1')] }, region('w1', '\\section{Intro}') + pre])
+    expect(part.docs['main.tex']).to.not.include('\\newcommand')
+    expect(part.prompts[1]).to.not.include('BEGIN preamble')
+  })
+
+  it('writes the preamble with the body, or before the rest', async function () {
+    const both = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body', { solo: true }), order('w2', 'preamble')] }, region('w1', 'Hi.') + region('w2', '\\documentclass{article}\n')])
+    expect(both.steps.filter(s => s === 'write')).to.have.lengthOf(1)
+    restoreFetch()
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { solo: true }), order('w2', 'preamble')] }, region('w2', '\\documentclass{article}\n\\newcommand{\\x}{X}'), region('w1', '\\x')])
+    expect(prompts[2]).to.include('BEGIN w1').and.include('\\newcommand{\\x}{X}')
+  })
+
   it('gives every new file an executor of its own', async function () {
     const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
     const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])

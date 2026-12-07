@@ -102,6 +102,34 @@ export function missingPackages(text, root) {
     .map(r => [r.pkg, r.options ?? ''])
 }
 
+/** TikZ libraries, by what only they define. @type {Array<[name: string, test: RegExp]>} */
+const TIKZ_LIBRARIES = [
+  ['arrows.meta', /\b(Latex|Stealth|Triangle|Circle)\b(?=[^;\]]*[\]}])|-\{?(Latex|Stealth)/],
+  ['positioning', /\b(above|below|left|right)( (left|right))?\s*=[^,\]]*\bof\b/],
+  ['calc', /\(\s*\$/],
+  ['shapes.geometric', /\b(diamond|ellipse|trapezium|regular polygon|cylinder)\b(?=[^;\]]*\])/],
+  ['fit', /\bfit\s*=/],
+  ['backgrounds', /on background layer/],
+]
+
+/**
+ * The TikZ libraries the pictures in `text` need and `all` does not load.
+ * @param {string} text
+ * @param {string} all
+ */
+export function missingTikzLibraries(text, all) {
+  const pictures = [...maskComments(text).matchAll(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g)].map(m => m[0]).join('\n')
+  const loaded = [...maskComments(all).matchAll(/\\usetikzlibrary\s*\{([^}]*)\}/g)].flatMap(m => list(m[1]))
+  return TIKZ_LIBRARIES.filter(([name, test]) => test.test(pictures) && !loaded.includes(name)).map(([name]) => name)
+}
+
+/** @param {string} root @param {string} library */
+export function addTikzLibrary(root, library) {
+  const text = addPackage(root, 'tikz')
+  const at = beforeDocument(text)
+  return `${text.slice(0, at).trimEnd()}\n\\usetikzlibrary{${library}}\n${text.slice(at)}`
+}
+
 /**
  * Take \usepackage lines out of text that is not the preamble.
  * @param {string} text

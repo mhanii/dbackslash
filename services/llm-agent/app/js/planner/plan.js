@@ -66,7 +66,7 @@ Orders ("orders"), one per region whose text must be written:
 - "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet. "after:<id>" ("after:sec:2", "after:par:4", "after:body" for the end of the document) is the empty place right after that region: use it to add something new between what is there; the executor then writes only the new text.
 - Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings. What holds for the whole document (the style of headings, captions or page headers) is set once, there, so that the text uses the normal commands.
 - "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The executor writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which items go where. Do not decide in one order what another one will write: that is a dep.
-- "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that exists, name no feature for an effect the user did not ask for.
+- "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that already has text of its own, name no feature for an effect the user did not ask for. When you write a new or empty one, name every feature its text will have.
 - "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
 - "deps": what the executor must have read to write this region and does not see: [{"read": "main.tex sec:2", "why": "the results it summarises"}], a region (file and anchor), or the id of another order whose NEW text it needs; then it is written after that one. Ask this for every order: does its text discuss, summarise, compare, count or name something that another order writes? Then that order is a dep (a discussion of a table needs the order with the table; an abstract or conclusion needs the sections it sums up). An order that needs nothing has no deps and is written at once. What \\ref in the region points to is added by code. A label needs no dep: put its key in the intent of both the order that creates it and the one that refers to it. Orders cannot need each other.
 - "solo": true for a long piece of text, such as a chapter or several pages, which then gets an executor of its own. A new .tex file always does.
@@ -340,7 +340,13 @@ function linkDeps(regions, homes, draft) {
     }
     order.deps = deps
   }
-  const after = o => [...new Set(o.deps.flatMap(d => d.order ?? []))]
+  // the text uses what the preamble defines: both are written together, or the preamble first
+  const preambles = regions.filter(r => r.order.anchor === 'preamble')
+  for (const p of preambles) {
+    p.order.solo = false
+    for (const r of regions) if (r.order.anchor === 'body' && r.order.path === p.order.path) r.order.solo = false
+  }
+  const after = o => [...new Set([...o.deps.flatMap(d => d.order ?? []), ...preambles.filter(p => p.order !== o && !p.order.deps.some(d => d.order)).map(p => p.order.id)])]
   const { sorted, circle } = sortWrites(regions.map(r => ({ id: r.order.id, after: after(r.order), order: r.order })))
   if (!sorted) return { error: `these orders need each other: ${circle.join(' needs ')}. Leave out one of the deps, and put what they share in both intents` }
   return { orders: sorted.map(w => w.order), after }
