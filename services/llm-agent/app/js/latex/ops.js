@@ -116,6 +116,11 @@ export function takePackages(text) {
   return { text: rest, packages }
 }
 
+// ── images ──
+
+/** Make the images as wide as the text around them. @param {string} text */
+export const fitImages = text => text.replace(/\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{/g, (_, options) => `\\includegraphics[${['width=\\linewidth', ...list(options).filter(o => !/^(width|height|totalheight|scale|keepaspectratio)\b/.test(o))].join(',')}]{`)
+
 // ── bibliography ──
 
 /** @param {string} text @param {string} key */

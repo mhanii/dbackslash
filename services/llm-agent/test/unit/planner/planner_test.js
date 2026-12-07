@@ -299,6 +299,69 @@ describe('planner', function () {
     expect(biblatex.docs['main.tex']).to.include('\\addbibresource{references.bib}\n\\begin{document}').and.include('\\printbibliography').and.not.include('\\bibliography{')
   })
 
+  it('calls no executor when code does it all', async function () {
+    const { docs, steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }])
+    expect(docs['main.tex']).to.include('\\usepackage{booktabs}')
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'check', 'summary'])
+  })
+
+  it('fixes errors: a missing package by code, the rest by the executor, and reads nothing for it', async function () {
+    const broken = DOC.replace('Intro text.', '\\toprule').replace('Bye.', '\\foo')
+    const errors = d => [
+      ...(d.includes('{booktabs}') ? [] : [{ message: 'Undefined control sequence.', file: './main.tex', line: '4' }]),
+      ...(d.includes('\\foo') ? [{ message: 'Undefined control sequence.', file: './main.tex', line: '10' }] : []),
+    ]
+    const compile = d => ({ errors: errors(d['main.tex']) })
+    const { docs, prompts, steps, reply } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:3', '\\section{End}\nBye.')], { compile, readAll: false })
+    expect(docs['main.tex']).to.equal(broken.replace('{article}\n', '{article}\n\\usepackage{booktabs}\n').replace('\\foo', 'Bye.'))
+    expect(prompts[1]).to.include('at the line: \\foo').and.not.include('at the line: \\toprule')
+    expect(steps).to.deep.equal(['planner.plan', 'write', 'summary'])
+    expect(reply).to.include('load-missing main.tex sec:1')
+    restoreFetch()
+    const clean = await run({ 'main.tex': DOC }, [{ tasks: [['fix-errors']] }, 'It compiles.'])
+    expect(clean.prompts[1]).to.include('compiles without errors')
+  })
+
+  it('waits when web refuses to compile again so soon', async function () {
+    let compiles = 0
+    const { steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }], { compile: () => (compiles++ ? {} : { success: false, status: 'too-recently-compiled', pageCount: null }) })
+    expect(steps).to.not.include('repair')
+    expect(compiles).to.equal(2)
+  })
+
+  it('writes a region whose errors are not all missing packages', async function () {
+    const broken = DOC.replace('Intro text.', '\\toprule\n\\foo')
+    const compile = d => ({ errors: d['main.tex'].includes('\\foo') ? [undefined, 4, 5].map(line => ({ message: 'Undefined control sequence.', file: 'main.tex', line })) : [] })
+    const { docs } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:1', '\\section{Intro}\n\\toprule')], { compile })
+    expect(docs['main.tex']).to.include('\\usepackage{booktabs}').and.not.include('\\foo')
+  })
+
+  it('fits what the log measures: an image by code, a table by the executor', async function () {
+    const image = '\\begin{figure}\n\\includegraphics[scale=3,angle=90]{a}\n\\end{figure}'
+    const table = '\\begin{table}\n\\begin{tabular}{l}\nlong\n\\end{tabular}\n\\end{table}'
+    const wide = DOC.replace('Intro text.', image).replace('Bye.', table)
+    const box = (pt, line) => ({ message: `Overfull \\hbox (${pt}pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' })
+    const compile = d => ({ typesetting: [...(d['main.tex'].includes('scale=3') ? [box(80, 5)] : []), ...(d['main.tex'].includes('{tabular}') ? [box(50.2, 13)] : [])] })
+    const one = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:1']] }], { compile })
+    expect(one.docs['main.tex']).to.equal(wide.replace('scale=3,angle=90', 'width=\\linewidth,angle=90'))
+    expect(one.steps).to.include('check').and.not.include('write')
+    restoreFetch()
+    const all = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'body']] }, region('main.tex env:table:1', 'small')], { compile })
+    expect(all.prompts[1]).to.include('50pt too wide').and.include('Let the long cells wrap').and.not.include('80pt')
+    expect(all.docs['main.tex']).to.include('small').and.include('width=\\linewidth')
+    restoreFetch()
+    const none = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:2']] }, 'ok'], { compile })
+    expect(none.prompts[1]).to.include('reports nothing there')
+  })
+
+  it('judges a slide that is too high, and ignores checks the planner was not told about', async function () {
+    const slides = DOC.replace('Intro text.', '\\begin{frame}\nold\n\\end{frame}')
+    const { reply } = await run({ 'main.tex': slides }, [{ orders: [order('w1', 'env:frame:1')], checks: [{ kind: 'pdf_no_issue', params: { issue: 'overflow' } }] }, region('w1', '\\begin{frame}\nnew\n\\end{frame}')], {
+      compile: () => ({ typesetting: [{ message: 'Overfull \\vbox (45.0pt too high) detected at line 6', file: 'main.tex' }] }),
+    })
+    expect(reply).to.include('45pt too high').and.not.include('no overflow')
+  })
+
   it('does not set up a second bibliography', async function () {
     const { prompts } = await run({ 'main.tex': DOC.replace('Bye.', '\\begin{thebibliography}{9}\n\\end{thebibliography}') }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, 'ok'])
     expect(prompts[1]).to.include('(add-entry k bibtex) cannot be done').and.include('(bib-takes bibtex)')

@@ -1,7 +1,7 @@
 // @ts-check
 
 import { generateText } from 'ai'
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, missingPackages, renameReferences, stem, takePackages, takesEntry } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitImages, missingPackages, renameReferences, stem, takePackages, takesEntry } from '../latex/ops.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
@@ -11,7 +11,7 @@ import { contentOf } from './draft.js'
 /**
  * Carry out a plan on the draft:
  *   1. code does the actions (packages, entries, files);
- *   2. the executor LLM writes every ordered region in one call;
+ *   2. the executor LLM writes every ordered region in one call, if there are any;
  *   3. the draft is saved, compiled and judged (checks.js);
  *   4. while something fails, back to 2 with the failures, from the best
  *      draft so far.
@@ -39,6 +39,13 @@ const ACTIONS = {
   },
   'load-package': (draft, _, name, options) => onRoot(draft, text => addPackage(text, name, options)),
   'set-class-option': (draft, _, option) => onRoot(draft, text => addClassOption(text, option)),
+  'load-missing': (draft, plan, id) => {
+    for (const [name, options] of plan.packages[id]) onRoot(draft, text => addPackage(text, name, options))
+  },
+  'scale-image': (draft, _, id) => {
+    const segment = draft.segments.find(s => s.id === id)
+    if (segment) segment.text = fitImages(segment.text)
+  },
   'set-up-bibliography': (draft, _, kind) => {
     const end = draft.segments.filter(s => maskComments(s.text).includes('\\end{document}')).at(0)
     if (!end) return
@@ -123,7 +130,7 @@ export function writePrompt(request, draft, plan, failures = [], worse = []) {
     `User request:\n${request}`,
     `The project (the %%>>> and %%<<< lines mark the regions and are not part of the text; change only what is between them):\n${files.join('\n')}`,
     `Work orders:\n${plan.orders.map(showOrder).join('\n\n')}`,
-    plan.checks.length && `Checks on the whole project:\n${plan.checks.filter(c => CHECKS[c.kind]).map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
+    plan.checks.length && `Checks on the whole project:\n${plan.checks.map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
     failures.length && `Failures of the current text:\n${failures.map(f => `- ${f}`).join('\n')}`,
     worse.length && `An earlier attempt to fix them was undone because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
   ]
@@ -177,13 +184,14 @@ export async function executePlan({ request, plan, draft, llm, record, build }) 
     const prompt = writePrompt(request, draft, plan, best?.failures, worse)
     const { generate = generateText, ...options } = llm
     const started = Date.now()
-    const reply = await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 })
+    // nothing to write: code did it all, and only a failure needs the LLM
+    const reply = plan.orders.length || best ? await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 }) : {}
     applyReply(reply.text ?? '', draft)
     for (const { name, args } of late) await ACTIONS[name](draft, plan, ...args)
     const unsaved = await draft.save()
     const verdict = await judge(draft, plan, build)
     verdict.failures.push(...unsaved)
-    await record(best ? 'repair' : 'write', { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, verdict)
+    await record(best ? 'repair' : plan.orders.length ? 'write' : 'check', { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, verdict)
 
     const stuck = best && String(best.failures) === String(verdict.failures)
     if (!best || verdict.badness <= best.badness) {

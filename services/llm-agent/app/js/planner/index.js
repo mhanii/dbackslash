@@ -14,7 +14,8 @@ import { makePlan } from './plan.js'
  *   features.js  what the system knows about building things, as data
  *   latex.hddl   which actions a task needs, depending on the project;
  *                htn.js decomposes with it, hddl.js reads it
- *   execute.js   actions in code → regions in one LLM call → check → repair
+ *   diagnose.js  what is wrong with the project, for the tasks fix-errors and fit
+ *   execute.js   actions in code → regions in one LLM call, if any → check → repair
  *   checks.js    what is checked after every write
  *   draft.js     the project in memory, and how it is saved as tracked changes
  *
@@ -33,7 +34,7 @@ import { makePlan } from './plan.js'
 export async function runPlanner({ input, ctx, features, toolNames, llm, recordStep, record, build }) {
   const draft = await Draft.load(ctx)
   const request = describeRequest(input, ctx)
-  const planned = await makePlan({ request, selection: selectedLines(input, ctx), draft, features, toolNames, llm, recordStep })
+  const planned = await makePlan({ request, selection: selectedLines(input, ctx), draft, features, toolNames, llm, recordStep, compile: build?.compile })
   if (!planned?.plan) return planned?.reply ?? null
   const { plan } = planned
   const result = await executePlan({ request, plan, draft, llm, record, build })

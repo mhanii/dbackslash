@@ -6,9 +6,11 @@ import { runAgentLoop } from '../agentLoop.js'
 import { ContextManager } from '../context/ContextManager.js'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
 import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, loadsFile, stem, takesEntry } from '../latex/ops.js'
+import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { contentOf } from './draft.js'
-import { CHECKS } from './checks.js'
+import { isKnown } from './checks.js'
+import { diagnose } from './diagnose.js'
 import { describeFeatures, expandFeatures } from './features.js'
 import { decompose } from './htn.js'
 import { extractJson } from './llmJson.js'
@@ -21,7 +23,8 @@ import { View } from './view.js'
  * the reason.
  *
  * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], how: string[]}} Order
- * @typedef {{orders: Order[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[]}} Plan
+ * @typedef {{orders: Order[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[], packages: Record<string, Array<[string, string]>>}} Plan
+ *   packages: the ones missing in a region (diagnose.js)
  */
 
 const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
@@ -62,6 +65,8 @@ ${describeFeatures(features)}
 
 Tasks ("tasks"), done by code:
 - ["add-part", "w1", "main.tex", "after:sec:3"]: the new file that order w1 writes becomes part of the document: code loads it in main.tex, at that place. Do not order that place yourself.
+- ["fix-errors"]: for a project that does not compile. Code compiles it, finds the region of every error, loads a missing package itself and orders the rest. You need not compile, read or order anything for it.
+- ["fit", "main.tex", "sec:3"]: for tables, images or slides that stick out or do not fit; use it instead of an order for them. Code measures what is too big in that region ("body" for everything), scales an image itself and orders the rest. You need not read or order anything for it.
 - ["use-package", "name", "options"]: load a package no feature brings (options may be left out). Common packages the new text needs are also loaded automatically.
 - ["use-class-option", "twoside"]: pass an option to \\documentclass.
 - ["rename-file", "old.tex", "new.tex"]: rename and update every reference to it.
@@ -88,10 +93,11 @@ const MAX_STEPS = 15
  *   toolNames: string[],
  *   llm: {model: any, temperature?: number, abortSignal: AbortSignal, generate?: any},
  *   recordStep: import('../agentLoop.js').RecordStep,
+ *   compile?: import('./checks.js').Build['compile'],
  * }} p
  * @returns {Promise<{plan: Plan, reply?: undefined} | {plan?: undefined, reply: string} | null>} null: neither, within the steps it has
  */
-export async function makePlan({ request, selection, draft, features, toolNames, llm, recordStep }) {
+export async function makePlan({ request, selection, draft, features, toolNames, llm, recordStep, compile = compileAndCheck }) {
   const view = new View(draft)
   const { ctx } = draft
   /** @type {Plan|undefined} */
@@ -116,7 +122,11 @@ export async function makePlan({ request, selection, draft, features, toolNames,
       if (plan) return 'A plan was already accepted.'
       const parsed = PlanSchema.safeParse(raw)
       if (!parsed.success) return `Rejected: ${parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}.`
-      const fitted = fitPlan(parsed.data, draft, view)
+      const measured = t => ['fix-errors', 'fit'].includes(t[0])
+      const asked = parsed.data.tasks.filter(measured)
+      const found = asked.length ? await diagnose(asked, draft, compile) : undefined
+      if (found?.error != null) return `Rejected: ${found.error}.`
+      const fitted = fitPlan({ ...parsed.data, tasks: parsed.data.tasks.filter(t => !measured(t)) }, draft, view, found)
       if (!fitted.plan) return `Rejected: ${fitted.error}.`
       plan = fitted.plan
       return 'Accepted.'
@@ -180,17 +190,18 @@ async function repairToolCall({ toolCall }) {
  * @param {z.infer<typeof PlanSchema>} raw
  * @param {import('./draft.js').Draft} draft
  * @param {View} view  what the planner has read
+ * @param {import('./diagnose.js').Diagnosis} [found]  by code, for the plan's fix-errors and fit
  * @returns {{plan: Plan, error?: undefined} | {plan?: undefined, error: string}}
  */
-export function fitPlan(raw, draft, view) {
-  const placed = raw.orders.map(o => {
+export function fitPlan(raw, draft, view, found = { tasks: [], orders: [], facts: {}, packages: {} }) {
+  const placed = [...raw.orders, ...found.orders].map(o => {
     const file = draft.file(o.path)
     const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
     return { order: { ...o, how: [] }, file, isNew: !file && ['new', 'file'].includes(o.anchor), at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
   if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
-  const unread = placed.filter(p => p.at && view.hides(p.order.path, p.at))
+  const unread = placed.filter(p => p.at && !found.orders.some(o => o.id === p.order.id) && view.hides(p.order.path, p.at))
   if (unread.length) return { error: `read these regions first: ${unread.map(p => `${p.order.path} ${p.order.anchor} (lines ${p.at?.fromLine}-${p.at?.toLine})`).join(', ')}` }
 
   /** @type {Array<{id: string, path: string, from: number, to: number}>} where code loads the new files */
@@ -211,9 +222,11 @@ export function fitPlan(raw, draft, view) {
   // an order inside another one's region becomes part of it
   const inside = (p, r) => (p.from < p.to ? r.from <= p.from && p.to <= r.to : (r.from < p.from && p.from < r.to) || (r.from === p.from && r.to === p.to))
   const regions = []
+  const merged = new Set()
   for (const p of placed.sort((a, b) => b.to - b.from - (a.to - a.from))) {
     const outer = regions.find(r => r.order.path === p.order.path && inside(p, r))
     if (outer) {
+      merged.add(outer.order.id)
       outer.order.intent += `\nAlso, in its part ${p.order.anchor}: ${p.order.intent}`
       outer.order.features.push(...p.order.features)
       outer.order.checks.push(...p.order.checks)
@@ -225,15 +238,18 @@ export function fitPlan(raw, draft, view) {
   orders.forEach((o, i) => {
     o.how = expanded[i].how
     // the lines every document has once are kept by code (execute.js)
-    o.checks = o.checks.filter(c => CHECKS[c.kind] && !/documentclass|(begin|end)\W+document|"document"/.test(JSON.stringify(c.params)))
+    o.checks = o.checks.filter(c => isKnown(c) && !/documentclass|(begin|end)\W+document|"document"/.test(JSON.stringify(c.params)))
   })
+  // a region that took in another order is written, whatever was found in it
+  const byMethod = id => orders.some(o => o.id === id) && found.orders.some(o => o.id === id) && !merged.has(id)
   const tasks = [
     ...expanded.flatMap(e => e.tasks),
     ...raw.tasks.map(([name, ...args]) => ({ name, args: name === 'use-package' ? [args[0], args[1] ?? ''] : args })),
     ...Object.keys(raw.bibEntries).map(key => ({ name: 'add-entry', args: [key, entryKind(raw.bibEntries[key])] })),
-    ...orders.map(o => ({ name: 'edit', args: [o.id] })),
+    ...found.tasks.filter(([, id]) => byMethod(id)).map(([name, id]) => ({ name, args: [id] })),
+    ...orders.filter(o => !byMethod(o.id)).map(o => ({ name: 'edit', args: [o.id] })),
   ]
-  const result = decompose(tasks, projectFacts(draft, orders))
+  const result = decompose(tasks, { ...projectFacts(draft, orders), ...found.facts })
   if (!result.actions) return { error: result.error }
   if (!result.actions.length) return { error: 'it changes nothing: what it asks for is already there. If that is right, tell the user' }
 
@@ -246,7 +262,9 @@ export function fitPlan(raw, draft, view) {
     draft.cut(file, own)
   }
   for (const r of regions) if (r.isNew) draft.addFile(r.order.path, r.order.id)
-  return { plan: { orders, checks: raw.checks, bibEntries: raw.bibEntries, actions: result.actions } }
+  // code may have done what an order was for
+  const written = new Set(result.actions.filter(a => a.name === 'write').map(a => a.args[0]))
+  return { plan: { orders: orders.filter(o => written.has(o.id)), checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries, actions: result.actions, packages: found.packages } }
 }
 
 /**

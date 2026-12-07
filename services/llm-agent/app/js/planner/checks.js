@@ -1,5 +1,6 @@
 // @ts-check
 
+import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { hasPackage } from '../latex/ops.js'
 import { tableSizes } from '../latex/tables.js'
@@ -138,6 +139,12 @@ export const CHECKS = {
   },
 }
 
+/** The issues of pdf/facts.js a plan may check; the others are always judged, with a tolerance. */
+const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page']
+
+/** Is it one of the checks the planner was told about? @param {Check} c */
+export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PDF_ISSUES.includes(c.params.issue))
+
 /**
  * Compile the saved draft and judge it.
  *
@@ -147,7 +154,7 @@ export const CHECKS = {
  * @returns {Promise<{failures: string[], checked: number, badness: number}>} badness orders drafts: lower is better
  */
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
-  const compiled = await build.compile({}, draft.ctx)
+  const compiled = await compileDraft(draft, build.compile)
   const errors = compiled.errors ?? []
   const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
@@ -178,6 +185,21 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   return { failures, checked: checked + 3, badness: (compiled.pageCount ? 0 : 1000) + (errors.length ? 100 : 0) + failures.length }
 }
 
+/**
+ * Compile the project as it is saved. Web refuses a compile right after
+ * another one, which says nothing about the document: wait, and try again.
+ * @param {import('./draft.js').Draft} draft
+ * @param {Build['compile']} compile
+ */
+export async function compileDraft(draft, compile) {
+  let compiled = await compile({}, draft.ctx)
+  for (let tries = 0; compiled.status === 'too-recently-compiled' && tries < 5; tries++) {
+    await setTimeout(1000)
+    compiled = await compile({}, draft.ctx)
+  }
+  return compiled
+}
+
 /** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
 function verdict(kind, params, evidence) {
   try {
@@ -191,26 +213,41 @@ function verdict(kind, params, evidence) {
  * The file a log entry is about and its lines; `at(n)` quotes line n, because
  * the executor sees no line numbers.
  */
-function source(entry, draft) {
+export function source(entry, draft) {
   const file = draft.file(entry.file?.replace(/^\.\//, '')) ?? draft.files.find(f => f.segments.includes(draft.root))
   const lines = file ? contentOf(file).split('\n') : []
   return { file, lines, at: n => (lines[n - 1] == null ? '' : ` at ${file.path}:${n}: ${lines[n - 1].trim().slice(0, 200)}`) }
 }
 
+/** "\\begin{itemize} on input line 12 ended by ...": the line it names is where the mistake is. */
+export const errorLine = e => Number(/on input line (\d+)/.exec(e.message)?.[1] ?? e.line)
+
 const compileError = (e, draft) => `compile error: ${String(e.message).split('\n')[0]}${source(e, draft).at(Number(e.line))}`
 
-/** Boxes too wide for the page, on lines that were not in the file before. */
-function overflows(compiled, draft) {
-  const found = []
-  for (const t of compiled.typesetting ?? []) {
+/** Boxes too wide for the text, and slides too high, that the log places in the source. */
+export function tooBig(compiled, draft) {
+  return (compiled.typesetting ?? []).flatMap(t => {
     const range = reportLines(t.message)
-    if (!range || !/\\hbox/.test(t.message) || overfull(t.message) < MAX_OVERFLOW_PT) continue
+    const pt = overfull(t.message)
     const { file, lines, at } = source(t, draft)
-    const before = new Set(file?.original.split('\n').map(l => l.trim()))
-    if (!lines.slice(range[0] - 1, range[1]).some(l => l.trim() && !before.has(l.trim()))) continue
-    found.push(`everything must fit the text width. Found: ${Math.round(overfull(t.message))}pt too wide${at(range[0])}`)
-  }
-  return found.slice(0, 3)
+    if (!range || !file || pt < MAX_OVERFLOW_PT) return []
+    const high = !/\\hbox/.test(t.message)
+    // a slide is reported at its end
+    const frame = high ? listAnchors(contentOf(file)).find(a => a.id.startsWith('env:frame:') && a.fromLine <= range[1] && range[1] <= a.toLine) : null
+    if (high && !frame) return []
+    return [{ file, lines, at, pt, high, from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
+  })
+}
+
+/** What is too big, on lines that were not in the file before. */
+function overflows(compiled, draft) {
+  return tooBig(compiled, draft)
+    .filter(b => {
+      const before = new Set(b.file.original.split('\n').map(l => l.trim()))
+      return b.lines.slice(b.from - 1, b.to).some(l => l.trim() && !before.has(l.trim()))
+    })
+    .map(b => `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}`)
+    .slice(0, 3)
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */

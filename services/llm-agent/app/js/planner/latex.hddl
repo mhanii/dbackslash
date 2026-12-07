@@ -22,10 +22,14 @@
     (has-bibliography)                         ; of any kind, or the plan writes one
     (has-document)                             ; there is a document to put one in
     (written ?r - region)
+    (lacks-package ?r - region)                ; a missing package explains the errors in ?r
+    (one-image ?r - region)                    ; what is too wide in ?r is its only image
     (part-loaded ?r - region))                 ; the document loads the file ?r is in
 
   (:task edit             :parameters (?r - region))
   (:task add-part         :parameters (?r - region ?f - file ?p - place))
+  (:task fix-error        :parameters (?r - region))
+  (:task fit-region       :parameters (?r - region))
   (:task use-package      :parameters (?p - package ?o - option))
   (:task use-class-option :parameters (?o - option))
   (:task add-entry        :parameters (?k - key ?b - kind))
@@ -55,6 +59,31 @@
     :parameters (?r - region ?f - file ?p - place)
     :task (add-part ?r ?f ?p)
     :precondition (part-loaded ?r)
+    :ordered-subtasks (and (t1 (edit ?r))))
+
+  ; planner/diagnose.js finds the regions of these two in the compile log
+  (:method m-fix-package
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (lacks-package ?r)
+    :ordered-subtasks (and (t1 (load-missing ?r))))
+
+  (:method m-fix-text
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (not (lacks-package ?r))
+    :ordered-subtasks (and (t1 (edit ?r))))
+
+  (:method m-fit-image
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (one-image ?r)
+    :ordered-subtasks (and (t1 (scale-image ?r))))
+
+  (:method m-fit-text
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (not (one-image ?r))
     :ordered-subtasks (and (t1 (edit ?r))))
 
   (:method m-package-load
@@ -114,6 +143,8 @@
 
   (:action write             :parameters (?r - region) :effect (written ?r))
   (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
+  (:action load-missing      :parameters (?r - region) :effect (not (lacks-package ?r)))
+  (:action scale-image       :parameters (?r - region))
   (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
   (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))
   (:action set-up-bibliography :parameters (?b - kind) :effect (and (has-bibliography) (bib-takes ?b)))
