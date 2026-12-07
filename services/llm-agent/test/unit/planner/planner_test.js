@@ -408,6 +408,14 @@ describe('planner', function () {
     expect(prompts[2]).to.include('BEGIN w1').and.include('\\newcommand{\\x}{X}')
   })
 
+  it('reads a region with curly quotes or closed with the marker, not one that was cut off', async function () {
+    for (const [reply, taken] of [['<region id=“w1”>\nNew.\n</region>', true], ['<region id="w1">\nNew.\n\n%%<<< END w1', true], ['<region id="w1">\nNew.', false]]) {
+      const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')] }, String(reply)])
+      expect(docs['main.tex'].includes('New.')).to.equal(taken)
+      restoreFetch()
+    }
+  })
+
   it('gives every new file an executor of its own', async function () {
     const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
     const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])

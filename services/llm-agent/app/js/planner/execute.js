@@ -138,13 +138,19 @@ export function writePrompt(request, draft, plan, orders, failures = [], worse =
 }
 
 /**
+ * A region in a reply. Models also write curly quotes, or close it with the
+ * marker of the prompt. One that is not closed at all was cut off: not taken.
+ */
+const REGION = /<region\s+id=["'“”]([^"'“”]+)["'“”][^>]*>\n?([\s\S]*?)\n?(?:<\/region>|%%<<< END \1[ \t]*(?=\n|$))/g
+
+/**
  * Put the executor's regions in the draft.
  * @param {string} reply
  * @param {import('./draft.js').Draft} draft
  * @param {(id: string) => boolean} may  the regions it was given
  */
 export function applyReply(reply, draft, may) {
-  for (const [, id, block] of reply.matchAll(/<region\s+id="([^"]+)"[^>]*>\n?([\s\S]*?)\n?<\/region>/g)) {
+  for (const [, id, block] of reply.matchAll(REGION)) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
     if (!file || !segment || !may(id)) continue
