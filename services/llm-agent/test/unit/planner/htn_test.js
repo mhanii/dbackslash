@@ -18,9 +18,15 @@ describe('planner/htn', function () {
     expect(actions(r)).to.deep.equal(['load-package tikz ', 'move-file a b', 'update-references a b', 'delete-file b', 'write w1'])
   })
 
+  it('sets a bibliography up once, for the entries that need it', function () {
+    const entries = [task('add-entry', 'a', 'bibitem'), task('add-entry', 'b', 'bibitem')]
+    expect(actions(decompose(entries, facts('has-document')))).to.deep.equal(['set-up-bibliography bibitem', 'insert-entry a', 'insert-entry b'])
+    expect(actions(decompose(entries, facts('has-document', 'has-bibliography', 'bib-takes bibitem', 'bib-has a')))).to.deep.equal(['insert-entry b'])
+  })
+
   it('says why a task cannot be done', function () {
     expect(decompose([task('rename-file', 'a', 'b')], facts('file-exists a', 'file-exists b')).error).to.equal('(rename-file a b) cannot be done: m-rename needs not (file-exists b)')
-    expect(decompose([task('add-entry', 'k')], facts()).error).to.include('(bib-takes k)')
+    expect(decompose([task('add-entry', 'k', 'bibtex')], facts('has-bibliography')).error).to.include('(bib-takes bibtex)')
     expect(decompose([task('dance')], facts()).error).to.include('unknown task "dance"')
     expect(decompose([task('edit')], facts()).error).to.include('takes 1 argument')
   })

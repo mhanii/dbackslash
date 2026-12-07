@@ -19,6 +19,8 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
     const [, path] = /\/doc\/([^/]+)/.exec(decodeURIComponent(String(url))) ?? []
     if (String(url).endsWith('agent-replace')) {
       const id = String(path)
+      // like document-updater: empty old text only fills an empty document
+      if (body.old_text === '' && (body.pos !== 0 || docs[id])) return fakeResponse(400, {})
       if (!docs[id].startsWith(body.old_text, body.pos)) return fakeResponse(404, {})
       docs[id] = docs[id].slice(0, body.pos) + body.new_text + docs[id].slice(body.pos + body.old_text.length)
       return fakeResponse(204)
@@ -241,9 +243,71 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\input{older}')
   })
 
-  it('asks for a bibliography when entries have nowhere to go', async function () {
-    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, { orders: [order('w1', 'par:1')] }, region('w1', 'x')])
-    expect(prompts[1]).to.include('(add-entry k) cannot be done').and.include('(bib-takes k)')
+  it('inserts between two regions, and writes only the new text', async function () {
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'after:sec:2'), order('w2', 'after:par:1'), order('w3', 'after:body')] }, region('w1', '\\section{New}\nText.') + region('w2', 'Second.') + region('w3', 'Last.')])
+    expect(docs['main.tex']).to.equal(DOC.replace('Intro text.\n', 'Intro text.\n\nSecond.\n').replace('\\section{End}', '\\section{New}\nText.\n\n\\section{End}').replace('Bye.\n', 'Bye.\n\nLast.\n'))
+    expect(prompts[1]).to.include('%%>>> BEGIN w1\n\n%%<<< END w1')
+  })
+
+  it('inserts next to a region that is also written, and repairs what it inserted', async function () {
+    const { docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'after:sec:2'), order('w2', 'sec:3'), order('w3', 'sec:2')] }, region('w1', '\\bad') + region('w2', '\\section{End}\nCiao.') + region('w3', '\\section{Methods}\nNew.'), region('w1', 'Good.')],
+      { compile: d => (d['main.tex'].includes('\\bad') ? { errors: [{ message: 'Undefined control sequence.' }] } : {}) }
+    )
+    expect(docs['main.tex']).to.include('\\section{Methods}\nNew.\n\nGood.\n\n\\section{End}\nCiao.\n\\end{document}')
+  })
+
+  it('does not insert where someone else changed the text', async function () {
+    const { docs, reply } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'after:sec:2')] }, region('w1', 'New.')], { meanwhile: d => (d['main.tex'] = d['main.tex'].replace('a filter', 'two filters')) })
+    expect(docs['main.tex']).to.equal(DOC.replace('a filter', 'two filters'))
+    expect(reply).to.include('someone else changed this text')
+  })
+
+  it('writes a new part and loads it, once', async function () {
+    const plan = { orders: [{ ...order('w1', 'new'), path: 'sections/new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:sec:2']] }
+    const { docs } = await run({ 'main.tex': DOC }, [plan, region('w1', '\\section{New}')])
+    expect(docs['main.tex']).to.equal(DOC.replace('\\section{End}', '\\input{sections/new}\n\n\\section{End}'))
+    expect(docs['sections/new.tex']).to.equal('\\section{New}\n')
+    restoreFetch()
+    const loaded = { 'main.tex': DOC.replace('\\section{End}', '\\input{sections/new.tex}\n\\section{End}') }
+    expect((await run(loaded, [plan, region('w1', 'Hi.')])).docs['main.tex']).to.equal(loaded['main.tex'])
+    restoreFetch()
+    const nowhere = await run({ 'main.tex': DOC }, [{ ...plan, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:9']] }, 'ok'])
+    expect(nowhere.prompts[1]).to.include('main.tex after:sec:9 is not a place')
+  })
+
+  it('has the executor load a part inside a region it rewrites', async function () {
+    const { prompts, docs } = await run({ 'main.tex': DOC }, [
+      { orders: [order('w2', 'body'), { ...order('w1', 'new'), path: 'new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1']] },
+      region('w2', 'All.\n\\input{new}') + region('w1', 'Hi.'),
+    ])
+    expect(prompts[1]).to.include('Load the new file at after:sec:1 with \\input{new}.')
+    expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
+  })
+
+  it('sets up a bibliography of the kind of the entries when there is none', async function () {
+    const cite = region('w1', 'Intro \\cite{k}.')
+    const item = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: 'Knuth.', l: 'Lamport.' } }, cite])
+    expect(item.docs['main.tex']).to.include('Bye.\n\n\\begin{thebibliography}{99}\n\\bibitem{k} Knuth.\n\\bibitem{l} Lamport.\n\\end{thebibliography}\n\n\\end{document}')
+    restoreFetch()
+    const bib = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, cite])
+    expect(bib.docs['main.tex']).to.include('\\bibliographystyle{plain}\n\\bibliography{references}\n\n\\end{document}')
+    expect(bib.docs['references.bib']).to.equal('@book{k,}\n')
+    restoreFetch()
+    const biblatex = await run({ 'main.tex': DOC.replace('\n', '\n\\usepackage{biblatex}\n') }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, cite])
+    expect(biblatex.docs['main.tex']).to.include('\\addbibresource{references.bib}\n\\begin{document}').and.include('\\printbibliography').and.not.include('\\bibliography{')
+  })
+
+  it('does not set up a second bibliography', async function () {
+    const { prompts } = await run({ 'main.tex': DOC.replace('Bye.', '\\begin{thebibliography}{9}\n\\end{thebibliography}') }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, 'ok'])
+    expect(prompts[1]).to.include('(add-entry k bibtex) cannot be done').and.include('(bib-takes bibtex)')
+  })
+
+  it('reads a plan closed with one brace too many', async function () {
+    const { extractJson } = await import('../../../app/js/planner/llmJson.js')
+    expect(extractJson('{"orders": [{"id": "w1"}], "tasks": []}}')).to.deep.equal({ orders: [{ id: 'w1' }], tasks: [] })
+    expect(extractJson('{"orders": [{"id": "w1"}]}, "tasks": []}')).to.equal(null)
   })
 
   it('reads a follow-up with the conversation and the selection', function () {

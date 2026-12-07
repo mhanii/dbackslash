@@ -121,25 +121,61 @@ export function takePackages(text) {
 /** @param {string} text @param {string} key */
 export const hasEntry = (text, key) => new RegExp(`\\\\bibitem\\s*(\\[[^\\]]*\\])?\\s*\\{${escape(key)}\\}|@\\w+\\s*\\{\\s*${escape(key)}\\s*,`).test(text)
 
+/** @typedef {'bibtex'|'bibitem'} EntryKind */
+
+/** @param {string} entry @returns {EntryKind} */
+export const entryKind = entry => (/^\s*@/.test(entry) ? 'bibtex' : 'bibitem')
+
 /**
- * Can this text of `path` take the entry: a .bib file for a BibTeX entry, a
+ * Can this text of `path` take such entries: a .bib file for BibTeX, a
  * thebibliography environment for a \bibitem?
  * @param {string} path
  * @param {string} text
- * @param {string} entry
+ * @param {string} kind
  */
-export const takesEntry = (path, text, entry) => (/^\s*@/.test(entry) ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
+export const takesEntry = (path, text, kind) => (kind === 'bibtex' ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
+
+/** Does the text print a bibliography, or name its files? @param {string} text */
+export const hasBibliography = text => /\\(begin\s*\{thebibliography\}|(bibliography|addbibresource|printbibliography)(?![a-zA-Z]))/.test(maskComments(text))
+
+/**
+ * Print an empty bibliography at the end of the document.
+ * @param {string} text  with \end{document}
+ * @param {string} root
+ * @param {string} kind
+ * @param {string} file  where BibTeX entries are
+ */
+export function addBibliography(text, root, kind, file) {
+  const at = maskComments(text).lastIndexOf('\\end{document}')
+  const lines =
+    kind === 'bibitem'
+      ? '\\begin{thebibliography}{99}\n\\end{thebibliography}'
+      : hasPackage(root, 'biblatex')
+        ? '\\printbibliography'
+        : `\\bibliographystyle{${hasPackage(root, 'natbib') ? 'plainnat' : 'plain'}}\n\\bibliography{${stem(file)}}`
+  return splice(text, at, 0, `\n${lines}\n\n`)
+}
+
+/** Name the file with the entries in the preamble, as biblatex wants. @param {string} root @param {string} file */
+export const addBibResource = (root, file) => (hasPackage(root, 'biblatex') ? `${root.slice(0, beforeDocument(root)).trimEnd()}\n\\addbibresource{${file}}\n${root.slice(beforeDocument(root))}` : root)
+const beforeDocument = root => {
+  const at = maskComments(root).indexOf('\\begin{document}')
+  return at === -1 ? root.length : at
+}
 
 /** @param {string} text @param {string} key @param {string} entry  BibTeX, or a \bibitem, which may be only its text */
 export function addEntry(text, key, entry) {
-  if (/^\s*@/.test(entry)) return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
+  if (entryKind(entry) === 'bibtex') return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
   return splice(text, maskComments(text).lastIndexOf('\\end{thebibliography}'), 0, `${entry.includes('\\bibitem') ? '' : `\\bibitem{${key}} `}${entry.trim()}\n`)
 }
 
 // ── references to files ──
 
 const FILE_REF = /(\\(?:input|include|subfile|includegraphics|bibliography|addbibresource|lstinputlisting)\s*(?:\[[^\]]*\])?\s*\{)([^}]*)(?=\})/g
-const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, '')
+export const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, '')
+
+/** Does the text load the file, with or without its extension? @param {string} text @param {string} path */
+export const loadsFile = (text, path) => [...maskComments(text).matchAll(FILE_REF)].some(m => list(m[2]).some(n => [path, stem(path)].includes(n.replace(/^\.\//, ''))))
 
 /**
  * Point every reference to the file `from` at `to`, with or without extension

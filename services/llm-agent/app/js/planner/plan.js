@@ -4,8 +4,8 @@ import { generateText, jsonSchema, tool } from 'ai'
 import { z } from 'zod'
 import { runAgentLoop } from '../agentLoop.js'
 import { ContextManager } from '../context/ContextManager.js'
-import { resolveAnchor } from '../latex/structure.js'
-import { classOptions, hasEntry, hasPackage, takesEntry } from '../latex/ops.js'
+import { maskComments, resolveAnchor } from '../latex/structure.js'
+import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, loadsFile, stem, takesEntry } from '../latex/ops.js'
 import { buildTools } from '../tools/index.js'
 import { contentOf } from './draft.js'
 import { CHECKS } from './checks.js'
@@ -51,7 +51,7 @@ How you work:
 - When the request needs no change (a question, thanks), answer the user in plain text instead, and never say that you changed something.
 
 Orders ("orders"), one per region whose text must be written:
-- "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet.
+- "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet. "after:<id>" ("after:sec:2", "after:par:4", "after:body" for the end of the document) is the empty place right after that region: use it to add something new between what is there; the executor then writes only the new text.
 - Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings.
 - "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The executor writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which request items go where.
 - "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that exists, name no feature for an effect the user did not ask for.
@@ -61,12 +61,13 @@ Features:
 ${describeFeatures(features)}
 
 Tasks ("tasks"), done by code:
+- ["add-part", "w1", "main.tex", "after:sec:3"]: the new file that order w1 writes becomes part of the document: code loads it in main.tex, at that place. Do not order that place yourself.
 - ["use-package", "name", "options"]: load a package no feature brings (options may be left out). Common packages the new text needs are also loaded automatically.
 - ["use-class-option", "twoside"]: pass an option to \\documentclass.
 - ["rename-file", "old.tex", "new.tex"]: rename and update every reference to it.
 - ["remove-file", "old.tex"]: delete a file; also order the places that refer to it.
 
-"bibEntries" {"key": "entry"}: entries code adds to a bibliography the project ALREADY has (BibTeX for a .bib file, \\bibitem for a thebibliography). When it has none, the bibliography is part of your orders: a thebibliography at the end of the body, unless the request asks for BibTeX, a .bib file, a bibliography package or a citation or bibliography style; then an order with anchor "new" for the .bib file, and its commands in the other orders.
+"bibEntries" {"key": "entry"}: entries code adds to the project's bibliography: BibTeX for a .bib file, \\bibitem for a thebibliography. When a document has none, code sets one up at its end: \\bibitem entries, or BibTeX if the request asks for that or a .bib file. Only when the request asks for a bibliography package or a citation or bibliography style, or the document is new, the bibliography is part of your orders instead: an order with anchor "new" for a .bib file, and its commands in the other orders.
 
 Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
 
@@ -184,7 +185,7 @@ async function repairToolCall({ toolCall }) {
 export function fitPlan(raw, draft, view) {
   const placed = raw.orders.map(o => {
     const file = draft.file(o.path)
-    const at = file ? resolveAnchor(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
+    const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
     return { order: { ...o, how: [] }, file, isNew: !file && ['new', 'file'].includes(o.anchor), at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
@@ -192,10 +193,26 @@ export function fitPlan(raw, draft, view) {
   const unread = placed.filter(p => p.at && view.hides(p.order.path, p.at))
   if (unread.length) return { error: `read these regions first: ${unread.map(p => `${p.order.path} ${p.order.anchor} (lines ${p.at?.fromLine}-${p.at?.toLine})`).join(', ')}` }
 
+  /** @type {Array<{id: string, path: string, from: number, to: number}>} where code loads the new files */
+  const loads = []
+  for (const [, id, path, anchor] of raw.tasks.filter(t => t[0] === 'add-part')) {
+    const part = placed.find(p => p.order.id === id)
+    const file = draft.file(path)
+    const at = file && anchor?.startsWith('after:') ? resolvePlace(contentOf(file), anchor) : null
+    if (!part || part.order.path === path || placed.find(p => p.order.path === part.order.path) !== part) return { error: `add-part ${id}: "${id}" must be the one order that writes the new file` }
+    if (!at) return { error: `add-part ${id}: ${path} ${anchor} is not a place in the project (use "after:<id>" with an id from the map or read_file; a file that is new too loads its parts in its own order)` }
+    if (draft.segments.some(s => loadsFile(s.text, part.order.path))) continue
+    const outer = placed.find(p => p.order.path === path && p.from < at.from && at.from < p.to)
+    // the executor rewrites that text, so it must write the line as well
+    if (outer) outer.order.intent += `\nLoad the new file at ${anchor} with \\input{${stem(part.order.path)}}.`
+    else loads.push({ id: `load:${id}`, path, from: at.from, to: at.to })
+  }
+
   // an order inside another one's region becomes part of it
+  const inside = (p, r) => (p.from < p.to ? r.from <= p.from && p.to <= r.to : (r.from < p.from && p.from < r.to) || (r.from === p.from && r.to === p.to))
   const regions = []
   for (const p of placed.sort((a, b) => b.to - b.from - (a.to - a.from))) {
-    const outer = regions.find(r => r.order.path === p.order.path && r.from <= p.from && p.to <= r.to)
+    const outer = regions.find(r => r.order.path === p.order.path && inside(p, r))
     if (outer) {
       outer.order.intent += `\nAlso, in its part ${p.order.anchor}: ${p.order.intent}`
       outer.order.features.push(...p.order.features)
@@ -213,15 +230,16 @@ export function fitPlan(raw, draft, view) {
   const tasks = [
     ...expanded.flatMap(e => e.tasks),
     ...raw.tasks.map(([name, ...args]) => ({ name, args: name === 'use-package' ? [args[0], args[1] ?? ''] : args })),
-    ...Object.keys(raw.bibEntries).map(key => ({ name: 'add-entry', args: [key] })),
+    ...Object.keys(raw.bibEntries).map(key => ({ name: 'add-entry', args: [key, entryKind(raw.bibEntries[key])] })),
     ...orders.map(o => ({ name: 'edit', args: [o.id] })),
   ]
-  const result = decompose(tasks, projectFacts(draft, raw.bibEntries))
+  const result = decompose(tasks, projectFacts(draft, orders))
   if (!result.actions) return { error: result.error }
   if (!result.actions.length) return { error: 'it changes nothing: what it asks for is already there. If that is right, tell the user' }
 
   for (const file of draft.files) {
     const own = regions.filter(r => r.file === file).map(r => ({ id: r.order.id, from: r.from, to: r.to }))
+    own.push(...loads.filter(l => l.path === file.path))
     // a repair may also change the preamble, when no order has it
     const preamble = resolveAnchor(contentOf(file), 'preamble')
     if (preamble && !own.some(r => r.from < preamble.to)) own.push({ id: `preamble:${file.path}`, from: preamble.from, to: preamble.to })
@@ -232,16 +250,34 @@ export function fitPlan(raw, draft, view) {
 }
 
 /**
+ * An anchor, or the empty place after one ("after:<id>"), at the start of a line where there is one.
+ * @param {string} content
+ * @param {string} anchor
+ */
+function resolvePlace(content, anchor) {
+  if (!anchor.startsWith('after:')) return resolveAnchor(content, anchor)
+  const id = anchor.slice('after:'.length)
+  // nothing can follow \end{document}
+  const at = (id === 'file' ? resolveAnchor(content, 'body') : null) ?? resolveAnchor(content, id)
+  if (!at) return null
+  const to = content[at.to] === '\n' ? at.to + 1 : at.to
+  return { ...at, from: to, to }
+}
+
+/**
  * The predicates of latex.hddl, on the project.
  * @param {import('./draft.js').Draft} draft
- * @param {Record<string, string>} entries
+ * @param {Order[]} orders
  * @returns {Record<string, (...args: string[]) => boolean>}
  */
-const projectFacts = (draft, entries) => ({
+const projectFacts = (draft, orders) => ({
   'file-exists': path => (draft.ctx.context?.files ?? []).some(f => f.path === path),
   'package-loaded': (name, options) => hasPackage(draft.root?.text ?? '', name, options),
   'class-option': option => classOptions(draft.root?.text ?? '').includes(option),
   'bib-has': key => draft.segments.some(s => hasEntry(s.text, key)),
-  'bib-takes': key => draft.files.some(f => takesEntry(f.path, contentOf(f), entries[key])),
+  'bib-takes': kind => draft.files.some(f => takesEntry(f.path, contentOf(f), kind)),
+  'has-bibliography': () => [...draft.files, ...orders].some(f => f.path.endsWith('.bib')) || draft.segments.some(s => hasBibliography(s.text)),
+  'has-document': () => draft.segments.some(s => maskComments(s.text).includes('\\end{document}')),
   written: () => false,
+  'part-loaded': id => draft.segments.some(s => loadsFile(s.text, orders.find(o => o.id === id)?.path ?? '')),
 })

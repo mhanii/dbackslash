@@ -1,10 +1,12 @@
 // @ts-check
 
 import { generateText } from 'ai'
-import { addClassOption, addEntry, addPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, missingPackages, renameReferences, stem, takePackages, takesEntry } from '../latex/ops.js'
+import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
 import { CHECKS, judge } from './checks.js'
+import { contentOf } from './draft.js'
 
 /**
  * Carry out a plan on the draft:
@@ -16,6 +18,7 @@ import { CHECKS, judge } from './checks.js'
  */
 
 const MAX_REPAIRS = 2
+const BIB_FILE = 'references.bib'
 /** Larger projects show the executor only the regions, not what is around them. */
 const MAX_CHARS = 60_000
 
@@ -25,11 +28,28 @@ const MAX_CHARS = 60_000
  */
 const ACTIONS = {
   write() {},
+  'load-part': (draft, plan, id, path) => {
+    const file = draft.file(path)
+    const place = file?.segments.find(s => s.id === `load:${id}`)
+    const part = plan.orders.find(o => o.id === id)
+    if (!file || !place || !part) return
+    // like the other parts of that file
+    const command = /^[^%\n]*\\include\{/m.test(contentOf(file)) ? 'include' : 'input'
+    place.text = apart(file, place, `\\${command}{${stem(part.path)}}`)
+  },
   'load-package': (draft, _, name, options) => onRoot(draft, text => addPackage(text, name, options)),
   'set-class-option': (draft, _, option) => onRoot(draft, text => addClassOption(text, option)),
+  'set-up-bibliography': (draft, _, kind) => {
+    const end = draft.segments.filter(s => maskComments(s.text).includes('\\end{document}')).at(0)
+    if (!end) return
+    end.text = addBibliography(end.text, draft.root?.text ?? '', kind, BIB_FILE)
+    if (kind !== 'bibtex') return
+    draft.addFile(BIB_FILE, null)
+    onRoot(draft, text => addBibResource(text, BIB_FILE))
+  },
   'insert-entry': (draft, plan, key) => {
     const entry = plan.bibEntries[key]
-    const target = draft.files.flatMap(f => f.segments.filter(s => takesEntry(f.path, s.text, entry))).at(-1)
+    const target = draft.files.flatMap(f => f.segments.filter(s => takesEntry(f.path, s.text, entryKind(entry)))).at(-1)
     if (target) target.text = addEntry(target.text, key, entry)
   },
   'update-references': (draft, _, from, to) => {
@@ -48,11 +68,25 @@ const ACTIONS = {
   },
 }
 
+/**
+ * Text for an empty segment, with a blank line between it and its neighbours.
+ * @param {import('./draft.js').DraftFile} file
+ * @param {import('./draft.js').Segment} segment
+ * @param {string} text
+ */
+function apart(file, segment, text) {
+  const i = file.segments.indexOf(segment)
+  const join = segments => segments.map(s => s.text).join('')
+  const [before, after] = [join(file.segments.slice(0, i)), join(file.segments.slice(i + 1))]
+  const start = !before.trim() || /\n[ \t]*\n[ \t]*$/.test(before) ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+  return `${start}${text.trim()}\n${!after.trim() || /^\s*\n/.test(after) || /^\s*\\end\{document\}/.test(after) ? '' : '\n'}`
+}
+
 function onRoot(draft, change) {
   if (draft.root) draft.root.text = change(draft.root.text)
 }
 
-const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
+const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite a "preamble:<file>" region if it is marked.
 
@@ -81,7 +115,7 @@ export function writePrompt(request, draft, plan, failures = [], worse = []) {
   const large = draft.segments.reduce((n, s) => n + s.text.length, 0) > MAX_CHARS
   const show = s => {
     const preamble = s.id?.startsWith('preamble:')
-    if (s.id && (!preamble || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
+    if (s.id && !s.id.startsWith('load:') && (!preamble || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
     return large && !preamble ? '%% (not shown)\n' : s.text
   }
   const files = draft.files.filter(f => !large || f.segments.some(s => s.id)).map(f => `<file path="${f.path}">\n${f.segments.map(show).join('')}\n</file>`)
@@ -114,7 +148,7 @@ export function applyReply(reply, draft) {
     if (segment !== draft.root && /\.tex$/i.test(file.path) && !/\\documentclass/.test(text)) ({ text, packages } = takePackages(text))
     // the space around the region stays, so its neighbours stay apart
     const [, before, after] = /** @type {RegExpExecArray} */ (/^(\s*)[\s\S]*?(\s*)$/.exec(segment.text))
-    segment.text = segment.text.trim() ? before + text.trim() + after : `${before}${text.trim()}\n`
+    segment.text = segment.text.trim() ? before + text.trim() + after : segment.text ? `${before}${text.trim()}\n` : apart(file, segment, text)
     segment.written = true
     if (/\.tex$/i.test(file.path)) {
       for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))

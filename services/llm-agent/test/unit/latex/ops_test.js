@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, hasEntry, hasPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, entryKind, hasEntry, hasPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -60,9 +60,9 @@ describe('latex/ops', function () {
     const item = '\\bibitem{a} A.'
     const bib = '@book{b,\n title={B}}'
     const text = '\\begin{thebibliography}{9}\n\\end{thebibliography}'
-    expect(takesEntry('main.tex', text, item)).to.equal(true)
-    expect(takesEntry('main.tex', text, bib)).to.equal(false)
-    expect(takesEntry('refs.bib', '', bib)).to.equal(true)
+    expect(takesEntry('main.tex', text, entryKind(item))).to.equal(true)
+    expect(takesEntry('main.tex', text, entryKind(bib))).to.equal(false)
+    expect(takesEntry('refs.bib', '', entryKind(bib))).to.equal(true)
     expect(addEntry(text, 'a', item)).to.equal('\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}')
     expect(addEntry(text, 'a', 'A.')).to.equal(addEntry(text, 'a', item))
     expect(addEntry('', 'b', bib)).to.equal(`${bib}\n`)
