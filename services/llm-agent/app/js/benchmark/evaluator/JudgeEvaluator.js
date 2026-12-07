@@ -183,6 +183,9 @@ export function parseJudgeResponse(text) {
     return { score, reason: feedback.comment || 'no-reason-given', feedback }
   }
 
+  // a verdict without its score: a number in its text ("2x1 grid") is not one
+  if (json && typeof json === 'object') return { score: -1, reason: 'judge-unparseable: no score' }
+
   // Fallback: first integer in [0,10] becomes the score, prose follows.
   const match = /-?\d+/.exec(trimmed)
   if (!match) {
