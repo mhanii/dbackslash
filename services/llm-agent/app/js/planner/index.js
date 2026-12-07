@@ -43,13 +43,12 @@ export async function runPlanner({ input, ctx, features, toolNames, llm, recordS
   const done = draft.segments.filter(s => s.written).map(s => plan.orders.find(o => o.id === s.id)).filter(o => o != null)
   const code = plan.actions.filter(a => a.name !== 'write').map(a => `${a.name} ${a.args.filter(Boolean).join(' ')}`)
   return [
-    `Changed ${done.length} region(s):`,
-    ...done.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0]}`),
-    ...code.map(c => `- ${c}`),
+    plan.reply || `Changed ${done.length} region(s):`,
+    ...(plan.reply ? [] : [...done.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0]}`), ...code.map(c => `- ${c}`)]),
     '',
-    result.failures.length ? 'Still failing:' : `All ${result.checked} checks pass${result.repairs ? ` after ${result.repairs} repair(s)` : ''}.`,
+    result.failures.length ? 'Still failing:' : plan.reply ? '' : `All ${result.checked} checks pass${result.repairs ? ` after ${result.repairs} repair(s)` : ''}.`,
     ...result.failures.map(f => `- ${f}`),
-  ].join('\n')
+  ].join('\n').trim()
 }
 
 /**
@@ -61,10 +60,12 @@ export async function runPlanner({ input, ctx, features, toolNames, llm, recordS
  */
 export function describeRequest(input, ctx) {
   const clip = t => (t.length > 1500 ? `${t.slice(0, 1500)} […]` : t)
-  const turns = (input.chatHistory ?? []).filter(m => m.content?.trim()).slice(-6).map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${clip(m.content.trim())}`)
+  // everything the user said, because an instruction ("never invent results") stays valid; of the replies only the last ones
+  const history = (input.chatHistory ?? []).filter(m => m.content?.trim())
+  const turns = history.filter((m, i) => m.role !== 'assistant' || i >= history.length - 6).map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${clip(m.content.trim())}`)
   const sel = selectedLines(input, ctx)
   return [
-    turns.length && `Earlier in this conversation (context only; it is already done):\n${turns.join('\n')}\n\nCurrent request (do this):`,
+    turns.length && `Earlier in this conversation (these requests are already done, but what the user said about how to work, or never to do, still holds):\n${turns.join('\n')}\n\nCurrent request (do this):`,
     input.userMessage,
     sel && `(The user selected ${sel.path} lines ${sel.fromLine}-${sel.toLine}.)`,
   ]

@@ -179,6 +179,7 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
     if (!segment?.written) failures.push({ id: order.id, text: `${order.id}: the region was not written` })
     else check(order.checks, order.id, segment.text)
   }
+  failures.push(...duplicates(draft))
   check(plan.checks, null, Object.values(files).join('\n'))
 
   failures.push(...errors.slice(0, 8).map(e => ({ text: compileError(e, draft), id: regionOf(source(e, draft).file, errorLine(e)) })))
@@ -262,6 +263,22 @@ function overflows(compiled, draft) {
     })
     .map(b => ({ id: regionOf(b.file, b.from), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}` }))
     .slice(0, 3)
+}
+
+/** A paragraph this long is in a document once. */
+const LONG_PARAGRAPH = 200
+
+/** Paragraphs that were written a second time, usually in place of another one. */
+function duplicates(draft) {
+  const paragraphs = text => text.split(/\n\s*\n/).map(p => p.trim()).filter(p => p.length >= LONG_PARAGRAPH)
+  const count = (texts, p) => texts.reduce((n, t) => n + t.split(p).length - 1, 0)
+  const now = draft.files.filter(f => f.path.endsWith('.tex')).map(contentOf)
+  const before = draft.files.map(f => f.original)
+  const found = new Map()
+  for (const s of draft.segments.filter(s => s.written)) {
+    for (const p of paragraphs(s.text)) if (count(now, p) > Math.max(1, count(before, p))) found.set(p, s.id)
+  }
+  return [...found].slice(0, 3).map(([p]) => ({ id: null, text: `the same paragraph must not be in the document twice; if it replaced another one, put that back: "${p.slice(0, 120)}..."` }))
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */

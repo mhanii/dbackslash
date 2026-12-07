@@ -416,6 +416,28 @@ describe('planner', function () {
     }
   })
 
+  it('reports a paragraph that was written twice', async function () {
+    const long = 'A long paragraph that the document has once. '.repeat(6).trim()
+    const doc = DOC.replace('Intro text.', long)
+    const { prompts, docs } = await run({ 'main.tex': doc }, [{ orders: [order('w1', 'par:2')] }, region('w1', long), region('w1', 'We use a filter, too.')])
+    expect(prompts[2]).to.include('must not be in the document twice')
+    expect(docs['main.tex'].split(long)).to.have.lengthOf(2)
+    restoreFetch()
+    const same = await run({ 'main.tex': doc.replace('Bye.', long) }, [{ orders: [order('w1', 'par:1')] }, region('w1', long)])
+    expect(same.reply).to.not.include('twice')
+  })
+
+  it('answers with the reply of the planner, and what still fails', async function () {
+    const { reply } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], reply: 'He cambiado la introducción.' }, region('w1', 'Hola.')], { compile: () => ({ errors: [{ message: 'Bad.' }] }) })
+    expect(reply).to.match(/^He cambiado la introducción\./).and.include('Bad.').and.not.include('par:1')
+  })
+
+  it('keeps everything the user said, and only the last replies', function () {
+    const chatHistory = Array.from({ length: 10 }, (_, i) => [{ role: 'user', content: `ask ${i}` }, { role: 'assistant', content: `reply ${i}` }]).flat()
+    const text = describeRequest(/** @type {any} */ ({ userMessage: 'now', chatHistory }), /** @type {any} */ ({}))
+    expect(text).to.include('User: ask 0\n').and.include('Assistant: reply 9').and.not.include('reply 5')
+  })
+
   it('gives every new file an executor of its own', async function () {
     const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
     const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])
@@ -461,7 +483,7 @@ describe('planner', function () {
 
   it('reads a follow-up with the conversation and the selection', function () {
     const text = describeRequest(/** @type {any} */ ({ userMessage: 'yes', chatHistory: [{ role: 'assistant', content: 'Shall I?' }], selection: { docId: 'doc111', fromLine: 1, toLine: 3 } }), /** @type {any} */ (makeCtx()))
-    expect(text).to.equal('Earlier in this conversation (context only; it is already done):\nAssistant: Shall I?\n\nCurrent request (do this):\nyes\n(The user selected main.tex lines 2-4.)')
+    expect(text).to.equal('Earlier in this conversation (these requests are already done, but what the user said about how to work, or never to do, still holds):\nAssistant: Shall I?\n\nCurrent request (do this):\nyes\n(The user selected main.tex lines 2-4.)')
     expect(describeRequest(/** @type {any} */ ({ userMessage: 'hi' }), /** @type {any} */ (makeCtx()))).to.equal('hi')
   })
 })

@@ -26,8 +26,8 @@ import { View } from './view.js'
  *
  * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], how: string[], deps: Dep[], solo: boolean, items: string[]}} Order  items: what it covers of the request
  * @typedef {{read: string, why: string, order?: string, text?: string}} Dep  the order whose new text it needs, or text that does not change
- * @typedef {{orders: Order[], done: Order[], groups: import('./schedule.js').Group[], problem: string, checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[], packages: Record<string, Array<[string, string]>>}} Plan
- *   done: the orders code did, which only a repair writes; groups: the orders as they are written, one LLM call each; problem: the task network in HDDL; packages: the ones missing in a region (diagnose.js)
+ * @typedef {{reply: string, orders: Order[], done: Order[], groups: import('./schedule.js').Group[], problem: string, checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[], packages: Record<string, Array<[string, string]>>}} Plan
+ *   reply: what the user is told; done: the orders code did, which only a repair writes; groups: the orders as they are written, one LLM call each; problem: the task network in HDDL; packages: the ones missing in a region (diagnose.js)
  */
 
 const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
@@ -50,6 +50,7 @@ const PlanSchema = z.object({
   tasks: z.array(z.array(z.string()).min(1)).default([]),
   bibEntries: z.record(z.string(), z.string()).default({}),
   checks: Checks,
+  reply: z.string().default(''),
 })
 
 /** @param {number} features  how many features the planner knows */
@@ -87,7 +88,9 @@ Tasks ("tasks"), done by code:
 
 Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
 
-submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}`
+"reply": what the user reads when it is done: two or three sentences in the language of their message on what changed and where, in their terms (chapter and table titles, never ids like "par:7" or "w1"), with the answer to any question they asked. Say what you could not do or had to assume. Code adds what still fails.
+
+submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": [], "reply": "..."}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
@@ -308,7 +311,7 @@ export function fitPlan(raw, draft, view, found = { tasks: [], orders: [], facts
   /** @type {Array<[number, number]>} */
   const ordering = tasks.flatMap((t, j) => tasks.slice(0, j).flatMap((s, i) => (i < code.length ? (j >= code.length || i === j - 1) : orders[at(t)] && after(orders[at(t)]).includes(s.args[0])) ? [[i, j]] : []))
   const problem = writeProblem(latexDomain(), tasks, ordering, facts)
-  return { plan: { orders: toWrite, done: orders.filter(o => !written.has(o.id)), groups, problem, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries, actions: result.actions, packages: found.packages } }
+  return { plan: { reply: raw.reply.trim(), orders: toWrite, done: orders.filter(o => !written.has(o.id)), groups, problem, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries, actions: result.actions, packages: found.packages } }
 }
 
 /**
