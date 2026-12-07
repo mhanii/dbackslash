@@ -198,6 +198,8 @@ export async function run(runId, input, startedAt, opts = {}) {
           input,
           ctx: runCtx,
           features: opts.features ?? agent.features,
+          toolNames: agent.plannerTools ?? [],
+          recordStep,
           llm: {
             model,
             abortSignal: signal,

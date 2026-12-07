@@ -99,6 +99,15 @@ const BENCH_MULTI_FILE_TOOLS = [
   'compile_and_check',
 ]
 
+// What the htn planner reads the project with. Not get_pdf_page: its image
+// reaches the model as base64 text; pdf_facts says what is on a page.
+const PLANNER_TOOLS = READONLY_ALLOWED_TOOLS.filter(t => t !== 'get_pdf_page')
+
+// No user, skills or manual in the benchmark (see above).
+const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(
+  t => !['ask_question', 'list_skills', 'read_skill', 'search_docs'].includes(t)
+)
+
 export const AGENT_REGISTRY = {
   default: {
     name: 'default',
@@ -227,11 +236,12 @@ export const AGENT_REGISTRY = {
   htn: {
     name: 'htn',
     description:
-      'Planned assistant: one call plans the change, code does what needs no LLM, one call writes the text, and the result is compiled, checked and repaired.',
+      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, one call writes the text, and the result is compiled, checked and repaired.',
     systemPrompt: withAllowedTools(loadPrompt('default'), DEFAULT_ALLOWED_TOOLS),
     allowedTools: DEFAULT_ALLOWED_TOOLS,
     maxSteps: 25,
     features: 50,
+    plannerTools: PLANNER_TOOLS,
   },
 
   'bench-htn': {
@@ -242,6 +252,7 @@ export const AGENT_REGISTRY = {
     temperature: 0,
     maxSteps: 40,
     features: 50,
+    plannerTools: BENCH_PLANNER_TOOLS,
   },
 }
 
