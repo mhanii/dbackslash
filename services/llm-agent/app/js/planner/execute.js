@@ -93,7 +93,7 @@ function onRoot(draft, change) {
   if (draft.root) draft.root.text = change(draft.root.text)
 }
 
-const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
+const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite a "preamble:<file>" region if it is marked.
 
@@ -109,7 +109,7 @@ const showOrder = o => {
   const after = o.deps.filter(d => d.order).map(d => `${d.order}: ${d.why}`)
   return `<order id="${o.id}" path="${o.path}"${o.anchor === 'new' ? ' new file' : ''}>
 Intent: ${o.intent}
-${block('Builds on the new text of', after)}${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${block('How to build them', o.how)}${block("Checks on the region's new text", o.checks.map(c => CHECKS[c.kind].says(c.params)))}</order>`
+${block('What the user asked for here, in full (the intent may not say all of it)', o.items)}${block('Builds on the new text of', after)}${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${block('How to build them', o.how)}${block("Checks on the region's new text", o.checks.map(c => CHECKS[c.kind].says(c.params)))}</order>`
 }
 
 /**

@@ -24,7 +24,7 @@ import { View } from './view.js'
  * decomposes the tasks into actions. A plan that does not fit goes back with
  * the reason.
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], how: string[], deps: Dep[], solo: boolean}} Order
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], how: string[], deps: Dep[], solo: boolean, items: string[]}} Order  items: what it covers of the request
  * @typedef {{read: string, why: string, order?: string, text?: string}} Dep  the order whose new text it needs, or text that does not change
  * @typedef {{orders: Order[], done: Order[], groups: import('./schedule.js').Group[], problem: string, checks: import('./checks.js').Check[], bibEntries: Record<string, string>, actions: import('./htn.js').Call[], packages: Record<string, Array<[string, string]>>}} Plan
  *   done: the orders code did, which only a repair writes; groups: the orders as they are written, one LLM call each; problem: the task network in HDDL; packages: the ones missing in a region (diagnose.js)
@@ -33,6 +33,8 @@ import { View } from './view.js'
 const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
 
 const PlanSchema = z.object({
+  // first, so that it is written before the orders
+  items: z.array(z.object({ item: z.string(), by: z.array(z.string()).default([]) })).default([]),
   orders: z.array(
     z.object({
       id: z.string(),
@@ -55,23 +57,25 @@ export const planSystem = features => `You are the planner of a LaTeX editing sy
 
 How you work:
 - Read what the request is about before you plan. read_file returns the text and the ids of the paragraphs and environments in it. You can only order regions whose text you have read completely; empty regions and new files need no reading. Read only what you need, and when you know several places, read them in one step.
-- Then call submit_plan. Only an accepted plan changes the project.
+- Then split the request into its items, decide which order or task covers each one, and call submit_plan. Only an accepted plan changes the project.
 - When the request needs no change (a question, thanks), answer the user in plain text instead, and never say that you changed something.
+
+Items ("items"), everything the request asks for: [{"item": "footnotes in both tables", "by": ["w1", "w2"]}]. One per thing that can be done or forgotten, in the user's words and complete: keep "each", "both", "all", numbers, and what something must refer to. "by" has the ids of the orders that cover it, or the name of a task ("add-part"), "bibEntries" or "checks". The executor of an order gets its items word for word, so the intent need not repeat them, and may not narrow them.
 
 Orders ("orders"), one per region whose text must be written:
 - "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet. "after:<id>" ("after:sec:2", "after:par:4", "after:body" for the end of the document) is the empty place right after that region: use it to add something new between what is there; the executor then writes only the new text.
-- Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings.
-- "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The executor writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which request items go where.
+- Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings. What holds for the whole document (the style of headings, captions or page headers) is set once, there, so that the text uses the normal commands.
+- "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The executor writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which items go where. Do not decide in one order what another one will write: that is a dep.
 - "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that exists, name no feature for an effect the user did not ask for.
 - "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols}, env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
-- "deps": what the executor must have read to write this region and does not see: [{"read": "main.tex sec:2", "why": "the results it summarises"}], a region (file and anchor), or the id of another order whose NEW text it needs; then it is written after that one. Only what it really needs: every dep on an order makes the user wait. What \\ref in the region points to is added by code. Orders cannot need each other: put what they share (a label, a name, a number) in both intents instead, also the key of a label one of them creates and another refers to.
-- "solo": true for a long piece of text, such as a chapter or several pages, which then gets an executor of its own.
+- "deps": what the executor must have read to write this region and does not see: [{"read": "main.tex sec:2", "why": "the results it summarises"}], a region (file and anchor), or the id of another order whose NEW text it needs; then it is written after that one. Ask this for every order: does its text discuss, summarise, compare, count or name something that another order writes? Then that order is a dep (a discussion of a table needs the order with the table; an abstract or conclusion needs the sections it sums up). An order that needs nothing has no deps and is written at once. What \\ref in the region points to is added by code. A label needs no dep: put its key in the intent of both the order that creates it and the one that refers to it. Orders cannot need each other.
+- "solo": true for a long piece of text, such as a chapter or several pages, which then gets an executor of its own. A new .tex file always does.
 
 Features:
 ${describeFeatures(features)}
 
 Tasks ("tasks"), done by code:
-- ["add-part", "w1", "main.tex", "after:sec:3"]: the new file that order w1 writes becomes part of the document: code loads it in main.tex, at that place. Do not order that place yourself.
+- ["add-part", "w1", "main.tex", "after:sec:3"]: the new file that order w1 writes becomes part of the document: code loads it in main.tex, at that place. Do not order that place yourself. Several parts at the same place are loaded in the order of the tasks.
 - ["fix-errors"]: for a project that does not compile. Code compiles it, finds the region of every error, loads a missing package itself and orders the rest. You need not compile, read or order anything for it.
 - ["fit", "main.tex", "sec:3"]: for tables, images or slides that stick out or do not fit; use it instead of an order for them. Code measures what is too big in that region ("body" for everything), scales an image itself and orders the rest. You need not read or order anything for it.
 - ["use-package", "name", "options"]: load a package no feature brings (options may be left out). Common packages the new text needs are also loaded automatically.
@@ -83,7 +87,7 @@ Tasks ("tasks"), done by code:
 
 Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
 
-submit_plan takes {"orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}`
+submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
@@ -203,10 +207,16 @@ async function repairToolCall({ toolCall }) {
  * @returns {{plan: Plan, error?: undefined} | {plan?: undefined, error: string}}
  */
 export function fitPlan(raw, draft, view, found = { tasks: [], orders: [], facts: {}, packages: {} }) {
+  const covers = new Set([...raw.orders.map(o => o.id), ...raw.tasks.map(t => t[0]), ...(found.tasks.length ? ['fix-errors', 'fit'] : []), 'bibEntries', 'checks'])
+  if (raw.orders.length && !raw.items.length) return { error: '"items" is empty: list everything the request asks for, and the order or task that covers it' }
+  const open = raw.items.filter(i => !i.by.some(b => covers.has(b)))
+  if (open.length) return { error: `nothing covers these items: ${open.map(i => `"${i.item}"`).join(', ')}. Add them to an order ("by" has ids of orders, or names of tasks)` }
   const placed = [...raw.orders, ...found.orders].map(o => {
     const file = draft.file(o.path)
     const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
-    return { order: { ...o, how: [] }, file, isNew: !file && ['new', 'file'].includes(o.anchor), at, from: at?.from ?? -1, to: at?.to ?? -1 }
+    const isNew = !file && ['new', 'file'].includes(o.anchor)
+    const items = raw.items.filter(i => i.by.includes(o.id)).map(i => i.item)
+    return { order: { ...o, how: [], items, solo: o.solo || (isNew && /\.tex$/i.test(o.path)) }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
   if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
@@ -243,6 +253,7 @@ export function fitPlan(raw, draft, view, found = { tasks: [], orders: [], facts
       outer.order.checks.push(...p.order.checks)
       outer.order.deps.push(...p.order.deps)
       outer.order.solo ||= p.order.solo
+      outer.order.items = [...new Set([...outer.order.items, ...p.order.items])]
       homes.set(p.order.id, outer.order.id)
     } else regions.push(p)
   }

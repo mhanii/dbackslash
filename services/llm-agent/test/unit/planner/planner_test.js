@@ -63,7 +63,7 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
         prompts.push(prompt ?? messages.slice(1).flatMap(m => (typeof m.content === 'string' ? m.content : m.content.map(c => c.output?.value ?? ''))).join('\n'))
         if (prompts.length === 2) meanwhile(docs)
         const r = replies[prompts.length - 1] ?? replies.at(-1)
-        return typeof r === 'string' ? { text: r, usage } : await callTools(tools, r.calls ?? [['submit_plan', r]])
+        return typeof r === 'string' ? { text: r, usage } : await callTools(tools, r.calls ?? [['submit_plan', { items: (r.orders ?? []).map(o => ({ item: `item of ${o.id}`, by: [o.id] })), ...r }]])
       },
     },
     record: async name => void steps.push(name),
@@ -375,6 +375,26 @@ describe('planner', function () {
     // w2 started before w1 was there, w3 after it
     expect(prompts[2]).to.include('Intro text.').and.include('someone else is changing the following text: write w1')
     expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')
+  })
+
+  it('wants every item of the request covered, and gives the executor its items', async function () {
+    const orders = [order('w1', 'par:1')]
+    const { prompts } = await run({ 'main.tex': DOC }, [
+      { orders, items: [] },
+      { orders, items: [{ item: 'a', by: ['w1'] }, { item: 'footnotes in both tables', by: ['w7'] }] },
+      { orders, items: [{ item: 'footnotes in both tables', by: ['w1'] }, { item: 'tikz', by: ['use-package'] }], tasks: [['use-package', 'tikz']] },
+      region('w1', 'Hi.'),
+    ])
+    expect(prompts[1]).to.include('"items" is empty')
+    expect(prompts[2]).to.include('nothing covers these items: "footnotes in both tables"')
+    expect(prompts[3]).to.match(/in full.*\n- footnotes in both tables\n/).and.not.include('- tikz')
+  })
+
+  it('gives every new file an executor of its own', async function () {
+    const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
+    const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])
+    expect(steps.filter(s => s === 'write')).to.have.lengthOf(2)
+    expect(docs['main.tex']).to.include('\\input{a}\n\n\\input{b}\n\n\\section{Methods}')
   })
 
   it('rejects orders that need each other, and deps that do not exist', async function () {
