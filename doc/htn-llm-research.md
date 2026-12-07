@@ -244,6 +244,36 @@ Scoped edits, 4 scenarios × 3, deepseek-v4-flash: 12/12 clean, all checks, 16.4
 
 TeXpert Hard, the first 10 tasks, one run each: 9.2, against 9.4 without these tasks and 9.3 before the planner had tools. Ten tasks cannot separate differences of that size. They are new documents, so they do not use the new tasks; `e2e-scoped-edits.mjs` has scenarios that do.
 
+**Writers at the same time, and the HTN as the controller (2026-12-07).** One call that writes every region does not scale, and the HTN was decomposed once, before the writing: its effects were assumed. A simulated student (21 requests, a thesis of 67 pages) showed what that misses: two paragraphs that had to stay were swapped and a third was overwritten, and every check passed.
+
+The loop (`execute.js`):
+1. The network is decomposed into actions, on the facts as they are.
+2. Code does its actions. Each writer writes its regions as soon as the text it needs is there. An order's `deps` are the ordering constraints of the network.
+3. One compile, for all writers. Then every effect is tested on the project and the PDF.
+4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, scale an image) come before a writer. At most two fixes; the best draft is kept.
+5. What no method solves, or belongs to no region (a page count, an error elsewhere), goes to the planner. It may make three plans, and answers the user last, from the result.
+
+| fact of a region | true when |
+|---|---|
+| `changed` | it is not as it was, spaces aside |
+| `kept` | the text the order names in `keep` is in it word for word, and no long paragraph was copied over another one |
+| `deleted` | the text the order names in `delete` is nowhere: not moved either |
+| `meets-checks` | the checks of the order hold, and its references exist |
+| `compiles`, `fits` | the log has no error in it, and nothing too big for the page |
+
+Effects of code actions are tested too (a package that a rewritten preamble lost is loaded again). Facts are only what code can test: whether prose is good stays with the planner.
+
+Writers (`writer.js`) are agents with `list_files`, `read_file`, `grep`, `get_outline` and, after the first compile, `pdf_facts` on that shared compile.
+- They see their regions whole, 3,000 characters on each side, the preamble, and what the region needs or refers to. The rest they look up.
+- They change only their own regions. A region that comes back goes to the same writer, in the same conversation.
+- Reading a region that someone else is writing waits for it. In a circle of reads, the writer whose region comes first goes on with the old text, marked as such (`turns.js`).
+
+The network of every plan is also written as an HDDL problem (`writeProblem`), to check it with another planner; that has not been done yet.
+
+**Measured so far:**
+- Parallel writers without this loop (commit `4bec84b592`), TeXpert Hard: the LLM account ran out of balance during the run. The 20 tasks that were judged average 9.45, against 9.55 for the planner before it on the same 20. It is not a full score.
+- The loop itself has unit tests only. `e2e-scoped-edits.mjs` comes first when there is balance again; the reference is 12 scenarios, 19.4k input tokens, $0.006 and 22 s on average.
+
 ## 7. Removed modes
 
 All of them run at commit `5941581340`.
