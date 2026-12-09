@@ -166,7 +166,7 @@ export const FEATURES = [
     kind: 'caption-format',
     use: ['caption'],
     how: String.raw`caption format with \captionsetup{labelfont=bf, textfont=it} (font values: bf, it, sf, sc, small, ...; never itshape or italic)`,
-    slots: { labelBold: 'true', textItalic: 'true', position: '"above" or "below"' },
+    slots: { labelBold: 'true', textBold: 'true', textItalic: 'true', position: '"above" or "below"' },
   },
   {
     kind: 'bibliography',
