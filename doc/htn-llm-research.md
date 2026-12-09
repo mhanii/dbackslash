@@ -261,6 +261,7 @@ The loop (`execute.js`):
 | `kept` | the text the order names in `keep` is in it word for word, and no long paragraph was copied over another one |
 | `deleted` | the text the order names in `delete` is nowhere: not moved either |
 | `meets-checks` | the checks of the order hold, and its references exist |
+| `current` | no order whose new text it builds on (`deps`) is rewritten for what that text says (`changed`, `kept`, `deleted`, `meets-checks`); a fix for an error or a width leaves it as it is |
 | `compiles`, `fits` | the log has no error in it, and nothing too big for the page |
 
 Effects of code actions are tested too (a package that a rewritten preamble lost is loaded again). Facts are only what code can test: whether prose is good stays with the planner.
@@ -269,10 +270,36 @@ Writers (`writer.js`) are agents with `list_files`, `read_file`, `grep`, `get_ou
 - They see their regions whole, 3,000 characters on each side, the preamble, and what the region needs or refers to. The rest they look up.
 - They change only their own regions. A region that comes back goes to the same writer, in the same conversation.
 - Reading a region that someone else is writing waits for it. In a circle of reads, the writer whose region comes first goes on with the old text, marked as such (`turns.js`).
+- A writer's next turn has its earlier answers, not the reasoning that led to them. Sending the reasoning again took one writer's second turn from 3k to 57k input tokens.
+- The user's words come first. In one task the plan turned "a caption in bold" into a bold label with upright text, and the writer followed it. The planner may add nothing and narrow no item, and a writer follows the request where the intent says less.
 
-The network of every plan is also written as an HDDL problem (`writeProblem`), to check it with another planner; that has not been done yet.
+**The HDDL checked with another planner (2026-12-09).** The network of every plan is also written as an HDDL problem (`writeProblem`). The problems of the 12 edit scenarios (the recorded plans of a live run, on fresh projects) were solved with pandaPI (parser, grounder and engine, built from GitHub in a Docker image of Ubuntu 24.04). The parser and grounder accept `latex.hddl` and all 12 problems. All 12 plans have the same actions, in the same order, as `htn.js`. In a fix round in which w1 fails a check and w3 builds on it, both write w1 and w3 and leave w2 alone. Without a fix, pandaPI may put independent writes in another order than `htn.js`, which is total-order: both are allowed by the network.
 
-**Measured so far:**
+```dockerfile
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y g++ make cmake bison flex git ca-certificates zlib1g-dev gengetopt python3 unzip wget patch
+WORKDIR /panda
+RUN git clone --depth 1 https://github.com/panda-planner-dev/pandaPIparser.git && make -C pandaPIparser -j8 && cp pandaPIparser/pandaPIparser /usr/local/bin/
+RUN git clone --depth 1 --recursive https://github.com/panda-planner-dev/pandaPIgrounder.git && cd pandaPIgrounder/cpddl && make boruvka opts bliss lpsolve && make -j8 && cd ../src && make -j8 && cp ../pandaPIgrounder /usr/local/bin/
+RUN git clone --depth 1 https://github.com/panda-planner-dev/pandaPIengine.git && mkdir pandaPIengine/build && cd pandaPIengine/build && cmake ../src && make -j8 && cp pandaPIengine /usr/local/bin/
+```
+
+Per problem: `pandaPIparser latex.hddl problem.hddl p.htn && pandaPIgrounder -q p.htn p.sas && pandaPIengine p.sas`.
+
+**TeXpert Hard on the loop (2026-12-07 and 2026-12-09)**, n=40, deepseek-v4-flash, t=0, one run each:
+
+| run | mean | compiled | input tokens per task | output | time | agent cost, 40 tasks |
+|---|---|---|---|---|---|---|
+| planner before the loop | 9.325 | 40 | 5.7k | 25.8k | 102 s | |
+| the loop, 2026-12-07 | 9.225 | 40 | 89.5k | 30.5k | 140 s | $1.59 |
+| the loop, earlier reasoning not sent again, the user's words first, `current` | 9.25 | 40 | 56.1k | 24.5k | 129 s | $1.17 (38 tasks) |
+
+- In the last run, two tasks stopped at an API error ("Failed to process successful response"), in the planner's second call and in a writer's first turn, which the change does not touch. Run again, they scored 9 and 8; the mean counts these runs.
+- On the 38 others: 9.18 before, 9.29 after (paired difference +0.1, standard error 0.2). 14 tasks needed a fix, against 20.
+- 7981DE93 went from 6 to 10 and A6F96BAB from 7 to 9 (the caption in bold). Single runs, so these are examples, not proof.
+- One verdict of 2026-12-07 had no score, and the parser read "2" from "2x1 grid". It now asks the judge again; that document scored 10.
+
+**Measured before:**
 - Parallel writers without this loop (commit `4bec84b592`), TeXpert Hard: the LLM account ran out of balance during the run. The 20 tasks that were judged average 9.45, against 9.55 for the planner before it on the same 20. It is not a full score.
 - The loop itself has unit tests only. `e2e-scoped-edits.mjs` comes first when there is balance again; the reference is 12 scenarios, 19.4k input tokens, $0.006 and 22 s on average.
 
