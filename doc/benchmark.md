@@ -176,24 +176,19 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 
 ### The LLM cache (`LLM_CACHE=1`)
 
-`providers/cache.js` stores each successful answer under a hash of the exact request (model, messages, tools, temperature, options). A rerun pays only from the first call whose request differs: change the writers, and the planner's calls before them still come from the cache. The n-th identical request of a run gets the n-th stored answer, so a retry is not answered with the answer it retries. The CLI and `e2e-scoped-edits.mjs` print how many answers came from the cache.
+The same input gets the same output. `providers/cache.js` keys each answer on the model and the whole prompt (system prompt, messages, tool results, earlier answers), whatever code sent it, and answers that prompt from the `llm_cache` collection when it was sent before; only a new prompt is paid, and stored. Change the writers, and the planner's calls before them still come from the cache. The n-th identical prompt of a run gets the n-th stored answer, so a retry is not answered with the answer it retries. The CLI and `e2e-scoped-edits.mjs` print how many answers came from the cache.
 
+- Tool definitions and settings such as the temperature are not part of the key: old runs did not record them.
 - Token counts and costs in the results are those of the original calls, so runs stay comparable; they are not what was paid.
 - A cached rerun repeats the old answers: it measures a change of code, not the noise between runs. For that, run without the cache.
-- To pay for everything again, drop the collection: `db.llm_cache.drop()`.
 
-Measured on 2026-12-09: a TeXpert Hard task took 220 s and 11 paid calls, its rerun 8 s and none.
-
-**Filling the cache from runs recorded before** (`--seed-cache`, `benchmark/seedCache.js`): the run is made again, on the code as it is, and every LLM call is answered with the recorded answer to exactly the same request (messages, tool results and reasoning, from the steps in `agent_runs`; the judge from the jsonl). Nothing is paid: a request that was not recorded fails and is not stored, and the replay of that task stops there. Only runs of the same code help, since a changed prompt is a new request. Give the run's own options, and a key that does not work, so that nothing can be paid even by mistake:
+**Every recorded call is in it** (`scripts/fill-llm-cache.mjs`; it sends nothing to a provider, and rebuilds the collection): every step of `agent_runs` with its messages and answer, from the first run on, and the judge's verdicts in `benchmark/runs/*.jsonl`. The judge's requests were not recorded, so they are made again with the judge as it was on the day of each run, from its versions in git (the script says how to export them). Not in it: the answers of the `direct-llm` pipeline, whose rows keep only the files taken from the answer.
 
 ```shell
-docker compose exec -e LLM_CACHE=1 -e DEEPSEEK_API_KEY=invalid -e PORTKEY_API_KEY=invalid llm-agent \
-  node app/js/benchmark/cli.mjs run --pipeline agent --agent bench-htn --features 50 --dataset texpert --difficulty Hard \
-  --temperature 0 --judge-model @deepseek/deepseek-v4-flash --output /tmp/seed.jsonl \
-  --seed-cache app/js/benchmark/runs/hard-htn-current.jsonl,app/js/benchmark/runs/hard-htn-current-retry.jsonl
+docker compose exec llm-agent node app/js/scripts/fill-llm-cache.mjs --judges /tmp/judges
 ```
 
-For a task that was run twice, the last row counts. On `hard-htn-current` (2026-12-09), 37 of 40 tasks were filled completely; in the other three a writer saw the project at another moment than in the recording (`doc/open-problems.md`).
+On 2026-12-09: 21,075 answers from 4,465 runs and 2,826 verdicts (22,711 different prompts). A TeXpert Hard task took 220 s and 11 paid calls, its cached rerun 4 s and none. Run the script again after runs made without the cache.
 
 ## Out of Scope (Deliberate)
 

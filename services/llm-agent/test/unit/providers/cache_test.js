@@ -2,7 +2,7 @@
 import { expect } from 'chai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { generateText, wrapLanguageModel } from 'ai'
-import { cached, cacheMiddleware, cacheStore } from '../../../app/js/providers/cache.js'
+import { cached, cacheHash, cacheMiddleware, cacheStore, completionInput } from '../../../app/js/providers/cache.js'
 
 /** A collection in memory. */
 function memory() {
@@ -14,6 +14,9 @@ function memory() {
   }
 }
 
+/** @param {string} text @returns {import('../../../app/js/providers/cache.js').CacheInput} */
+const input = text => ({ kind: 'model', model: 'deepseek-v4-flash', prompt: [{ role: 'user', content: text }] })
+
 describe('providers/cache', function () {
   let store
   beforeEach(function () {
@@ -21,30 +24,27 @@ describe('providers/cache', function () {
     cacheStore.collection = () => /** @type {any} */ (store)
   })
 
-  it('answers a request made before without calling, and the n-th repeat with the n-th answer', async function () {
+  it('answers a prompt sent before without calling, and the n-th repeat with the n-th answer', async function () {
     let calls = 0
-    const ask = () => cached({ q: 'same' }, async () => `answer ${++calls}`)
+    const ask = () => cached(input('same'), async () => `answer ${++calls}`)
     expect([await ask(), await ask()]).to.deep.equal(['answer 1', 'answer 2'])
     // a new run: the counts start again
     const fresh = await import(`../../../app/js/providers/cache.js?run=${Date.now()}`)
     fresh.cacheStore.collection = () => store
-    expect([await fresh.cached({ q: 'same' }, async () => 'new'), await fresh.cached({ q: 'same' }, async () => 'new')]).to.deep.equal(['answer 1', 'answer 2'])
-    expect(await fresh.cached({ q: 'other' }, async () => 'new')).to.equal('new')
+    expect([await fresh.cached(input('same'), async () => 'new'), await fresh.cached(input('same'), async () => 'new')]).to.deep.equal(['answer 1', 'answer 2'])
+    expect(await fresh.cached(input('other'), async () => 'new')).to.equal('new')
   })
 
-  it('answers a miss with answerMiss instead of the provider, when it is set', async function () {
-    cacheStore.answerMiss = async () => 'recorded'
-    try {
-      expect(await cached({ q: 'seeded' }, async () => 'paid')).to.equal('recorded')
-    } finally {
-      cacheStore.answerMiss = null
-    }
-    expect(await cached({ q: 'seeded' }, async () => 'paid')).to.equal('paid')
-    expect([...store.docs.values()].map(d => d.answer)).to.include('recorded')
+  it('takes a prompt as the model reads it: the model with or without its provider, a string as a text part, no metadata', function () {
+    const a = cacheHash({ kind: 'model', model: '@deepseek/deepseek-v4-flash', prompt: [{ role: 'user', content: 'hi' }] })
+    const b = cacheHash({ kind: 'model', model: 'deepseek-v4-flash', prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi', providerOptions: { x: 1 } }] }] })
+    expect(a).to.equal(b)
+    expect(cacheHash({ ...input('hi'), kind: 'complete' })).to.not.equal(cacheHash(input('hi')))
+    expect(cacheHash(completionInput({ system: 'S', messages: [{ role: 'user', content: 'hi' }], model: 'm' }))).to.equal(cacheHash({ kind: 'complete', model: 'm', prompt: [{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }] }))
   })
 
   it('stores nothing when the call fails', async function () {
-    await expect(cached({ q: 'fails' }, async () => { throw new Error('no') })).to.be.rejectedWith('no')
+    await expect(cached(input('fails'), async () => { throw new Error('no') })).to.be.rejectedWith('no')
     expect(store.docs.size).to.equal(0)
   })
 
