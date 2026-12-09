@@ -184,6 +184,17 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 
 Measured on 2026-12-09: a TeXpert Hard task took 220 s and 11 paid calls, its rerun 8 s and none.
 
+**Filling the cache from runs recorded before** (`--seed-cache`, `benchmark/seedCache.js`): the run is made again, on the code as it is, and every LLM call is answered with the recorded answer to exactly the same request (messages, tool results and reasoning, from the steps in `agent_runs`; the judge from the jsonl). Nothing is paid: a request that was not recorded fails and is not stored, and the replay of that task stops there. Only runs of the same code help, since a changed prompt is a new request. Give the run's own options, and a key that does not work, so that nothing can be paid even by mistake:
+
+```shell
+docker compose exec -e LLM_CACHE=1 -e DEEPSEEK_API_KEY=invalid -e PORTKEY_API_KEY=invalid llm-agent \
+  node app/js/benchmark/cli.mjs run --pipeline agent --agent bench-htn --features 50 --dataset texpert --difficulty Hard \
+  --temperature 0 --judge-model @deepseek/deepseek-v4-flash --output /tmp/seed.jsonl \
+  --seed-cache app/js/benchmark/runs/hard-htn-current.jsonl,app/js/benchmark/runs/hard-htn-current-retry.jsonl
+```
+
+For a task that was run twice, the last row counts. On `hard-htn-current` (2026-12-09), 37 of 40 tasks were filled completely; in the other three a writer saw the project at another moment than in the recording (`doc/open-problems.md`).
+
 ## Out of Scope (Deliberate)
 
 - ReAct / Self-Refine / Reflexion / HITL pipelines (OP2/OP3)

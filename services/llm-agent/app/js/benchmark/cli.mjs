@@ -21,6 +21,7 @@ import Settings from '@overleaf/settings'
 
 import { providerFromEnv } from '../providers/index.js'
 import { cacheStats, isCacheOn } from '../providers/cache.js'
+import { seedCacheFrom } from './seedCache.js'
 import { datasetFromName, listDatasets } from './datasets/index.js'
 import { pipelineFromName, listPipelines } from './pipelines/index.js'
 import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
@@ -29,7 +30,7 @@ import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
 import { summarise } from './runner/ResultWriter.js'
 
 const argv = minimist(process.argv.slice(2), {
-  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
+  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id', 'seed-cache'],
   boolean: ['no-judge'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
@@ -84,6 +85,16 @@ async function cmdRun() {
     ? null
     : new JudgeEvaluator({ provider, model: judgeModel, maxTokens: judgeMaxTokens })
 
+  /** @type {Awaited<ReturnType<typeof seedCacheFrom>> | null} */
+  let seeded = null
+  if (argv['seed-cache']) {
+    // no call is paid: every one is answered from the recorded runs, or fails
+    if (!isCacheOn()) throw new Error('--seed-cache needs LLM_CACHE=1')
+    const rows = String(argv['seed-cache']).split(',').flatMap(f => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)))
+    seeded = await seedCacheFrom(rows, { model: judgeModel, maxTokens: judgeMaxTokens })
+    process.stderr.write(`seeding the llm cache from ${rows.length} rows: ${seeded.recorded.llm} llm answers, ${seeded.recorded.judge} verdicts\n`)
+  }
+
   const filter = {}
   if (argv.difficulty) filter.difficulty = argv.difficulty
   if (argv.limit != null) filter.limit = Number(argv.limit)
@@ -120,7 +131,8 @@ async function cmdRun() {
   process.stderr.write(`\nDone in ${elapsed}s\n`)
   process.stderr.write(`  rows:    ${outputPath}\n`)
   process.stderr.write(`  summary: ${summaryPath}\n`)
-  if (isCacheOn()) process.stderr.write(`  llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid\n`)
+  if (seeded) process.stderr.write(`  llm cache: ${cacheStats.hits} were there already, ${seeded.stored} stored from the recording, ${seeded.missing} not recorded (nothing paid)\n`)
+  else if (isCacheOn()) process.stderr.write(`  llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid\n`)
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 

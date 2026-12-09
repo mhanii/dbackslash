@@ -32,6 +32,17 @@ describe('providers/cache', function () {
     expect(await fresh.cached({ q: 'other' }, async () => 'new')).to.equal('new')
   })
 
+  it('answers a miss with answerMiss instead of the provider, when it is set', async function () {
+    cacheStore.answerMiss = async () => 'recorded'
+    try {
+      expect(await cached({ q: 'seeded' }, async () => 'paid')).to.equal('recorded')
+    } finally {
+      cacheStore.answerMiss = null
+    }
+    expect(await cached({ q: 'seeded' }, async () => 'paid')).to.equal('paid')
+    expect([...store.docs.values()].map(d => d.answer)).to.include('recorded')
+  })
+
   it('stores nothing when the call fails', async function () {
     await expect(cached({ q: 'fails' }, async () => { throw new Error('no') })).to.be.rejectedWith('no')
     expect(store.docs.size).to.equal(0)

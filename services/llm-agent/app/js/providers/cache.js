@@ -16,8 +16,12 @@ import { mongoClient } from '../mongodb.js'
  * one was not found.
  */
 
-/** Where the answers are; tests replace it. */
-export const cacheStore = { collection: () => mongoClient.db().collection('llm_cache') }
+/**
+ * Where the answers are; tests replace it. answerMiss, when set, answers what
+ * is not in the cache instead of the provider (benchmark/seedCache.js).
+ * @type {{collection: () => any, answerMiss: ((request: unknown) => Promise<any>) | null}}
+ */
+export const cacheStore = { collection: () => mongoClient.db().collection('llm_cache'), answerMiss: null }
 
 /** How often this process has made each request. @type {Map<string, number>} */
 const seen = new Map()
@@ -43,7 +47,7 @@ export async function cached(request, call) {
     return /** @type {T} */ (hit.answer)
   }
   cacheStats.misses++
-  const answer = await call()
+  const answer = cacheStore.answerMiss ? await cacheStore.answerMiss(request) : await call()
   await cacheStore.collection().updateOne({ _id: /** @type {any} */ (key) }, { $set: { answer, request, createdAt: new Date() } }, { upsert: true })
   return answer
 }
