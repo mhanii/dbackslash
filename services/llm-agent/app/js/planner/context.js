@@ -17,6 +17,26 @@ const MAX_NAMES = 300
 /** The orders that someone else is writing. @param {import('./plan.js').Plan} plan @param {(id: string|null) => boolean} own */
 export const othersIn = (plan, own) => plan.orders.filter(o => !own(o.id) && plan.groups.some(g => g.ids.includes(o.id)))
 
+/**
+ * A file of the project with its size, so that reads can take what they need:
+ * "main.tex (120 lines, 5400 characters)".
+ * @param {import('./draft.js').Draft} draft
+ * @param {{path: string}} f  a file of the project's context, or of the draft
+ */
+export function describeFile(draft, f) {
+  const file = draft.file(f.path)
+  if (!file) return 'binary' in f ? `${f.path} (binary)` : f.path
+  const text = contentOf(file)
+  return `${f.path} (${text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0} lines, ${text.length} characters)`
+}
+
+/** Every file of the project, as it is now. @param {import('./draft.js').Draft} draft */
+export function fileList(draft) {
+  const known = draft.ctx.context?.files ?? []
+  const files = [...known, ...draft.files.filter(d => !known.some(k => k.path === d.path))]
+  return `Files of the project, as they are now:\n${files.map(f => `- ${describeFile(draft, f)}`).join('\n')}`
+}
+
 /** A region as a writer sees it. @param {import('./draft.js').Segment} s */
 export const showRegion = s => `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
 

@@ -100,8 +100,9 @@ const BENCH_MULTI_FILE_TOOLS = [
 ]
 
 // What the htn planner reads the project with. Not get_pdf_page: its image
-// reaches the model as base64 text; pdf_facts says what is on a page.
-const PLANNER_TOOLS = READONLY_ALLOWED_TOOLS.filter(t => t !== 'get_pdf_page')
+// reaches the model as base64 text; pdf_facts says what is on a page. Not
+// list_files: its map lists every file with its size.
+const PLANNER_TOOLS = READONLY_ALLOWED_TOOLS.filter(t => !['get_pdf_page', 'list_files'].includes(t))
 
 // No user, skills or manual in the benchmark (see above).
 const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(

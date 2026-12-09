@@ -5,7 +5,7 @@ import { LlmProvider } from './LlmProvider.js'
 import { PortkeyProvider } from './PortkeyProvider.js'
 import { DeepSeekProvider } from './DeepSeekProvider.js'
 import { isDeepSeek } from './vercelPortkey.js'
-import { cached, completionInput, isCacheOn } from './cache.js'
+import { cached, completionInput, isCacheUsed } from './cache.js'
 
 export { LlmProvider, PortkeyProvider, DeepSeekProvider }
 
@@ -47,6 +47,6 @@ class RoutedProvider extends LlmProvider {
   async complete(request) {
     const provider = this.direct && isDeepSeek(request.model) ? this.direct : this.gateway
     if (!provider) throw new Error(`no provider for model ${request.model}: set PORTKEY_API_KEY for models other than DeepSeek`)
-    return isCacheOn() ? cached(completionInput(request), () => provider.complete(request)) : provider.complete(request)
+    return isCacheUsed() ? cached(completionInput(request), () => provider.complete(request)) : provider.complete(request)
   }
 }

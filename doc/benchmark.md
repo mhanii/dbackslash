@@ -172,23 +172,24 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 | `LLM_JUDGE_MODEL` | no | Default judge model if `--judge-model` is omitted (falls back to `LLM_MODEL`) |
 | `CLSI_HOST` | no | Default `clsi` (Docker internal) or `127.0.0.1` (host) |
 | `CLSI_PORT` | no | Default `3013` |
-| `LLM_CACHE` | no | `1`: every LLM call (planner, writers, agents, judge) is answered from the `llm_cache` Mongo collection when the same request was made before; see below |
+| `LLM_CACHE` | no | `1`: every LLM call (planner, writers, agents, judge) is answered from the `llm_cache` Mongo collection when the same prompt was sent before; see below |
+| `LLM_CACHE_STORE` | no | `0`: do not store LLM answers in `llm_cache` (they are stored by default, in every run) |
 
 ### The LLM cache (`LLM_CACHE=1`)
 
-The same input gets the same output. `providers/cache.js` keys each answer on the model and the whole prompt (system prompt, messages, tool results, earlier answers), whatever code sent it, and answers that prompt from the `llm_cache` collection when it was sent before; only a new prompt is paid, and stored. Change the writers, and the planner's calls before them still come from the cache. The n-th identical prompt of a run gets the n-th stored answer, so a retry is not answered with the answer it retries. The CLI and `e2e-scoped-edits.mjs` print how many answers came from the cache.
+The same input gets the same output. `providers/cache.js` stores every answer, in every run, under the model and the whole prompt (system prompt, messages, tool results, earlier answers), whatever code sent it. With `LLM_CACHE=1` a prompt sent before is answered from the `llm_cache` collection, and only a new one is paid; without it every call is paid, and its answer is stored after the others for that prompt. Change the writers, and the planner's calls before them still come from the cache. The n-th identical prompt of a run gets the n-th stored answer, so a retry is not answered with the answer it retries. The CLI and `e2e-scoped-edits.mjs` print how many answers came from the cache.
 
 - Tool definitions and settings such as the temperature are not part of the key: old runs did not record them.
 - Token counts and costs in the results are those of the original calls, so runs stay comparable; they are not what was paid.
 - A cached rerun repeats the old answers: it measures a change of code, not the noise between runs. For that, run without the cache.
 
-**Every recorded call is in it** (`scripts/fill-llm-cache.mjs`; it sends nothing to a provider, and rebuilds the collection): every step of `agent_runs` with its messages and answer, from the first run on, and the judge's verdicts in `benchmark/runs/*.jsonl`. The judge's requests were not recorded, so they are made again with the judge as it was on the day of each run, from its versions in git (the script says how to export them). Not in it: the answers of the `direct-llm` pipeline, whose rows keep only the files taken from the answer.
+**Every call recorded before the cache is in it too** (`scripts/fill-llm-cache.mjs`; it sends nothing to a provider, only adds what is not there, and may run at any time): every step of `agent_runs` with its messages and answer, from the first run on, and the judge's verdicts in `benchmark/runs/*.jsonl`. The judge's requests were not recorded, so they are made again with the judge as it was on the day of each run, from its versions in git (the script says how to export them). Not in it: the answers of the `direct-llm` pipeline, whose rows keep only the files taken from the answer.
 
 ```shell
 docker compose exec llm-agent node app/js/scripts/fill-llm-cache.mjs --judges /tmp/judges
 ```
 
-On 2026-12-09: 21,075 answers from 4,465 runs and 2,826 verdicts (22,711 different prompts). A TeXpert Hard task took 220 s and 11 paid calls, its cached rerun 4 s and none. Run the script again after runs made without the cache.
+On 2026-12-09: 21,075 answers from 4,465 runs and 2,826 verdicts (22,711 different prompts). A TeXpert Hard task took 220 s and 11 paid calls, its cached rerun 4 s and none.
 
 ## Out of Scope (Deliberate)
 

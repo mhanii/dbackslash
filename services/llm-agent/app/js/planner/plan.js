@@ -54,7 +54,7 @@ const PlanSchema = z.object({
 })
 
 /** @param {number} features  how many features the planner knows */
-export const planSystem = features => `You are the planner of a LaTeX editing system. From the user's request and a map of the project (files, sections, line numbers) you decide exactly what will change. Writers then write the regions you order, several at the same time. Each sees the request, its orders, the text around its regions, the preamble and the names of all labels and citation keys, and can look up the rest. Code does your tasks before that, compiles the result and tests whether the plan was followed; what is not right goes back to whoever can fix it. At the end you get the result.
+export const planSystem = features => `You are the planner of a LaTeX editing system. From the user's request and a map of the project (every file with its lines and characters, its sections, line numbers) you decide exactly what will change. Writers then write the regions you order, several at the same time. Each sees the request, its orders, the text around its regions, the preamble and the names of all labels and citation keys, and can look up the rest. Code does your tasks before that, compiles the result and tests whether the plan was followed; what is not right goes back to whoever can fix it. At the end you get the result.
 
 How you work:
 - Read what the request is about before you plan. read_file returns the text and the ids of the paragraphs and environments in it. You can only order regions whose text you have read completely; empty regions and new files need no reading. Read only what you need, and when you know several places, read them in one step.
@@ -214,13 +214,18 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   const unread = placed.filter(p => p.at && !found.orders.some(o => o.id === p.order.id) && view.hides(p.order.path, p.at))
   if (unread.length) return { error: `read these regions first: ${unread.map(p => `${p.order.path} ${p.order.anchor} (lines ${p.at?.fromLine}-${p.at?.toLine})`).join(', ')}` }
 
+  // a new file cannot load itself: named as the file that loads it, it is loaded in the main document
+  const main = draft.files.find(f => f.segments.includes(draft.root))?.path
+  raw.tasks = raw.tasks.map(t => (t[0] === 'add-part' && main && t[2] === placed.find(p => p.order.id === t[1])?.order.path ? [t[0], t[1], main, ...t.slice(3)] : t))
   /** @type {Array<{id: string, path: string, from: number, to: number}>} where code loads the new files */
   const loads = []
   for (const [, id, path, anchor] of raw.tasks.filter(t => t[0] === 'add-part')) {
     const part = placed.find(p => p.order.id === id)
     const file = draft.file(path)
     const at = file && anchor?.startsWith('after:') ? resolvePlace(contentOf(file), anchor) : null
-    if (!part || part.order.path === path || placed.find(p => p.order.path === part.order.path) !== part) return { error: `add-part ${id}: "${id}" must be the one order that writes the new file` }
+    if (!part) return { error: `add-part ${id}: there is no order "${id}"; name the order that writes the new file` }
+    if (part.order.path === path) return { error: `add-part ${id}: ${path} is the new file itself; name the file that loads it` }
+    if (placed.find(p => p.order.path === part.order.path) !== part) return { error: `add-part ${id}: another order also writes ${part.order.path}; one order writes a new file` }
     if (!at) return { error: `add-part ${id}: ${path} ${anchor} is not a place in the project (use "after:<id>" with an id from the map or read_file; a file that is new too loads its parts in its own order)` }
     if (draft.segments.some(s => loadsFile(s.text, part.order.path))) continue
     const outer = placed.find(p => p.order.path === path && p.from < at.from && at.from < p.to)

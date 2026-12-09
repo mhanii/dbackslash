@@ -131,8 +131,10 @@ describe('planner', function () {
   it('starts from a map, and may only order what it has read', async function () {
     const plan = { orders: [order('w1', 'par:2')] }
     const { prompts, docs } = await run({ 'main.tex': DOC }, [plan, { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] }, plan, region('w1', 'Hi.')], { readAll: false })
-    expect(prompts[0]).to.match(/main\.tex\n {2}file .*\n {2}preamble .*\n {2}body .*\n {2}sec:1 +lines 3-5 +Intro/).and.not.include('We use a filter.')
+    expect(prompts[0]).to.match(/main\.tex \(\d+ lines, \d+ characters\)\n {2}file .*\n {2}preamble .*\n {2}body .*\n {2}sec:1 +lines 3-5 +Intro/).and.not.include('We use a filter.')
     expect(prompts[1]).to.include('read these regions first: main.tex par:2 (lines 7-7)')
+    // the writer is told every file and its size, and has no list_files
+    expect(prompts[3]).to.match(/Files of the project, as they are now:\n- main\.tex \(\d+ lines, \d+ characters\)/)
     expect(prompts[2]).to.include('7: We use a filter.').and.match(/Regions in these lines:\n {2}par:2 +lines 7-7/).and.not.include('Intro text.')
     expect(docs['main.tex']).to.include('Hi.')
   })
@@ -284,6 +286,12 @@ describe('planner', function () {
     restoreFetch()
     const nowhere = await run({ 'main.tex': DOC }, [{ ...plan, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:9']] }, 'ok'])
     expect(nowhere.prompts[1]).to.include('main.tex after:sec:9 is not a place')
+  })
+
+  it('loads a new part in the main document when the task names the new file itself', async function () {
+    const plan = { orders: [{ ...order('w1', 'new'), path: 'sections/new.tex' }], tasks: [['add-part', 'w1', 'sections/new.tex', 'after:sec:2']] }
+    const { docs } = await run({ 'main.tex': DOC }, [plan, region('w1', '\\section{New}')])
+    expect(docs['main.tex']).to.equal(DOC.replace('\\section{End}', '\\input{sections/new}\n\n\\section{End}'))
   })
 
   it('has the writer load a part inside a region it rewrites', async function () {

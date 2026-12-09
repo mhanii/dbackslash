@@ -1,6 +1,7 @@
 // @ts-check
 
 import { listAnchors } from '../latex/structure.js'
+import { describeFile } from './context.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -21,13 +22,13 @@ export class View {
     this.shown = new Map()
   }
 
-  /** Every file, with its parts and sections. */
+  /** Every file, with its size, parts and sections. */
   map() {
     const files = (this.draft.ctx.context?.files ?? []).map(f => {
       const file = this.draft.file(f.path)
-      if (!file) return 'binary' in f ? `${f.path} (binary)` : f.path
+      if (!file) return describeFile(this.draft, f)
       const anchors = listAnchors(contentOf(file)).filter(a => IN_MAP.has(a.kind) || a.id.startsWith('env:thebibliography'))
-      return [f.path, ...anchors.map(showAnchor)].join('\n')
+      return [describeFile(this.draft, f), ...anchors.map(showAnchor)].join('\n')
     })
     return files.join('\n') || '(no files)'
   }

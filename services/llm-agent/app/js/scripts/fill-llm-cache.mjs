@@ -17,8 +17,10 @@
  *         for f in $(git ls-tree --name-only $c app/js/benchmark/evaluator/prompts/); do git show $c:$f > $d/prompts/$(basename $f); done
  *       done
  * The answers of the direct-llm pipeline are not in it: its rows keep the
- * files taken from the answer, not the answer. The collection is built anew
- * and replaces the old one at the end. Nothing is sent to a provider.
+ * files taken from the answer, not the answer (new runs store every answer
+ * themselves). It only adds: an answer stored for that prompt already is not
+ * stored again, a new one comes after the others, and nothing is removed, so it
+ * may run at any time. Nothing is sent to a provider.
  *
  *   node app/js/scripts/fill-llm-cache.mjs --judges <folder> [--runs app/js/benchmark/runs]
  */
@@ -72,17 +74,23 @@ function answerOf({ output, metadata, finishedAt }) {
   }
 }
 
-const fill = mongoClient.db().collection('llm_cache_fill')
-await fill.drop().catch(() => {})
-/** The answers stored for each prompt: one that was recorded twice (a replay) is kept once. @type {Map<string, Set<string>>} */
+const cache = mongoClient.db().collection('llm_cache')
+/** What an answer says, to know it again. */
+const fingerprint = answer => createHash('sha256').update(JSON.stringify(answer.content ?? answer.text)).digest('hex')
+/** The answers stored for each prompt: one that is there already is not stored again. @type {Map<string, Set<string>>} */
 const answers = new Map()
+for await (const { _id, answer } of cache.find({})) {
+  const hash = String(_id).split(':')[0]
+  answers.set(hash, (answers.get(hash) ?? new Set()).add(fingerprint(answer)))
+}
+const before = [...answers.values()].reduce((n, s) => n + s.size, 0)
 /** @type {any[]} */
 let batch = []
 const put = async (input, answer, createdAt) => {
   const hash = cacheHash(input)
   const known = answers.get(hash) ?? new Set()
   answers.set(hash, known)
-  const same = createHash('sha256').update(JSON.stringify(answer.content ?? answer.text)).digest('hex')
+  const same = fingerprint(answer)
   if (known.has(same)) return
   const n = known.size
   known.add(same)
@@ -90,7 +98,7 @@ const put = async (input, answer, createdAt) => {
   if (batch.length >= 200) await flush()
 }
 const flush = async () => {
-  if (batch.length) await fill.insertMany(batch)
+  if (batch.length) await cache.insertMany(batch)
   batch = []
 }
 
@@ -131,7 +139,6 @@ for (const { row, at } of dated) {
   stats.verdicts++
 }
 await flush()
-if (!answers.size) throw new Error('nothing recorded: the cache is left as it is')
-await fill.rename('llm_cache', { dropTarget: true })
-console.log(`llm cache filled: ${stats.steps} answers from ${stats.runs} runs (${stats.skipped} steps skipped), ${stats.verdicts} verdicts; ${answers.size} different prompts`)
+const after = [...answers.values()].reduce((n, s) => n + s.size, 0)
+console.log(`llm cache: ${stats.steps} answers read from ${stats.runs} runs (${stats.skipped} steps skipped), ${stats.verdicts} verdicts; ${after - before} new, ${after} in all, for ${answers.size} different prompts`)
 await mongoClient.close()

@@ -2,6 +2,7 @@
 import { expect } from 'chai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { generateText, wrapLanguageModel } from 'ai'
+import Settings from '@overleaf/settings'
 import { cached, cacheHash, cacheMiddleware, cacheStore, completionInput } from '../../../app/js/providers/cache.js'
 
 /** A collection in memory. */
@@ -10,7 +11,9 @@ function memory() {
   return {
     docs,
     findOne: async ({ _id }) => docs.get(_id) ?? null,
-    updateOne: async ({ _id }, { $set }) => void docs.set(_id, { _id, ...$set }),
+    countDocuments: async ({ _id: { $regex } }) => [...docs.keys()].filter(k => new RegExp($regex).test(k)).length,
+    insertOne: async doc => void docs.set(doc._id, doc),
+    updateOne: async ({ _id }, { $setOnInsert }) => void (docs.has(_id) || docs.set(_id, { _id, ...$setOnInsert })),
   }
 }
 
@@ -22,6 +25,20 @@ describe('providers/cache', function () {
   beforeEach(function () {
     store = memory()
     cacheStore.collection = () => /** @type {any} */ (store)
+    Settings.llm.cache = true
+  })
+  afterEach(function () {
+    Settings.llm.cache = false
+  })
+
+  it('without LLM_CACHE, calls every time and stores each answer after the others', async function () {
+    Settings.llm.cache = false
+    let calls = 0
+    const ask = () => cached(input('stored'), async () => `answer ${++calls}`)
+    expect([await ask(), await ask()]).to.deep.equal(['answer 1', 'answer 2'])
+    expect([...store.docs.values()].map(d => [d._id.split(':')[1], d.answer])).to.deep.equal([['0', 'answer 1'], ['1', 'answer 2']])
+    Settings.llm.cache = true
+    expect(await cached(input('stored'), async () => 'paid')).to.equal('answer 1')
   })
 
   it('answers a prompt sent before without calling, and the n-th repeat with the n-th answer', async function () {

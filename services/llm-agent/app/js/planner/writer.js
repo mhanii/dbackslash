@@ -6,18 +6,19 @@ import { buildTools } from '../tools/index.js'
 import { apart, onRoot } from './actions.js'
 import { Agent, searchEverywhere } from './agent.js'
 import { CHECKS } from './checks.js'
-import { othersIn, showProject, showRegion } from './context.js'
+import { fileList, othersIn, showProject, showRegion } from './context.js'
 import { contentOf } from './draft.js'
 
 /** LLM calls for one answer. */
 const MAX_STEPS = 10
-const READ_TOOLS = ['list_files', 'read_file', 'grep', 'get_outline']
+// no list_files: the files of the project are in every prompt
+const READ_TOOLS = ['read_file', 'grep', 'get_outline']
 
 const SYSTEM = `You are a writer in a LaTeX editing system. A planner has decided what changes; you write it, and others write other parts at the same time. Code puts your text in the document, compiles it and checks it, and comes back to you if something is not right. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. The user's words come first: where the intent asks for less than, or other than, what the user asked for there, do what the user asked. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. A column that wraps is wide enough for its longest word, the header's too, and is left-aligned (>{\\raggedright\\arraybackslash}p{..}): justified text in a narrow column has ugly gaps. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 Text an order keeps must stay in its region word for word, and text it deletes must be gone.
 
-You see what you usually need. When it is not enough (a value, a notation, how another part is written), look it up with the tools first; a region that someone else is writing is returned once it is written. Do not read what you already see.
+You see what you usually need. When it is not enough (a value, a notation, how another part is written), look it up with the tools first; a region that someone else is writing is returned once it is written. Do not read what you already see. Your prompt lists every file with its lines and characters: read only the lines you need.
 
 A marked "preamble:<file>" region is there in case you need it: rewrite it only for settings of the whole document or commands your text uses (the style of headings, captions or page headers; own commands and colours), and keep what it has.
 
@@ -148,6 +149,7 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
   return [
     `User request:\n${request}`,
     ...showProject(draft, plan, orders, preambles),
+    fileList(draft),
     `Work orders:\n${orders.map(showOrder).join('\n\n')}`,
     others.length && `Others do the rest of the request, so do not write it:\n${others.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0].slice(0, 200)}`).join('\n')}`,
     plan.checks.length && `Checks on the whole project:\n${plan.checks.map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
@@ -164,6 +166,7 @@ function fixPrompt({ draft }, failures, worse, preambles) {
     `The document was compiled and checked with your text in it. This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
     worse.length && `Your last attempt was undone, because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
     `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
+    fileList(draft),
     'Fix only what is not right, keep the rest as it is, and submit the complete text of each region you change.',
   ]
     .filter(Boolean)

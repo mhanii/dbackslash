@@ -5,12 +5,12 @@ import Settings from '@overleaf/settings'
 import { mongoClient } from '../mongodb.js'
 
 /**
- * A cache of LLM answers, for tests and benchmarks (LLM_CACHE=1). The same
- * input gets the same output: a prompt that was sent before, word for word
- * (system prompt, messages, tool results, earlier answers), to the same model,
- * gets the answer it got then, whatever code sent it, and costs nothing. What
- * is new goes to the provider and is stored. scripts/fill-llm-cache.mjs puts
- * every call recorded in agent_runs in it.
+ * A cache of LLM answers. Every answer is stored (LLM_CACHE_STORE=0 turns that
+ * off). Tests and benchmarks (LLM_CACHE=1) also read it: the same input gets
+ * the same output, so a prompt that was sent before, word for word (system
+ * prompt, messages, tool results, earlier answers), to the same model, gets
+ * the answer it got then, whatever code sent it, and costs nothing.
+ * scripts/fill-llm-cache.mjs puts every call recorded in agent_runs in it.
  *
  * The key is the model and the prompt only: tool definitions and settings
  * such as the temperature are not part of it, because old runs did not record
@@ -31,7 +31,12 @@ const seen = new Map()
 
 export const cacheStats = { hits: 0, misses: 0 }
 
+/** Are answers taken from the cache? */
 export const isCacheOn = () => !!Settings.llm?.cache
+/** Are answers stored? */
+const isStoreOn = () => Settings.llm?.cacheStore !== false
+/** Is the cache used at all: read, or written? */
+export const isCacheUsed = () => isCacheOn() || isStoreOn()
 
 /** '@deepseek/deepseek-v4-flash' and 'deepseek-v4-flash' are one model. @param {string} model */
 const bare = model => String(model).replace(/^@[^/]+\//, '')
@@ -58,6 +63,12 @@ export const cacheHash = ({ kind, model, prompt }) => createHash('sha256').updat
  */
 export async function cached(input, call) {
   const hash = cacheHash(input)
+  if (!isCacheOn()) {
+    const answer = await call()
+    // the call does not fail when storing it does
+    if (isStoreOn()) await append(hash, answer).catch(() => {})
+    return answer
+  }
   const n = seen.get(hash) ?? 0
   seen.set(hash, n + 1)
   const key = `${hash}:${n}`
@@ -68,8 +79,21 @@ export async function cached(input, call) {
   }
   cacheStats.misses++
   const answer = await call()
-  await cacheStore.collection().updateOne({ _id: /** @type {any} */ (key) }, { $set: { answer, createdAt: new Date() } }, { upsert: true })
+  if (isStoreOn()) await cacheStore.collection().updateOne({ _id: /** @type {any} */ (key) }, { $setOnInsert: { answer, createdAt: new Date() } }, { upsert: true }).catch(() => {})
   return answer
+}
+
+/** Store an answer after the ones there are for that prompt: none is overwritten. @param {string} hash @param {unknown} answer */
+async function append(hash, answer) {
+  for (let tries = 0; tries < 5; tries++) {
+    const n = await cacheStore.collection().countDocuments({ _id: { $regex: `^${hash}:` } })
+    try {
+      return await cacheStore.collection().insertOne({ _id: /** @type {any} */ (`${hash}:${n}`), answer, createdAt: new Date() })
+    } catch (err) {
+      // another call stored one at the same moment
+      if (/** @type {any} */ (err).code !== 11000) throw err
+    }
+  }
 }
 
 /**

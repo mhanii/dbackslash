@@ -3,7 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createDeepSeek } from '@ai-sdk/deepseek'
 import Settings from '@overleaf/settings'
 import { wrapLanguageModel } from 'ai'
-import { cacheMiddleware, isCacheOn } from './cache.js'
+import { cacheMiddleware, isCacheUsed } from './cache.js'
 
 /**
  * Returns a Vercel AI SDK model instance routed through Portkey.
@@ -22,7 +22,7 @@ import { cacheMiddleware, isCacheOn } from './cache.js'
  */
 export function createModel(modelSlug) {
   const model = providerModel(modelSlug)
-  return isCacheOn() ? wrapLanguageModel({ model, middleware: cacheMiddleware }) : model
+  return isCacheUsed() ? wrapLanguageModel({ model, middleware: cacheMiddleware }) : model
 }
 
 /** @param {string} [modelSlug] */
