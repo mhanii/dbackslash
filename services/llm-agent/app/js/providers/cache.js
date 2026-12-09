@@ -1,5 +1,6 @@
 // @ts-check
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import Settings from '@overleaf/settings'
 import { mongoClient } from '../mongodb.js'
@@ -14,7 +15,7 @@ import { mongoClient } from '../mongodb.js'
  *
  * The key is the model and the prompt only: tool definitions and settings
  * such as the temperature are not part of it, because old runs did not record
- * them. The n-th time a run sends the same prompt, it gets the n-th answer
+ * them. The n-th time a run (cacheRun) sends the same prompt, it gets the n-th answer
  * stored for it, so a retry is not answered with what it retries. Token counts
  * are those of the original call: runs stay comparable, but they are not what
  * was paid. Failures are not stored.
@@ -26,8 +27,16 @@ import { mongoClient } from '../mongodb.js'
 /** Where the answers are; tests replace it. */
 export const cacheStore = { collection: () => mongoClient.db().collection('llm_cache') }
 
-/** How often this process has sent each prompt. @type {Map<string, number>} */
-const seen = new Map()
+/** How often a run has sent each prompt; outside a run, the process. @type {AsyncLocalStorage<Map<string, number>>} */
+const runs = new AsyncLocalStorage()
+const outside = new Map()
+
+/**
+ * Count the prompts of fn on their own: a second run of the same task starts
+ * from the first stored answer again, and runs side by side share nothing.
+ * @template T @param {() => Promise<T>} fn @returns {Promise<T>}
+ */
+export const cacheRun = fn => runs.run(new Map(), fn)
 
 export const cacheStats = { hits: 0, misses: 0 }
 
@@ -69,6 +78,7 @@ export async function cached(input, call) {
     if (isStoreOn()) await append(hash, answer).catch(() => {})
     return answer
   }
+  const seen = runs.getStore() ?? outside
   const n = seen.get(hash) ?? 0
   seen.set(hash, n + 1)
   const key = `${hash}:${n}`

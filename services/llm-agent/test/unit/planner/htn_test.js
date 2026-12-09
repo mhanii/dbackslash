@@ -38,6 +38,14 @@ describe('planner/htn', function () {
     expect(outdated([{ fact: 'kept', id: 'w1', text: '' }], orders)[0].text).to.include('w3: w1, whose new text it builds on')
   })
 
+  it('writes again the whole chain that builds on a rewritten text', function () {
+    const order = (id, ...on) => /** @type {any} */ ({ id, deps: on.map(o => ({ read: o, why: '', order: o })) })
+    const orders = [order('w3', 'w2'), order('w2', 'w1'), order('w1'), order('w4')]
+    const failures = [{ fact: 'changed', id: 'w1', text: '' }]
+    expect(outdated(failures, orders).map(f => f.text.split(',')[0])).to.deep.equal(['w3: w2', 'w2: w1'])
+    expect(actions(decompose(orders.map(o => task('edit', o.id)), regionFacts([...failures, ...outdated(failures, orders)], orders))).sort()).to.deep.equal(['write w1', 'write w2', 'write w3'])
+  })
+
   it('says why a task cannot be done', function () {
     expect(decompose([task('rename-file', 'a', 'b')], facts('file-exists a', 'file-exists b')).error).to.include('(rename-file a b) cannot be done: m-rename needs not (file-exists b)')
     expect(decompose([task('add-entry', 'k', 'bibtex')], facts('has-bibliography')).error).to.include('(bib-takes bibtex)')

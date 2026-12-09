@@ -27,7 +27,7 @@ import { AgentPipeline } from '../benchmark/pipelines/AgentPipeline.js'
 import { CompileEvaluator } from '../benchmark/evaluator/CompileEvaluator.js'
 import { resolveAnchor } from '../latex/structure.js'
 import { mongoClient } from '../mongodb.js'
-import { cacheStats, isCacheOn } from '../providers/cache.js'
+import { cacheRun, cacheStats, isCacheOn } from '../providers/cache.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
@@ -315,10 +315,12 @@ async function main() {
         const seed = scenario.seed ?? SEED
         const pipeline = new AgentPipeline({ agentName, userId, model: argv.model, temperature: 0 })
         const started = Date.now()
-        const out = await pipeline.run({
-          prompt: scenario.request,
-          metadata: { taskId: scenario.id, seedDocLines: seed.split('\n') },
-        })
+        const out = await cacheRun(() =>
+          pipeline.run({
+            prompt: scenario.request,
+            metadata: { taskId: scenario.id, seedDocLines: seed.split('\n') },
+          })
+        )
         const wallMs = Date.now() - started
         const main = out.files.find(f => f.path === 'main.tex')?.content ?? ''
         const compile = await compiler.evaluate({ files: out.files, entrypoint: 'main.tex' })

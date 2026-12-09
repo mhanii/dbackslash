@@ -79,11 +79,14 @@ const cache = mongoClient.db().collection('llm_cache')
 const fingerprint = answer => createHash('sha256').update(JSON.stringify(answer.content ?? answer.text)).digest('hex')
 /** The answers stored for each prompt: one that is there already is not stored again. @type {Map<string, Set<string>>} */
 const answers = new Map()
+/** The next free index of each prompt: runs store an answer each time, the same one too. @type {Map<string, number>} */
+const next = new Map()
 for await (const { _id, answer } of cache.find({})) {
-  const hash = String(_id).split(':')[0]
+  const [hash, n] = String(_id).split(':')
   answers.set(hash, (answers.get(hash) ?? new Set()).add(fingerprint(answer)))
+  next.set(hash, Math.max(next.get(hash) ?? 0, Number(n) + 1))
 }
-const before = [...answers.values()].reduce((n, s) => n + s.size, 0)
+let added = 0
 /** @type {any[]} */
 let batch = []
 const put = async (input, answer, createdAt) => {
@@ -92,8 +95,10 @@ const put = async (input, answer, createdAt) => {
   answers.set(hash, known)
   const same = fingerprint(answer)
   if (known.has(same)) return
-  const n = known.size
+  const n = next.get(hash) ?? 0
+  next.set(hash, n + 1)
   known.add(same)
+  added++
   batch.push({ _id: `${hash}:${n}`, answer, createdAt })
   if (batch.length >= 200) await flush()
 }
@@ -139,6 +144,5 @@ for (const { row, at } of dated) {
   stats.verdicts++
 }
 await flush()
-const after = [...answers.values()].reduce((n, s) => n + s.size, 0)
-console.log(`llm cache: ${stats.steps} answers read from ${stats.runs} runs (${stats.skipped} steps skipped), ${stats.verdicts} verdicts; ${after - before} new, ${after} in all, for ${answers.size} different prompts`)
+console.log(`llm cache: ${stats.steps} answers read from ${stats.runs} runs (${stats.skipped} steps skipped), ${stats.verdicts} verdicts; ${added} new, for ${answers.size} different prompts`)
 await mongoClient.close()

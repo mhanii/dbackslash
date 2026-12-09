@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { generateText, wrapLanguageModel } from 'ai'
 import Settings from '@overleaf/settings'
-import { cached, cacheHash, cacheMiddleware, cacheStore, completionInput } from '../../../app/js/providers/cache.js'
+import { cacheRun, cached, cacheHash, cacheMiddleware, cacheStore, completionInput } from '../../../app/js/providers/cache.js'
 
 /** A collection in memory. */
 function memory() {
@@ -29,6 +29,14 @@ describe('providers/cache', function () {
   })
   afterEach(function () {
     Settings.llm.cache = false
+  })
+
+  it('counts the repeats of each run on its own', async function () {
+    let calls = 0
+    const ask = () => cached(input('per run'), async () => `answer ${++calls}`)
+    expect(await cacheRun(async () => [await ask(), await ask()])).to.deep.equal(['answer 1', 'answer 2'])
+    expect(await cacheRun(async () => [await ask(), await ask()])).to.deep.equal(['answer 1', 'answer 2'])
+    expect(calls).to.equal(2)
   })
 
   it('without LLM_CACHE, calls every time and stores each answer after the others', async function () {

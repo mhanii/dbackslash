@@ -175,9 +175,15 @@ const CONTENT_FACTS = ['changed', 'kept', 'deleted', 'meets-checks']
  */
 export function outdated(failures, orders) {
   const rewritten = new Set(failures.filter(f => CONTENT_FACTS.includes(f.fact)).map(f => f.id))
+  const on = o => [...new Set(o.deps.map(d => d.order).filter(id => id && id !== o.id && rewritten.has(id)))]
+  // down the whole chain: what is written again for an order is new text for the orders that build on it
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const o of orders) if (!rewritten.has(o.id) && on(o).length) grew = !!rewritten.add(o.id)
+  }
   return orders.flatMap(o => {
-    const on = [...new Set(o.deps.map(d => d.order).filter(id => id && id !== o.id && rewritten.has(id)))]
-    return on.length ? [{ fact: 'current', id: o.id, text: `${o.id}: ${on.join(', ')}, whose new text it builds on, is rewritten. Read it again once it is, and make ${o.id} agree with it; change nothing else` }] : []
+    const ids = on(o)
+    return ids.length ? [{ fact: 'current', id: o.id, text: `${o.id}: ${ids.join(', ')}, whose new text it builds on, is rewritten. Read it again once it is, and make ${o.id} agree with it; change nothing else` }] : []
   })
 }
 
