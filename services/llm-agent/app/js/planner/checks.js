@@ -3,10 +3,11 @@
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
-import { tableSizes } from '../latex/tables.js'
+import { columnWidths, tableSizes } from '../latex/tables.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
 import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.js'
+import { decodeSynctex, pagesOfLines } from '../pdf/synctex.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -89,6 +90,17 @@ export const CHECKS = {
       const sizes = tableSizes(e.text)
       const fits = t => (p.rows == null || t.rows === Number(p.rows) || t.rows === Number(p.rows) + 1) && (p.cols == null || t.cols === Number(p.cols))
       return [sizes.some(fits), sizes.length ? `rows × columns, header included: ${sizes.map(t => `${t.rows}×${t.cols}`).join(', ')}` : 'there is no table']
+    },
+  },
+  column_widths: {
+    says: p => `must have a table whose columns are as wide as ${(p.ratios ?? []).join(' : ')}, each within a tenth`,
+    run: (p, e) => {
+      const want = (p.ratios ?? []).map(Number)
+      const norm = ws => ws.map(w => w / ws.reduce((a, b) => a + b, 0))
+      const tables = columnWidths(e.text)
+      const fits = ws => ws.length === want.length && ws.every(w => w != null) && norm(ws).every((w, i) => Math.abs(w - norm(want)[i]) <= norm(want)[i] / 10)
+      const show = ws => (ws.every(w => w != null) ? norm(ws).map(w => (w * ws.length).toFixed(2)).join(' : ') : `${ws.length} columns, ${ws.filter(w => w == null).length} without a width of their own (l, c, r)`)
+      return [tables.some(fits), tables.length ? `the columns are: ${tables.map(show).join('; ')}` : 'there is no table']
     },
   },
   // not for the planner: code adds it for a part inside a region that is rewritten
@@ -218,7 +230,10 @@ export function regionFacts(failures, orders) {
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }, signal) {
   const compiled = await whenAllowed(() => build.compile({}, draft.ctx), signal)
   const errors = compiled.errors ?? []
-  const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
+  const first = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
+  // once more, with the pages of the drawings that were written: is anything drawn under their labels?
+  const ink = first && !errors.length ? drawingPages(first, draft, plan.orders) : []
+  const pdf = ink.length ? ((await build.pdf(draft.ctx, ink).catch(() => null)) ?? first) : first
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
   const evidence = { root: draft.root?.text ?? '', files, compiled, pdf }
   /** @type {Failure[]} */
@@ -244,7 +259,7 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
 
   failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
   if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
-  if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft))
+  if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft), ...labelsOnDrawings(pdf, draft, plan.orders))
   return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
 }
 
@@ -381,6 +396,50 @@ export function tooBig(compiled, draft) {
     if (high && !frame) return []
     return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
   })
+}
+
+const DRAWING = /\\begin\s*\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\s*\{\1\}/g
+
+/** The drawings in the regions that were written, with their file and lines. @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
+function drawings(draft, orders) {
+  const ids = new Set(orders.map(o => o.id))
+  return draft.files.flatMap(file => {
+    let line = 1
+    return file.segments.flatMap(s => {
+      const from = line
+      line += s.text.split('\n').length - 1
+      return ids.has(s.id) ? [...s.text.matchAll(DRAWING)].map(m => ({ id: s.id, path: file.path, text: m[0], from: from + s.text.slice(0, m.index).split('\n').length - 1, to: from + s.text.slice(0, m.index + m[0].length).split('\n').length - 1 })) : []
+    })
+  })
+}
+
+/** The pages the written drawings are on. @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
+function drawingPages(pdf, draft, orders) {
+  const sync = decodeSynctex(pdf.synctex)
+  return sync ? [...new Set(drawings(draft, orders).flatMap(d => pagesOfLines(sync, d.path, d.from, d.to)))].sort((a, b) => a - b) : []
+}
+
+/**
+ * Labels of a written drawing with a line or the edge of a box under them,
+ * found by CLSI (PdfInk.js); a label is known by its text.
+ * @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders @returns {Failure[]}
+ */
+function labelsOnDrawings(pdf, draft, orders) {
+  const written = drawings(draft, orders)
+  /** @type {Map<string|null, string[]>} */
+  const found = new Map()
+  for (const page of pdf?.pages ?? []) {
+    for (const span of page.spans) {
+      const text = span.text.trim()
+      const d = span.drawnUnder && text.length >= 2 && written.find(w => w.text.includes(text))
+      if (d) found.set(d.id, [...(found.get(d.id) ?? []), `"${text}" (page ${page.number})`])
+    }
+  }
+  return [...found].map(([id, labels]) => ({
+    fact: 'fits',
+    id,
+    text: `${id}: a label of the drawing must not sit on a line or the edge of a box. Found: ${labels.slice(0, 5).join(', ')}. Move the label (anchor=above, below, left or right; xshift, yshift) or what is under it, and change nothing else`,
+  }))
 }
 
 /** What is too big, on lines that were not in the file before or in regions that had to be fixed. */

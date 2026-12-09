@@ -6,6 +6,7 @@ import crypto from 'node:crypto'
 import { callbackify, promisify } from 'node:util'
 import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { parsePdfXml } from './PdfXml.js'
+import { INK_DPI, markDrawnUnder, parsePgm } from './PdfInk.js'
 
 const execFilePromise = promisify(execFile)
 import Settings from '@overleaf/settings'
@@ -961,9 +962,10 @@ async function getOutputLog(projectId, userId) {
  * Text layout of the last compiled PDF, for symbolic requirement checks in the
  * llm-agent (doc/htn-llm-research.md): per-page text spans with their font and
  * position (pdftohtml -xml), the font names pdffonts reports, and the build's
- * SyncTeX file (gzip, base64). Returns null when there is no PDF.
+ * SyncTeX file (gzip, base64), and on the pages asked for (inkPages), which
+ * text has a drawing under it. Returns null when there is no PDF.
  */
-async function getPdfText(projectId, userId) {
+async function getPdfText(projectId, userId, inkPages = []) {
   const pdfPath = await findPdfPath(projectId, userId)
   if (!pdfPath) return null
   // Without -i, pdftohtml also writes the embedded images next to the XML (we
@@ -999,7 +1001,27 @@ async function getPdfText(projectId, userId) {
     } catch {
       // no SyncTeX for this build; page-level facts are then not reported
     }
-    return { ...parsePdfXml(xml), fontNames, synctex }
+    const parsed = parsePdfXml(xml)
+    // which text has a drawing under it (PdfInk.js), on those pages only: a
+    // page takes about 85ms. Best-effort, like the fonts
+    const pages = inkPages.filter(n => parsed.pages.some(p => p.number === n))
+    if (pages.length) {
+      try {
+        await execFilePromise(
+          'gs',
+          ['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-dFILTERTEXT', '-dShowAnnots=false', '-sDEVICE=pgmraw', `-r${INK_DPI}`, `-sPageList=${pages.join(',')}`, `-sOutputFile=${prefix}-ink-%d.pgm`, pdfPath],
+          { timeout: 30000 }
+        )
+        // the images are numbered in the order of the list
+        markDrawnUnder(parsed.pages, page => {
+          const i = pages.indexOf(page)
+          return i < 0 ? null : parsePgm(fs.readFileSync(`${prefix}-ink-${i + 1}.pgm`))
+        })
+      } catch (err) {
+        logger.warn({ err, projectId }, 'pdf-text: no ink under text')
+      }
+    }
+    return { ...parsed, fontNames, synctex }
   } finally {
     await fsPromises.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }

@@ -39,6 +39,16 @@ describe('planner/checks', function () {
     expect(passes('table_dims', { rows: 4, cols: 2 }, table)).to.equal(false)
   })
 
+  it('checks the relative widths of the columns', function () {
+    const w = [1, 1.5, 1]
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{p{2cm}p{3cm}p{2cm}}a\\end{tabular}')).to.equal(true)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabularx}{\\linewidth}{X>{\\hsize=1.5\\hsize}XX}a\\end{tabularx}')).to.equal(true)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tblr}{colspec={X[1]X[1.5]X[1]}}a\\end{tblr}')).to.equal(true)
+    // equal columns, and columns as wide as their text
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabularx}{\\linewidth}{XXX}a\\end{tabularx}')).to.equal(false)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{lcc}a\\end{tabular}')).to.equal(false)
+  })
+
   it('checks the PDF', function () {
     expect(passes('pdf_page_count', { min: 2 })).to.equal(true)
     expect(passes('pdf_text_on_page', { text: 'my title', page: 1 })).to.equal(true)
@@ -65,6 +75,15 @@ describe('planner/checks', function () {
     expect((await judge(draftOf(DOC, 'a\nb\nc'), plan(), build({ typesetting }))).failures).to.deep.equal([])
     const box = '\\begin{tabular}{l}\na\n\\end{tabular}'
     expect((await judge(draftOf(DOC, box), plan(), build({ typesetting }))).failures[0]).to.include({ fact: 'fits', id: 'w1', box })
+  })
+
+  it('reports the labels of a written drawing that sit on a line', async function () {
+    const drawing = '\\begin{tikzpicture}\\draw (0,0) -- (2,0); \\node at (1,0) {Sensor}; \\node at (3,0) {Clear};\\end{tikzpicture}'
+    const pdf = { ...PDF, pages: [{ number: 1, height: 100, spans: [{ text: 'Sensor', top: 50, drawnUnder: true }, { text: 'Clear', top: 50 }, { text: 'wide old line', top: 20, drawnUnder: true }] }] }
+    const failures = (await judge(draftOf(DOC, drawing), plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf) })).failures
+    expect(failures).to.have.lengthOf(1)
+    expect(failures[0]).to.include({ fact: 'fits', id: 'w1' })
+    expect(failures[0].text).to.include('"Sensor" (page 1)').and.not.include('Clear')
   })
 
   it('reports undefined references only of the text that was written', async function () {

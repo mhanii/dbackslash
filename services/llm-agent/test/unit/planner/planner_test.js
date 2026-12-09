@@ -128,6 +128,12 @@ describe('planner', function () {
     expect(docs['main.tex']).to.equal(DOC)
   })
 
+  it('tells the planner the size of a table it reads', async function () {
+    const doc = DOC.replace('We use a filter.', '\\begin{table}\n\\begin{tabular}{lcc}\n\\hline\nA & B & C \\\\\n\\hline\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n7 & 8 & 9 \\\\\n\\hline\n\\end{tabular}\n\\end{table}')
+    const { prompts } = await run({ 'main.tex': doc }, [{ calls: [['read_file', { path: 'main.tex' }]] }, 'ok'], { readAll: false })
+    expect(prompts[1]).to.include('(4 rows, the header included, × 3 columns)')
+  })
+
   it('starts from a map, and may only order what it has read', async function () {
     const plan = { orders: [order('w1', 'par:2')] }
     const { prompts, docs } = await run({ 'main.tex': DOC }, [plan, { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] }, plan, region('w1', 'Hi.')], { readAll: false })
