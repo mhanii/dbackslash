@@ -1,7 +1,7 @@
 // @ts-check
 
 import { ACTIONS } from './actions.js'
-import { judge, regionFacts } from './checks.js'
+import { judge, outdated, regionFacts } from './checks.js'
 import { mayWritePreamble } from './context.js'
 import { decompose, show, unmetEffects } from './htn.js'
 import { projectFacts } from './plan.js'
@@ -104,6 +104,7 @@ export async function executePlan({ request, plan, draft, llm, recordStep, recor
     // what a writer alone did wrong needs no place in the log
     const only = plan.groups.length === 1 ? plan.groups[0].ids[0] : null
     const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? only }))
+    failures.push(...outdated(failures, plan.orders))
     // the facts about regions are in the failures already
     const regional = regionFacts([], [])
     for (const { fact, holds, by } of unmetEffects(done, factsWith(failures))) {

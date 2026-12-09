@@ -17,7 +17,10 @@ import { contentOf } from './draft.js'
  *   - compiles, fits: always, for what was written;
  *   - meets-checks: its references exist, and the plan's own checks hold:
  *     facts the request fixes (a size, a count, a wording, a font), on an
- *     order's region or on the whole project.
+ *     order's region or on the whole project;
+ *   - current: no order whose new text it builds on is rewritten for what
+ *     that text says (changed, kept, deleted, meets-checks). An error or a
+ *     width is how it looks, and leaves what builds on it as it is.
  * They judge the result, never which construct produced it.
  *
  * @typedef {{kind: string, params: Record<string, any>}} Check
@@ -161,7 +164,22 @@ const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading'
 /** Is it one of the checks the planner was told about? @param {Check} c */
 export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PDF_ISSUES.includes(c.params.issue))
 
-const REGION_FACTS = ['changed', 'kept', 'deleted', 'meets-checks', 'compiles', 'fits']
+const REGION_FACTS = ['changed', 'kept', 'deleted', 'meets-checks', 'current', 'compiles', 'fits']
+const CONTENT_FACTS = ['changed', 'kept', 'deleted', 'meets-checks']
+
+/**
+ * The orders that build on the new text of one that has to be rewritten for its content.
+ * @param {Failure[]} failures
+ * @param {import('./plan.js').Order[]} orders
+ * @returns {Failure[]}
+ */
+export function outdated(failures, orders) {
+  const rewritten = new Set(failures.filter(f => CONTENT_FACTS.includes(f.fact)).map(f => f.id))
+  return orders.flatMap(o => {
+    const on = [...new Set(o.deps.map(d => d.order).filter(id => id && id !== o.id && rewritten.has(id)))]
+    return on.length ? [{ fact: 'current', id: o.id, text: `${o.id}: ${on.join(', ')}, whose new text it builds on, is rewritten. Read it again once it is, and make ${o.id} agree with it; change nothing else` }] : []
+  })
+}
 
 /**
  * The predicates of latex.hddl about regions.

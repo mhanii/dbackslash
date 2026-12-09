@@ -33,6 +33,7 @@
     (kept ?r - region)                         ; what had to stay in it is there, word for word
     (deleted ?r - region)                      ; what had to go from it is nowhere
     (meets-checks ?r - region)                 ; the plan's checks hold, and its references exist
+    (current ?r - region)                      ; no order whose new text it builds on is rewritten for its content
     (goes ?r - region)                         ; all of it has to go, and nothing replaces it
     ; on what the compiler says of a region (checks.js, diagnose.js)
     (compiles ?r - region)
@@ -80,10 +81,16 @@
     :precondition (not (meets-checks ?r))
     :ordered-subtasks (and (t1 (write ?r))))
 
+  (:method m-edit-current
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (current ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
   (:method m-edit-done
     :parameters (?r - region)
     :task (edit ?r)
-    :precondition (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r))
+    :precondition (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r) (current ?r))
     :ordered-subtasks (and))
 
   ; a file the document does not load yet: write it, and load it at ?p of ?f
@@ -209,7 +216,7 @@
     :ordered-subtasks (and))
 
   (:action write             :parameters (?r - region)
-    :effect (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r) (compiles ?r) (fits ?r)))
+    :effect (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r) (current ?r) (compiles ?r) (fits ?r)))
   (:action delete-region     :parameters (?r - region) :effect (and (changed ?r) (deleted ?r)))
   (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
   (:action load-missing      :parameters (?r - region) :effect (compiles ?r))

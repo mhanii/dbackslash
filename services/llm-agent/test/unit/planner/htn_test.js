@@ -2,6 +2,7 @@
 import { expect } from 'chai'
 import { latexDomain, parseDomain, parseSexpr, writeProblem } from '../../../app/js/planner/hddl.js'
 import { decompose } from '../../../app/js/planner/htn.js'
+import { outdated, regionFacts } from '../../../app/js/planner/checks.js'
 
 const facts = (...true_) => new Proxy({}, { get: (_, name) => (...args) => true_.includes([name, ...args].join(' ')) })
 const task = (name, ...args) => ({ name, args })
@@ -22,6 +23,19 @@ describe('planner/htn', function () {
     const entries = [task('add-entry', 'a', 'bibitem'), task('add-entry', 'b', 'bibitem')]
     expect(actions(decompose(entries, facts('has-document')))).to.deep.equal(['set-up-bibliography bibitem', 'insert-entry a', 'insert-entry b'])
     expect(actions(decompose(entries, facts('has-document', 'has-bibliography', 'bib-takes bibitem', 'bib-has a')))).to.deep.equal(['insert-entry b'])
+  })
+
+  it('writes again what builds on a text that is rewritten for its content, and not for an error', function () {
+    const order = (id, ...on) => /** @type {any} */ ({ id, deps: on.map(o => ({ read: o, why: '', order: o })) })
+    const orders = [order('w1'), order('w2'), order('w3', 'w1')]
+    const edits = orders.map(o => task('edit', o.id))
+    const after = fact => {
+      const failures = [{ fact, id: 'w1', text: '' }]
+      return actions(decompose(edits, regionFacts([...failures, ...outdated(failures, orders)], orders)))
+    }
+    expect(after('meets-checks')).to.deep.equal(['write w1', 'write w3'])
+    expect(after('fits')).to.deep.equal([])
+    expect(outdated([{ fact: 'kept', id: 'w1', text: '' }], orders)[0].text).to.include('w3: w1, whose new text it builds on')
   })
 
   it('says why a task cannot be done', function () {
