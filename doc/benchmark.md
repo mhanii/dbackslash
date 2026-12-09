@@ -172,6 +172,17 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 | `LLM_JUDGE_MODEL` | no | Default judge model if `--judge-model` is omitted (falls back to `LLM_MODEL`) |
 | `CLSI_HOST` | no | Default `clsi` (Docker internal) or `127.0.0.1` (host) |
 | `CLSI_PORT` | no | Default `3013` |
+| `LLM_CACHE` | no | `1`: every LLM call (planner, writers, agents, judge) is answered from the `llm_cache` Mongo collection when the same request was made before; see below |
+
+### The LLM cache (`LLM_CACHE=1`)
+
+`providers/cache.js` stores each successful answer under a hash of the exact request (model, messages, tools, temperature, options). A rerun pays only from the first call whose request differs: change the writers, and the planner's calls before them still come from the cache. The n-th identical request of a run gets the n-th stored answer, so a retry is not answered with the answer it retries. The CLI and `e2e-scoped-edits.mjs` print how many answers came from the cache.
+
+- Token counts and costs in the results are those of the original calls, so runs stay comparable; they are not what was paid.
+- A cached rerun repeats the old answers: it measures a change of code, not the noise between runs. For that, run without the cache.
+- To pay for everything again, drop the collection: `db.llm_cache.drop()`.
+
+Measured on 2026-12-09: a TeXpert Hard task took 220 s and 11 paid calls, its rerun 8 s and none.
 
 ## Out of Scope (Deliberate)
 

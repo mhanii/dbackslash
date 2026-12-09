@@ -27,6 +27,7 @@ import { AgentPipeline } from '../benchmark/pipelines/AgentPipeline.js'
 import { CompileEvaluator } from '../benchmark/evaluator/CompileEvaluator.js'
 import { resolveAnchor } from '../latex/structure.js'
 import { mongoClient } from '../mongodb.js'
+import { cacheStats, isCacheOn } from '../providers/cache.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
@@ -367,6 +368,7 @@ async function main() {
       `${agentName.padEnd(8)} runs=${mine.length} clean=${mine.filter(r => r.outsideViolations === 0).length} allChecks=${mine.filter(r => r.checksPassed === r.checksTotal).length} meanIn=${avg('inputTokens')} meanCost=${avg('costUsd')} meanWallMs=${avg('wallMs')}`
     )
   }
+  if (isCacheOn()) console.log(`llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid`)
   await mongoClient.close()
 }
 

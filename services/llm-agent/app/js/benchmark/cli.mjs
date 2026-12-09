@@ -20,6 +20,7 @@ import minimist from 'minimist'
 import Settings from '@overleaf/settings'
 
 import { providerFromEnv } from '../providers/index.js'
+import { cacheStats, isCacheOn } from '../providers/cache.js'
 import { datasetFromName, listDatasets } from './datasets/index.js'
 import { pipelineFromName, listPipelines } from './pipelines/index.js'
 import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
@@ -119,6 +120,7 @@ async function cmdRun() {
   process.stderr.write(`\nDone in ${elapsed}s\n`)
   process.stderr.write(`  rows:    ${outputPath}\n`)
   process.stderr.write(`  summary: ${summaryPath}\n`)
+  if (isCacheOn()) process.stderr.write(`  llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid\n`)
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 

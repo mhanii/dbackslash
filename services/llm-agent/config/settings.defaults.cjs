@@ -50,6 +50,8 @@ module.exports = {
 
   llm: {
     defaultModel: process.env.LLM_MODEL || '@deepseek/deepseek-v4-flash',
+    // tests and benchmarks: answer a request made before from the llm_cache collection (providers/cache.js)
+    cache: process.env.LLM_CACHE === '1',
     // with a key, @deepseek/... models go straight to the DeepSeek API, not Portkey
     deepseek: {
       apiKey: process.env.DEEPSEEK_API_KEY || '',
