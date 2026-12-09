@@ -400,7 +400,7 @@ export function tooBig(compiled, draft) {
 
 const DRAWING = /\\begin\s*\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\s*\{\1\}/g
 
-/** The drawings in the regions that were written, with their file and lines. @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
+/** Every drawing of the project, in the order of the source, with its file and lines, and whether it was written. @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
 function drawings(draft, orders) {
   const ids = new Set(orders.map(o => o.id))
   return draft.files.flatMap(file => {
@@ -408,7 +408,7 @@ function drawings(draft, orders) {
     return file.segments.flatMap(s => {
       const from = line
       line += s.text.split('\n').length - 1
-      return ids.has(s.id) ? [...s.text.matchAll(DRAWING)].map(m => ({ id: s.id, path: file.path, text: m[0], from: from + s.text.slice(0, m.index).split('\n').length - 1, to: from + s.text.slice(0, m.index + m[0].length).split('\n').length - 1 })) : []
+      return [...s.text.matchAll(DRAWING)].map(m => ({ id: s.id, written: ids.has(s.id), path: file.path, text: m[0], from: from + s.text.slice(0, m.index).split('\n').length - 1, to: from + s.text.slice(0, m.index + m[0].length).split('\n').length - 1 }))
     })
   })
 }
@@ -416,23 +416,33 @@ function drawings(draft, orders) {
 /** The pages the written drawings are on. @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
 function drawingPages(pdf, draft, orders) {
   const sync = decodeSynctex(pdf.synctex)
-  return sync ? [...new Set(drawings(draft, orders).flatMap(d => pagesOfLines(sync, d.path, d.from, d.to)))].sort((a, b) => a - b) : []
+  return sync ? [...new Set(drawings(draft, orders).filter(d => d.written).flatMap(d => pagesOfLines(sync, d.path, d.from, d.to)))].sort((a, b) => a - b) : []
 }
 
 /**
  * Labels of a written drawing with a line or the edge of a box under them,
- * found by CLSI (PdfInk.js); a label is known by its text.
+ * found by CLSI (PdfInk.js). A label is known by its text and its page: on a
+ * page, the drawings that have that text come in the order of the source, top
+ * to bottom, and so do its spans; only those that were written are reported.
+ * Without SyncTeX, only a text one drawing has.
  * @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders @returns {Failure[]}
  */
 function labelsOnDrawings(pdf, draft, orders) {
-  const written = drawings(draft, orders)
+  const all = drawings(draft, orders)
+  const sync = decodeSynctex(pdf?.synctex)
+  const onPage = (d, page) => (sync ? pagesOfLines(sync, d.path, d.from, d.to).includes(page) : true)
   /** @type {Map<string|null, string[]>} */
   const found = new Map()
   for (const page of pdf?.pages ?? []) {
     for (const span of page.spans) {
       const text = span.text.trim()
-      const d = span.drawnUnder && text.length >= 2 && written.find(w => w.text.includes(text))
-      if (d) found.set(d.id, [...(found.get(d.id) ?? []), `"${text}" (page ${page.number})`])
+      if (!span.drawnUnder || text.length < 2) continue
+      // one entry per time a drawing has the text, in the order of the source
+      const places = all.filter(d => onPage(d, page.number)).flatMap(d => Array(d.text.split(text).length - 1).fill(d))
+      if (!sync && new Set(places).size > 1) continue
+      const same = page.spans.filter(s => s.text.trim() === text).sort((a, b) => a.top - b.top)
+      const d = places[same.indexOf(span)]
+      if (d?.written) found.set(d.id, [...(found.get(d.id) ?? []), `"${text}" (page ${page.number})`])
     }
   }
   return [...found].map(([id, labels]) => ({

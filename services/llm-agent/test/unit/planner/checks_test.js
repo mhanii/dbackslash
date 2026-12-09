@@ -1,4 +1,5 @@
 // @ts-check
+import fs from 'node:fs'
 import { expect } from 'chai'
 import { CHECKS, judge } from '../../../app/js/planner/checks.js'
 import { Draft } from '../../../app/js/planner/draft.js'
@@ -84,6 +85,29 @@ describe('planner/checks', function () {
     expect(failures).to.have.lengthOf(1)
     expect(failures[0]).to.include({ fact: 'fits', id: 'w1' })
     expect(failures[0].text).to.include('"Sensor" (page 1)').and.not.include('Clear')
+  })
+
+  it('gives a label on a line to its own drawing, when two have it', async function () {
+    const two = DOC.replace('wide old line', '\\begin{tikzpicture}\\node {Sensor};\\end{tikzpicture}')
+    const drawing = '\\begin{tikzpicture}\\draw (0,0) -- (2,0); \\node at (1,0) {Sensor};\\end{tikzpicture}'
+    const spans = drawn => [{ text: 'Sensor', top: 10 }, { text: 'Sensor', top: 60, drawnUnder: drawn }]
+    const pdf = drawn => ({ ...PDF, pages: [{ number: 1, height: 100, spans: spans(drawn) }] })
+    const run = async drawn => (await judge(draftOf(two, drawing), plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf(drawn)) })).failures
+    // without SyncTeX it cannot tell which one it is, and says nothing
+    expect(await run(true)).to.deep.equal([])
+    expect(await run(false)).to.deep.equal([])
+  })
+
+  it('gives a label on a line to the drawing on its page', async function () {
+    // real pdflatex SyncTeX: "Sensor" in a drawing on page 1, and in the one written on page 2
+    const { tex, synctex } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/two-drawings.json', import.meta.url), 'utf8'))
+    const written = tex.split('\n')[5]
+    const draft = draftOf(tex.replace(written, '@'), written)
+    const pdf = page => ({ ...PDF, synctex, pages: [1, 2].map(number => ({ number, height: 100, spans: [{ text: 'Sensor', top: 50, drawnUnder: number === page }] })) })
+    const run = async page => (await judge(draft, plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf(page)) })).failures
+    expect((await run(2))[0]?.text).to.include('"Sensor" (page 2)')
+    // on page 1 it is a drawing nobody wrote
+    expect(await run(1)).to.deep.equal([])
   })
 
   it('reports undefined references only of the text that was written', async function () {
