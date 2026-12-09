@@ -10,7 +10,7 @@ How this file works:
 
 ## Planner (`planner/plan.js`, `planner/view.js`)
 
-- **Input tokens are about 10 times those of the planner before tools** (since 2026-12-07). TeXpert Hard, `hard-htn-current.jsonl`: per task 3.9 planner calls of 8.7k input each (34k) and 3.6 writer calls of 6.2k (22k), against 5.7k in all for one plan and one write. Each call sends the prompt again, with 50 features and the tool descriptions (about 6.6k); the planner reads a document of three lines, a rejected plan costs a call, and the answer to the user is a call of about 10k. Next: split the tokens by step and count rejections by reason, then try features as one line each, no read of a document it was shown whole, a short call for the answer, and the parts that do not change first. Judge each change on the edit scenarios and on cost. **(ask)** before a TeXpert run.
+- **Input tokens are about 10 times those of the planner before tools** (since 2026-12-07). TeXpert Hard, `hard-htn-current.jsonl`: per task 3.9 planner calls of 8.7k input each (34k) and 3.6 writer calls of 6.2k (22k), against 5.7k in all for one plan and one write. Each call sends the prompt again, with 50 features and the tool descriptions (about 6.6k); the planner reads a document of three lines (1.6 reads per task), and the answer to the user is a call of about 10k. The 6 rejected plans (0.15 calls per task, all `add-part` naming the new file) and `list_files` are gone since d39ff48720; the edit scenarios went from 41k to 34.5k. Still about 3.3 planner calls per request: read, plan, answer. Next: features as one line each, and the parts that do not change first. **(ask)** showing small files whole in the map, so the read is not needed, and a cheaper answer to the user. Judge each change on the edit scenarios and on cost. **(ask)** before a TeXpert run.
 - **The planner's context across chat messages is not designed** (since 2026-12-06). Each request starts a new planner. What it keeps from earlier requests (plans, results, what the user corrected) is open.
 - **A wrong check from the planner costs a second plan** (since 2026-12-07). `booktabs-table` of `e2e-scoped-edits.mjs`, 2026-12-09: a check of 5 rows on a table of 4 failed, the writer could not meet it, and a second plan was needed. A check can also bend the document towards something the user did not ask for.
 
@@ -21,8 +21,8 @@ How this file works:
 
 ## Writers (`planner/writer.js`, `planner/turns.js`)
 
-- **What a writer sees depends on how fast the others are** (since 2026-12-07). Its first prompt shows the project as it is when it starts, and `list_files` what exists at that moment, so the same answers lead to other requests. F5AA57C3 and 1D3ECE2D, replayed on 2026-12-09: another writer had or had not written yet. Runs are less repeatable, and the LLM cache misses from there on. Next: show every writer the project as it was at the start of the round, and new text only through a read that waits.
-- **Writers read what they already see whole** (since 2026-12-07). A read of a file that is in the prompt costs a call.
+- **What a writer sees depends on how fast the others are** (since 2026-12-07). Its first prompt shows the project, and the list of files, as they are when it starts, so the same answers lead to other requests. F5AA57C3 and 1D3ECE2D, replayed on 2026-12-09: another writer had or had not written yet. Runs are less repeatable, and the LLM cache misses from there on. Next: show every writer the project as it was at the start of the round, and new text only through a read that waits.
+- **Writers read what they already see whole** (since 2026-12-07). A read of a file that is in the prompt costs a call. Since d39ff48720 they get every file with its size and have no `list_files`; whether they still read whole files they see is not measured yet.
 - **A writer added a placeholder image nobody asked for** (since 2026-12-07).
 
 ## Benchmark and cost (`benchmark/`, `providers/`)
