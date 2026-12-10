@@ -509,11 +509,18 @@ function duplicates(draft) {
 function undefinedReferences(compiled, draft) {
   const written = draft.segments.filter(s => s.written)
   return (compiled.warnings ?? [])
-    .map(w => String(w.message))
-    .filter(m => UNDEFINED_REF.test(m))
-    .flatMap(m => {
-      const region = written.find(s => s.text.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
-      return region ? [{ fact: 'meets-checks', id: region.id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}` }] : []
+    .filter(w => UNDEFINED_REF.test(String(w.message)))
+    .flatMap(w => {
+      // the line the log names, else the region with the key as an argument ({key} or {a,key}): a key such as
+      // "o", from \cref written bare in prose, is in every region's text
+      const m = String(w.message)
+      const { file, at } = source(w, draft)
+      const line = errorLine(w)
+      const key = /[`']([^']*)'/.exec(m)?.[1] ?? ''
+      const asArgument = new RegExp(`[{,]\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[},]`)
+      const byLine = written.find(s => s.id === regionOf(file, line))
+      const id = byLine?.id ?? written.find(s => asArgument.test(s.text))?.id
+      return id ? [{ fact: 'meets-checks', id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}${byLine ? at(line) : ''}` }] : []
     })
     .slice(0, 3)
 }

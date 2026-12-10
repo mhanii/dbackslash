@@ -137,6 +137,18 @@ describe('planner/checks', function () {
     expect(v.failures[0].text).to.include('fig:a')
   })
 
+  it('finds an undefined reference by its line, and quotes it, not by a key found anywhere', async function () {
+    // EA386585: "use \cref or \eqref" in prose is a reference to `o', which every region's text contains
+    const draft = draftOf(DOC, 'They use \\cref or \\eqref.')
+    const warnings = [{ message: "Reference `o' on page 1 undefined on input line 4.", file: './main.tex' }]
+    const v = await judge(draft, plan(), build({ warnings }))
+    expect(v.failures).to.have.lengthOf(1)
+    expect(v.failures[0]).to.include({ id: 'w1' })
+    expect(v.failures[0].text).to.include('at main.tex:4: They use \\cref or \\eqref.')
+    // on a line no region wrote, a key that is no argument belongs to nobody
+    expect((await judge(draft, plan(), build({ warnings: [{ ...warnings[0], message: "Reference `o' on page 1 undefined on input line 3." }] }))).failures).to.deep.equal([])
+  })
+
   it('a check that cannot be evaluated is not a failure', async function () {
     const v = await judge(draftOf(DOC, 'x'), plan({ kind: 'source_regex', params: { pattern: '(' } }, { kind: 'invented', params: {} }), build({}))
     expect(v.failures).to.deep.equal([])

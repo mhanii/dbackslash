@@ -52,7 +52,8 @@ const PlanSchema = z.object({
     })
   ).default([]),
   tasks: z.array(z.array(z.string()).min(1)).default([]),
-  bibEntries: z.record(z.string(), z.string()).default({}),
+  // an empty list is how models often write "none"
+  bibEntries: z.preprocess(v => (Array.isArray(v) && !v.length ? {} : v), z.record(z.string(), z.string())).default({}),
   checks: Checks,
 })
 

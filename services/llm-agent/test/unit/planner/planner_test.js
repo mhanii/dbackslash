@@ -335,6 +335,12 @@ describe('planner', function () {
     expect(prompts.join('\n')).to.include('project: must contain the exact text "never there"').and.not.include('whose new text it builds on')
   })
 
+  it('takes an empty list of bibliography entries as none', async function () {
+    // EA386585: "bibEntries": [] was rejected, and cost a plan
+    const { results } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: [] }, region('w1', 'New.')])
+    expect(results[0]).to.not.include('Rejected')
+  })
+
   it('reads a check written flat, with its params beside its kind', async function () {
     // 71DF7898: {"kind": "env_count", "name": "itemize", "min": 3} lost its name and could never pass
     const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1', { checks: [{ kind: 'env_count', name: 'itemize', min: 1 }] })] }, region('w1', 'No list.')])
