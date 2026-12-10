@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { describeRequest, runPlanner } from '../../../app/js/planner/index.js'
-import { planSystem } from '../../../app/js/planner/plan.js'
+import { planSystem, planWire } from '../../../app/js/planner/plan.js'
 import { Writer } from '../../../app/js/planner/writer.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
@@ -15,6 +15,13 @@ const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nIntr
  * file before. `compile` gets the project's files and returns what differs from
  * a clean build.
  */
+/** A plan as submit_plan takes it (plan.js planWire). */
+const toWire = p => ({
+  ...p,
+  orders: p.orders?.map(o => ({ ...o, features: o.features?.map(({ kind, ...slots }) => ({ kind, slots: Object.entries(slots).map(([name, value]) => ({ name, value })) })) })),
+  bibEntries: Object.entries(p.bibEntries ?? {}).map(([key, entry]) => ({ key, entry })),
+})
+
 async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]) } = {}) {
   const docs = { ...files }
   stubFetch(async (url, opts) => {
@@ -44,7 +51,8 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
   const usage = { inputTokens: 1, outputTokens: 1 }
   let toRead = readAll ? Object.keys(files) : []
   const callTools = async (tools, calls) => {
-    const toolCalls = calls.map(([toolName, input], i) => ({ toolCallId: `${prompts.length}-${toolName}-${i}`, toolName, input }))
+    // a plan is written as the code reads it, and sent as submit_plan takes it
+    const toolCalls = calls.map(([toolName, input], i) => ({ toolCallId: `${prompts.length}-${toolName}-${i}`, toolName, input: toolName === 'submit_plan' ? toWire(input) : input }))
     const toolResults = []
     for (const c of toolCalls) toolResults.push({ ...c, output: await tools[c.toolName].execute(c.input, { toolCallId: c.toolCallId }) })
     return { toolCalls, toolResults, usage }
@@ -335,16 +343,23 @@ describe('planner', function () {
     expect(prompts.join('\n')).to.include('project: must contain the exact text "never there"').and.not.include('whose new text it builds on')
   })
 
-  it('takes an empty list of bibliography entries as none', async function () {
-    // EA386585: "bibEntries": [] was rejected, and cost a plan
-    const { results } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: [] }, region('w1', 'New.')])
-    expect(results[0]).to.not.include('Rejected')
-  })
 
-  it('reads a check written flat, with its params beside its kind', async function () {
-    // 71DF7898: {"kind": "env_count", "name": "itemize", "min": 3} lost its name and could never pass
-    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1', { checks: [{ kind: 'env_count', name: 'itemize', min: 1 }] })] }, region('w1', 'No list.')])
-    expect(prompts[1]).to.include('must contain at least 1 itemize').and.not.include('undefined')
+
+  it('takes the plan as a strict schema: every field required, no free keys, the checks by kind', function () {
+    const schema = planWire(8)
+    const strict = node => {
+      if (node?.type === 'object') {
+        expect(node.additionalProperties).to.equal(false)
+        expect(node.required).to.have.members(Object.keys(node.properties))
+      }
+      for (const v of Object.values(node ?? {})) if (v && typeof v === 'object') strict(v)
+    }
+    strict(schema)
+    const order = schema.properties.orders.items.properties
+    expect(order.features.items.properties.kind.enum).to.have.lengthOf(8)
+    expect(order.checks.items.anyOf.map(c => c.properties.kind.enum[0])).to.include('env_count').and.not.include('pdf_font')
+    // a flat check cannot be written: its params are an object of their own
+    expect(order.checks.items.anyOf.find(c => c.properties.kind.enum[0] === 'env_count').properties.params.properties).to.have.keys('name', 'min', 'max', 'equals')
   })
 
   it('tells a writer that the PDF facts are of the compile its text was checked on', function () {

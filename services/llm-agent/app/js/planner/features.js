@@ -3,7 +3,8 @@
 /**
  * Document features: what the system knows about building things in LaTeX, as
  * data. A plan names the features of each order, with the slots the request
- * fixes: {"kind": "table", "rows": 5, "multipage": true}. Every feature and
+ * fixes: {"kind": "table", "rows": 5, "multipage": true} (submit_plan takes the
+ * slots as a list of {name, value}: plan.js fromWire). Every feature and
  * every slot may say
  *   is       what it means, and any fact the planner needs to decide well
  *            (the planner reads this)
@@ -355,7 +356,7 @@ const knowledge = (/** @type {string|Knowledge} */ slot) => (typeof slot === 'st
  */
 export const describeFeatures = n =>
   FEATURES.slice(0, n)
-    .map(f => `- {"kind": "${f.kind}", ...}: ${f.is ? `${f.is}. Slots: ` : ''}${Object.entries(f.slots ?? {}).map(([name, slot]) => `${name} (${knowledge(slot).is})`).join(', ')}`)
+    .map(f => `- ${f.kind}: ${f.is ? `${f.is}. Slots: ` : ''}${Object.entries(f.slots ?? {}).map(([name, slot]) => `${name} (${knowledge(slot).is})`).join(', ')}`)
     .join('\n')
 
 /**

@@ -10,7 +10,7 @@ import { Agent, searchEverywhere } from './agent.js'
 import { contentOf } from './draft.js'
 import { isKnown, regionFacts, whenAllowed } from './checks.js'
 import { diagnose } from './diagnose.js'
-import { describeFeatures, expandFeatures } from './features.js'
+import { FEATURES, describeFeatures, expandFeatures } from './features.js'
 import { latexDomain, writeProblem } from './hddl.js'
 import { decompose } from './htn.js'
 import { groupWrites, sortWrites } from './schedule.js'
@@ -29,10 +29,7 @@ import { View } from './view.js'
  *   groups: the orders as they are written, one writer each; tasks: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet; problem: the network in HDDL
  */
 
-// a check written flat ({"kind": "env_count", "name": "itemize"}) has its params beside its kind
-const Checks = z
-  .array(z.looseObject({ kind: z.string(), params: z.record(z.string(), z.any()).optional() }).transform(({ kind, params, ...flat }) => ({ kind, params: params ?? flat })))
-  .default([])
+const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
 
 const PlanSchema = z.object({
   // first, so that it is written before the orders
@@ -52,9 +49,81 @@ const PlanSchema = z.object({
     })
   ).default([]),
   tasks: z.array(z.array(z.string()).min(1)).default([]),
-  // an empty list is how models often write "none"
-  bibEntries: z.preprocess(v => (Array.isArray(v) && !v.length ? {} : v), z.record(z.string(), z.string())).default({}),
+  bibEntries: z.record(z.string(), z.string()).default({}),
   checks: Checks,
+})
+
+/*
+ * What submit_plan takes, as a strict JSON Schema: the provider makes the
+ * model's call fit it, so a plan is never rejected for its shape. Strict mode
+ * allows no optional field and no object with free keys, so every field is
+ * there (null or empty when unused), a feature's slots are a list of
+ * {name, value}, and bibEntries a list of {key, entry}; fromWire turns it into
+ * the plan the code reads.
+ */
+const string = { type: 'string' }
+const integer = { type: 'integer' }
+const boolean = { type: 'boolean' }
+const orNull = s => ({ anyOf: [s, { type: 'null' }] })
+const oneOf = (...values) => ({ type: 'string', enum: values })
+const list = items => ({ type: 'array', items })
+const object = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
+const count = { min: orNull(integer), max: orNull(integer), equals: orNull(integer) }
+
+/** The params of the checks a plan may name, on a region's new text and on the project. */
+const REGION_CHECKS = {
+  source_contains: { text: string, absent: orNull(boolean) },
+  source_regex: { pattern: string, flags: orNull(string), absent: orNull(boolean) },
+  table_dims: { rows: orNull(integer), cols: orNull(integer) },
+  column_widths: { ratios: list({ type: 'number' }) },
+  env_count: { name: string, ...count },
+  paragraph_count: count,
+}
+const PROJECT_CHECKS = {
+  package_loaded: { name: string },
+  pdf_page_count: count,
+  pdf_text_on_page: { text: string, page: orNull(integer), parity: orNull(oneOf('odd', 'even')) },
+  pdf_font: { family: string },
+  pdf_text_position: { text: string, position: oneOf('top', 'middle', 'bottom'), page: orNull(integer) },
+  pdf_no_issue: { issue: oneOf('image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page'), page: orNull(integer) },
+}
+const checks = kinds => list({ anyOf: Object.entries(kinds).map(([kind, params]) => object({ kind: oneOf(kind), params: object(params) })) })
+
+/** @param {number} features  how many features the planner knows */
+export const planWire = features => {
+  const kinds = FEATURES.slice(0, features).map(f => f.kind)
+  return object({
+    // first, so that it is written before the orders
+    items: list(object({ item: string, by: list(string) })),
+    orders: list(
+      object({
+        id: string,
+        path: string,
+        anchor: string,
+        intent: string,
+        features: list(object({ kind: kinds.length ? oneOf(...kinds) : string, slots: list(object({ name: string, value: { anyOf: [string, { type: 'number' }, boolean] } })) })),
+        checks: checks(REGION_CHECKS),
+        keep: list(string),
+        delete: list(string),
+        deps: list(object({ read: string, why: string })),
+        solo: boolean,
+      })
+    ),
+    tasks: list(list(string)),
+    bibEntries: list(object({ key: string, entry: string })),
+    checks: checks(PROJECT_CHECKS),
+  })
+}
+
+/** A check's params without the ones left out (null). */
+const fromWireChecks = (/** @type {any[]} */ cs = []) => cs.map(c => ({ kind: c.kind, params: Object.fromEntries(Object.entries(c.params ?? {}).filter(([, v]) => v != null)) }))
+
+/** The plan submit_plan received, as the code reads it. @param {any} w */
+export const fromWire = w => ({
+  ...w,
+  orders: w.orders?.map(o => ({ ...o, features: o.features?.map(f => ({ kind: f.kind, ...Object.fromEntries((f.slots ?? []).map(s => [s.name, s.value])) })), checks: fromWireChecks(o.checks) })),
+  bibEntries: Object.fromEntries((w.bibEntries ?? []).map(e => [e.key, e.entry])),
+  checks: fromWireChecks(w.checks),
 })
 
 /** @param {number} features  how many features the planner knows @param {string} [image]  the only image file, in a project without any */
@@ -74,7 +143,7 @@ Orders ("orders"), one per region whose text must be written:
 - "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet. "after:<id>" ("after:sec:2", "after:par:4", "after:body" for the end of the document) is the empty place right after that region: use it to add something new between what is there; the writer then writes only the new text.
 - Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings. What holds for the whole document (the style of headings, captions or page headers) is set once, there, so that the text uses the normal commands.
 - "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The writer writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which items go where. Add nothing the request does not ask for (an extra row, column or header) and narrow no item: "captions in bold" is the whole caption, not its label. Do not decide in one order what another one will write: that is a dep.
-- "features": when the request asks for something a feature below describes, name the feature with the slots the request fixes, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that already has text of its own, name no feature for an effect the user did not ask for. When you write a new or empty one, name every feature its text will have.
+- "features": when the request asks for something a feature below describes, name the feature ("kind") with the slots the request fixes, as {"name": "rows", "value": 5}, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that already has text of its own, name no feature for an effect the user did not ask for. When you write a new or empty one, name every feature its text will have.
 - "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols} (only where the request sets or changes the size of a table: a table's size is next to it in the regions read_file lists), column_widths {ratios} (relative widths the request asks for, e.g. [1, 1.5, 1]), env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
 - "keep": ids (inside this region, or the region itself) whose text must stay word for word; code tests it. Name them whenever the region has text that the request does not change.
 - "delete": ids (the same) whose text must be gone; code tests that too. When a whole region goes and nothing replaces it, delete its own anchor and leave the intent empty (""): code then removes it, without a writer.
@@ -93,11 +162,9 @@ Tasks ("tasks"), done by code:
 - ["rename-file", "old.tex", "new.tex"]: rename and update every reference to it.
 - ["remove-file", "old.tex"]: delete a file; also order the places that refer to it.
 
-"bibEntries" {"key": "entry"}: entries code adds to the project's bibliography: BibTeX for a .bib file, \\bibitem for a thebibliography. When a document has none, code sets one up at its end: \\bibitem entries, or BibTeX if the request asks for that or a .bib file. Only when the request asks for a bibliography package or a citation or bibliography style, or the document is new, the bibliography is part of your orders instead: an order with anchor "new" for a .bib file, and its commands in the other orders.
+"bibEntries" [{"key": "...", "entry": "..."}]: entries code adds to the project's bibliography: BibTeX for a .bib file, \\bibitem for a thebibliography. When a document has none, code sets one up at its end: \\bibitem entries, or BibTeX if the request asks for that or a .bib file. Only when the request asks for a bibliography package or a citation or bibliography style, or the document is new, the bibliography is part of your orders instead: an order with anchor "new" for a .bib file, and its commands in the other orders.
 
-Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
-
-submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "keep": [], "delete": [], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
+Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
@@ -121,6 +188,7 @@ export class Planner {
   constructor({ ctx, features, toolNames, image, llm, recordStep, compile = compileAndCheck }) {
     this.ctx = ctx
     this.toolNames = toolNames
+    this.features = features
     this.compile = compile
     this.signal = llm.abortSignal
     this.agent = new Agent({ name: 'plan', system: planSystem(features, image), ctx, llm, recordStep })
@@ -155,12 +223,18 @@ export class Planner {
     if (compileTool) tools.compile_and_check = { ...compileTool, execute: (input, options) => whenAllowed(() => compileTool.execute(input, options), this.signal) }
     tools.submit_plan = tool({
       description: 'Submit the plan. The result says whether it was accepted; if not, correct it and submit it again.',
-      // validated below, so that the planner is told what is wrong
-      inputSchema: jsonSchema(/** @type {any} */ (z.toJSONSchema(PlanSchema, { io: 'input' }))),
+      inputSchema: jsonSchema(/** @type {any} */ (planWire(this.features))),
+      strict: true,
       execute: async raw => {
         if (!mayPlan) return 'Rejected: there are no more plans for this request. Answer the user.'
         if (plan) return 'A plan was already accepted.'
-        const parsed = PlanSchema.safeParse(raw)
+        // a provider without strict mode may send another shape: it is then told what is wrong
+        let parsed
+        try {
+          parsed = PlanSchema.safeParse(fromWire(raw))
+        } catch {
+          return 'Rejected: the plan does not have the shape of submit_plan.'
+        }
         if (!parsed.success) return `Rejected: ${parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}.`
         const measured = t => ['fix-errors', 'fit'].includes(t[0])
         const asked = parsed.data.tasks.filter(measured)

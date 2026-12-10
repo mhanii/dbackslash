@@ -57,7 +57,8 @@ module.exports = {
     // with a key, @deepseek/... models go straight to the DeepSeek API, not Portkey
     deepseek: {
       apiKey: process.env.DEEPSEEK_API_KEY || '',
-      baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+      // the beta endpoint: the planner's submit_plan is a strict tool, which only it enforces
+      baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/beta',
     },
     portkey: {
       apiKey: process.env.PORTKEY_API_KEY || '',
