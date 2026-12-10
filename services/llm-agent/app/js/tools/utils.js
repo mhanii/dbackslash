@@ -36,6 +36,23 @@ export function webUrl() {
   return settings.apis.web.url
 }
 
+/**
+ * A call to web's internal API; its JSON answer, or null.
+ * @param {'GET'|'POST'} method
+ * @param {string} path
+ * @param {object} [body]
+ */
+export async function callWeb(method, path, body) {
+  const res = await fetch(new URL(path, webUrl()), {
+    method,
+    headers: { Authorization: basicAuth(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!res.ok) throw new Error(`${method} ${path} failed with HTTP ${res.status}`)
+  return await res.json().catch(() => null)
+}
+
 export function basicAuth() {
   return (
     'Basic ' +

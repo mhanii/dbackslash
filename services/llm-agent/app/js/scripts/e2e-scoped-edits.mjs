@@ -23,7 +23,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import minimist from 'minimist'
 import Settings from '@overleaf/settings'
-import { AgentPipeline } from '../benchmark/pipelines/AgentPipeline.js'
+import { AgentPipeline, benchmarkOwner } from '../benchmark/pipelines/AgentPipeline.js'
 import { CompileEvaluator } from '../benchmark/evaluator/CompileEvaluator.js'
 import { resolveAnchor } from '../latex/structure.js'
 import { mongoClient } from '../mongodb.js'
@@ -286,15 +286,6 @@ function goldSpan(seed, id) {
   return a && [id.startsWith('after:') ? a.to : a.from, a.to]
 }
 
-async function ownerId() {
-  if (process.env.BENCHMARK_USER_ID) return process.env.BENCHMARK_USER_ID
-  const user = await mongoClient
-    .db()
-    .collection('users')
-    .findOne({}, { projection: { _id: 1 }, sort: { _id: 1 } })
-  if (!user) throw new Error('no users; create an admin at /launchpad first')
-  return user._id.toString()
-}
 
 async function main() {
   // sanity: gold anchors exist in the seed
@@ -303,7 +294,7 @@ async function main() {
       if (!goldSpan(s.seed ?? SEED, g)) throw new Error(`${s.id}: gold anchor ${g} not in seed`)
     }
   }
-  const userId = await ownerId()
+  const userId = await benchmarkOwner()
   const compiler = new CompileEvaluator({ clsiUrl: Settings.apis?.clsi?.url })
   const agents = String(argv.agents).split(',')
   const scenarios = SCENARIOS.filter(s => !argv.only || String(argv.only).split(',').includes(s.id))

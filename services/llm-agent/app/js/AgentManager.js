@@ -13,7 +13,7 @@ import {
 import { runAgentLoop } from './agentLoop.js'
 import { getAgent, defaultAgent } from './agents/registry.js'
 import { buildTools } from './tools/index.js'
-import { basicAuth, webUrl } from './tools/utils.js'
+import { callWeb } from './tools/utils.js'
 import { createModel } from './providers/vercelPortkey.js'
 import { calcCostUsd } from './cost/priceTable.js'
 import { ContextManager } from './context/ContextManager.js'
@@ -27,14 +27,7 @@ import {
 } from './context/seeders.js'
 
 /** Tell web about a run: 'complete', 'cancelled' or 'tool-call'. */
-async function notifyWeb(projectId, event, payload) {
-  const response = await fetch(new URL(`/internal/project/${projectId}/agent/${event}`, webUrl()), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: basicAuth() },
-    body: JSON.stringify(payload),
-  })
-  if (!response.ok) throw new Error(`agent ${event} callback failed with HTTP ${response.status}`)
-}
+const notifyWeb = (projectId, event, payload) => callWeb('POST', `/internal/project/${projectId}/agent/${event}`, payload)
 
 /**
  * Store how the run ended and tell web, which shows it in the chat; the user
