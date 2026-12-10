@@ -44,7 +44,7 @@ describe('runAgentLoop', function () {
       { role: 'assistant', content: [{ type: 'reasoning', text: 'think' }, { type: 'tool-call', toolCallId: 'a', toolName: 'grep', input: { pattern: 'x' } }] },
       { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'a', toolName: 'grep', output: { type: 'text', value: 'out a' } }] },
     ])
-    expect(steps.map(s => s.usage)).to.deep.equal([{ inputTokens: 10, outputTokens: 2 }, { inputTokens: 20, outputTokens: 3 }])
+    expect(steps.map(s => s.usage)).to.deep.equal([{ inputTokens: 10, outputTokens: 2, cachedInputTokens: 0 }, { inputTokens: 20, outputTokens: 3, cachedInputTokens: 0 }])
     expect(steps[0].output.toolCalls).to.have.lengthOf(1)
   })
 

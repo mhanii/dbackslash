@@ -8,7 +8,7 @@ import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { Agent, searchEverywhere } from './agent.js'
 import { contentOf } from './draft.js'
-import { isKnown, regionFacts, whenAllowed } from './checks.js'
+import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
 import { latexDomain, writeProblem } from './hddl.js'
@@ -219,8 +219,6 @@ export class Planner {
         return text
       },
     }
-    const compileTool = tools.compile_and_check
-    if (compileTool) tools.compile_and_check = { ...compileTool, execute: (input, options) => whenAllowed(() => compileTool.execute(input, options), this.signal) }
     tools.submit_plan = tool({
       description: 'Submit the plan. The result says whether it was accepted; if not, correct it and submit it again.',
       inputSchema: jsonSchema(/** @type {any} */ (planWire(this.features))),

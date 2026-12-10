@@ -72,7 +72,7 @@ function describeResult({ failures, notes, pages }, view, mayPlan) {
     `Your plan was carried out, and ${pages ? `the project compiled (${pages} pages)` : 'the project did not compile'}. ${failures.length ? `This is not right, and the writers could not fix it:\n${list(failures)}` : 'The result has everything the plan says: every fact was tested.'}`,
     notes.length && `Notes of the writers:\n${list(notes)}`,
     open && `Project map, as it is now:\n${view.map()}`,
-    open ? 'Submit a plan for what is not right, if that can solve it; otherwise answer the user.' : 'Answer the user now.',
+    open ? 'Submit a plan for what is not right, if that can solve it; otherwise answer the user.' : 'Answer the user now, from your plan and this result: together they say what changed, so read and check nothing more.',
   ]
     .filter(Boolean)
     .join('\n\n')

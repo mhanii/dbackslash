@@ -564,7 +564,7 @@ describe('planner', function () {
     const compile = () => ({ success: false, errors: [{ message: `Bad ${n}.` }] })
     const { results, steps, reply } = await run({ 'main.tex': DOC }, replies, { compile, after: [plan, plan, plan, 'It does not work.'] })
     expect(steps.filter(s => s === 'summary')).to.have.lengthOf(3)
-    expect(results[2]).to.include('Answer the user now.').and.not.include('Project map')
+    expect(results[2]).to.include('Answer the user now, from your plan and this result').and.not.include('Project map')
     expect(reply).to.equal('It does not work.')
   })
 

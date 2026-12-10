@@ -103,11 +103,14 @@ const BENCH_MULTI_FILE_TOOLS = [
 // its size and parts (no list_files, get_outline); pdf_facts says what is on a
 // page (get_pdf_page sends an image as text). It writes no LaTeX: how to write
 // it (skills, the manual) is for the writers.
-const PLANNER_TOOLS = ['read_file', 'grep', 'check_syntax', 'compile_and_check', 'pdf_facts', 'ask_question']
+// the planner is told whether the result compiled, so it needs no compile tool of its own (6 uses in 269 calls
+// of TeXpert and the edit scenarios, for ~1k tokens in each)
+const PLANNER_TOOLS = ['read_file', 'grep', 'pdf_facts', 'ask_question']
 const WRITER_TOOLS = ['read_file', 'grep', 'get_outline', 'list_skills', 'read_skill', 'search_docs']
 
 // No user, skills or manual in the benchmark (see above).
-const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(t => t !== 'ask_question')
+// a benchmark project starts as a skeleton of three lines: nothing to grep
+const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(t => !['ask_question', 'grep'].includes(t))
 const BENCH_WRITER_TOOLS = WRITER_TOOLS.filter(t => !['list_skills', 'read_skill', 'search_docs'].includes(t))
 
 export const AGENT_REGISTRY = {

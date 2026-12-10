@@ -4,7 +4,7 @@ import { generateText } from 'ai'
 
 /**
  * @callback RecordStep  stores one LLM call as a step of the run
- * @param {{name: string, startedAt: Date, finishedAt: Date, input: unknown, output: unknown, usage: {inputTokens: number, outputTokens: number}}} step
+ * @param {{name: string, startedAt: Date, finishedAt: Date, input: unknown, output: unknown, usage: {inputTokens: number, outputTokens: number, cachedInputTokens?: number}}} step
  * @returns {Promise<void>}
  */
 
@@ -80,6 +80,8 @@ export async function runAgentLoop({
           result.usage?.inputTokens ?? result.usage?.promptTokens ?? 0,
         outputTokens:
           result.usage?.outputTokens ?? result.usage?.completionTokens ?? 0,
+        // what the provider read from its prompt cache, billed for less
+        cachedInputTokens: result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
       },
     })
 
