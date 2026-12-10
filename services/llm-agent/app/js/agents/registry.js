@@ -99,15 +99,16 @@ const BENCH_MULTI_FILE_TOOLS = [
   'compile_and_check',
 ]
 
-// What the htn planner reads the project with. Not get_pdf_page: its image
-// reaches the model as base64 text; pdf_facts says what is on a page. Not
-// list_files: its map lists every file with its size.
-const PLANNER_TOOLS = READONLY_ALLOWED_TOOLS.filter(t => !['get_pdf_page', 'list_files'].includes(t))
+// What the htn planner reads the project with: its map lists every file with
+// its size and parts (no list_files, get_outline); pdf_facts says what is on a
+// page (get_pdf_page sends an image as text). It writes no LaTeX: how to write
+// it (skills, the manual) is for the writers.
+const PLANNER_TOOLS = ['read_file', 'grep', 'check_syntax', 'compile_and_check', 'pdf_facts', 'ask_question']
+const WRITER_TOOLS = ['read_file', 'grep', 'get_outline', 'list_skills', 'read_skill', 'search_docs']
 
 // No user, skills or manual in the benchmark (see above).
-const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(
-  t => !['ask_question', 'list_skills', 'read_skill', 'search_docs'].includes(t)
-)
+const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(t => t !== 'ask_question')
+const BENCH_WRITER_TOOLS = WRITER_TOOLS.filter(t => !['list_skills', 'read_skill', 'search_docs'].includes(t))
 
 export const AGENT_REGISTRY = {
   default: {
@@ -243,6 +244,7 @@ export const AGENT_REGISTRY = {
     maxSteps: 25,
     features: 50,
     plannerTools: PLANNER_TOOLS,
+    writerTools: WRITER_TOOLS,
   },
 
   'bench-htn': {
@@ -254,6 +256,9 @@ export const AGENT_REGISTRY = {
     maxSteps: 40,
     features: 50,
     plannerTools: BENCH_PLANNER_TOOLS,
+    writerTools: BENCH_WRITER_TOOLS,
+    // its projects have no image files
+    image: 'example-image',
   },
 }
 

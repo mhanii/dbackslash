@@ -28,23 +28,24 @@ import { Planner } from './plan.js'
  *   ctx: import('../types.js').RunContext,
  *   features: number,
  *   toolNames: string[],
+ *   writers: import('./writer.js').Writing,
  *   llm: {model: any, temperature?: number, abortSignal: AbortSignal, generate?: any},
  *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: {inputTokens?: number, outputTokens?: number, latencyMs?: number, trace?: object}, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
- * }} p  toolNames: what the planner may read with; recordStep: for its calls; and those of the writers; record: what code finds after each compile
+ * }} p  toolNames: what the planner may read with; writers: how its writers work; recordStep: for its calls; and those of the writers; record: what code finds after each compile
  * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
-export async function runPlanner({ input, ctx, features, toolNames, llm, recordStep, record, build }) {
+export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build }) {
   const request = describeRequest(input, ctx)
-  const planner = new Planner({ ctx, features, toolNames, llm, recordStep, compile: build?.compile })
+  const planner = new Planner({ ctx, features, toolNames, image: writers.image, llm, recordStep, compile: build?.compile })
   let draft = await Draft.load(ctx)
   let next = await planner.next(draft, view => describeStart(request, selectedLines(input, ctx), view))
   /** @type {{plan: import('./plan.js').Plan, result: Awaited<ReturnType<typeof executePlan>>}|undefined} */
   let last
   for (let plans = 1; next?.plan; plans++) {
     const { plan } = next
-    const result = await executePlan({ request, plan, draft, llm, recordStep, record, build })
+    const result = await executePlan({ request, plan, draft, writers, llm, recordStep, record, build })
     await record('summary', {}, { orders: plan.orders.length, actions: plan.actions.length, ...result })
     last = { plan, result }
     draft = await Draft.load(ctx, draft)
@@ -68,7 +69,7 @@ const list = items => items.map(i => `- ${i}`).join('\n')
 function describeResult({ failures, notes, pages }, view, mayPlan) {
   const open = mayPlan && (failures.length > 0 || notes.length > 0)
   return [
-    `Your plan was carried out, and the project compiled${pages ? ` (${pages} pages)` : ': there is no PDF'}. ${failures.length ? `This is not right, and the writers could not fix it:\n${list(failures)}` : 'The result has everything the plan says: every fact was tested.'}`,
+    `Your plan was carried out, and ${pages ? `the project compiled (${pages} pages)` : 'the project did not compile'}. ${failures.length ? `This is not right, and the writers could not fix it:\n${list(failures)}` : 'The result has everything the plan says: every fact was tested.'}`,
     notes.length && `Notes of the writers:\n${list(notes)}`,
     open && `Project map, as it is now:\n${view.map()}`,
     open ? 'Submit a plan for what is not right, if that can solve it; otherwise answer the user.' : 'Answer the user now.',

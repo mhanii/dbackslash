@@ -8,29 +8,41 @@ How this file works:
 - Each item: a short title, since when, what shows it (a task id, a run, a commit), and the next step if one is known.
 - A design decision that needs the owner is marked **(ask)**.
 
-## Planner (`planner/plan.js`, `planner/view.js`)
+The items of 2026-12-10 come from reading the whole loop, from the request to the reply, against the prompts of run `6b19d24f1cd3b953dabff1c7` (TeXpert FC3CAD6C, on fd175dead3).
 
-- **Input tokens are about 10 times those of the planner before tools** (since 2026-12-07). TeXpert Hard, `hard-htn-current.jsonl`: per task 3.9 planner calls of 8.7k input each (34k) and 3.6 writer calls of 6.2k (22k), against 5.7k in all for one plan and one write. Each call sends the prompt again, with 50 features and the tool descriptions (about 6.6k); the planner reads a document of three lines (1.6 reads per task), and the answer to the user is a call of about 10k. The 6 rejected plans (0.15 calls per task, all `add-part` naming the new file) and `list_files` are gone since d39ff48720; the edit scenarios went from 41k to 34.5k. Still about 3.3 planner calls per request: read, plan, answer. Next: features as one line each, and the parts that do not change first. **(ask)** showing small files whole in the map, so the read is not needed, and a cheaper answer to the user. Judge each change on the edit scenarios and on cost. **(ask)** before a TeXpert run.
+## Planner (`planner/plan.js`, `planner/view.js`, `planner/index.js`)
+
+- **Input tokens are about 10 times those of the planner before tools** (since 2026-12-07). TeXpert Hard on fd175dead3: 42.8k input per task, 3.77 planner calls (1.55 reads). Each call sends the system prompt again, with 50 features (about 6.6k), and the answer to the user is a call of about 9-10k (FC3CAD6C step 19: 9.2k for three sentences). Next: features as one line each, the parts that do not change first, a cheaper answer to the user. Judge each change on the edit scenarios and on cost. **(ask)** before a TeXpert run.
+- **The HDDL problem of every plan is built and thrown away** (since 2026-12-10). `fitPlan` writes `plan.problem` (with an ordering of every pair of tasks), and nothing reads it at run time; the check with pandaPI used a script outside the repository. Next: build it only where it is used, or record it.
 - **The planner's context across chat messages is designed but not built** (agreed 2026-12-07). Each request starts a new planner, which gets only the earlier messages (`describeRequest`: every user message, the last replies). Agreed: the planner's conversation is kept (user messages, its reasoning, replies), its plans and their result in short, each file it read as one line ("read results.tex sec:2"), the map rebuilt; the writers' prompts and reads are dropped.
 - **A wrong check from the planner costs a second plan** (since 2026-12-07). `booktabs-table` of `e2e-scoped-edits.mjs`, 2026-12-09: a check of 5 rows on a table of 4 failed, the writer could not meet it, and a second plan was needed. A check can also bend the document towards something the user did not ask for.
+- **The planner reads the project again before it answers** (since 2026-12-10). Edit scenarios on the worktree of 2026-12-10, `booktabs-table`, `add-citation` and `fit-table`: after "every fact was tested", it reads the region "to say what changed" or to check a writer's note, one call each; on fd175dead3 it did not. Its reasoning cites "Say only what is in the result". Next: tell it what changed, so it needs no read.
+- **The planner gave the preamble an order with a feature only text can meet** (since 2026-12-10). FC3CAD6C: `page-breaks: minPages 6` on the preamble order w1, whose writer is then told "enough content for the pages the request asks for" and can write no content.
+
+## Writers: what they see (`planner/context.js`, `planner/writer.js`)
+
+- **The writer's tools read two different projects** (since 2026-12-10). `read_file` reads the draft, and waits for whoever is writing the lines; `grep` and `get_outline` read the live document and wait for nobody, so they return old text of a region being rewritten, and know no file that is still only in the draft.
+- **New files are listed as "0 lines, 0 characters"** (since 2026-12-10), next to the "others" line that says someone writes them.
+- **What a writer sees depends on how fast the others are** (since 2026-12-07). Its first prompt shows the project, and the list of files, as they are when it starts, so the same answers lead to other requests. F5AA57C3 and 1D3ECE2D, replayed on 2026-12-09: another writer had or had not written yet. Runs are less repeatable, and the LLM cache misses from there on. Next: show every writer the project as it was at the start of the round, and new text only through a read that waits.
+- **Writers look up which packages are loaded, and avoid the others** (since 2026-12-10). `three-files` on 2026-12-10: a writer saw "%% (956 characters not shown)" for the preamble of `main.tex`, read it twice, and wrote `\hline` because booktabs was not loaded; in `booktabs-table` a writer left a note that booktabs must be loaded. The system prompt says packages a writer uses are loaded for it. Next: find why the preamble is hidden from a writer of another file.
+- **Writers read what they already see whole** (since 2026-12-07). A read of a file that is in the prompt costs a call. Since d39ff48720 they get every file with its size and have no `list_files`; whether they still read whole files they see is not measured yet.
+
+## Prompt texts: features, checks, tools (`planner/features.js`, `planner/checks.js`, `tools/prompts/`)
+
+- **What a writer in the app does when a figure has no image file is not decided** (since 2026-12-07). Since 2026-12-10 the features name no placeholder image, and only `bench-htn` gives its writers one (`image: 'example-image'`, `agents/registry.js`); before, the figure feature listed `example-image-a`, `-b`, `-c`, and writers invented `-d`, `-1` … `-4`, `-3x2`, `-square` (fd175dead3, 7 errors). **(ask)**
+- **`pdf_facts` says it compiles, for writers it does not** (since 2026-12-10). Writers get the facts of the round's shared compile. Also every overfull report is an issue twice, as `overfull_box` and as `overflow` (`pdf/facts.js`).
+- **Advice to fit a table named a line of text** (since 2026-12-10). FC3CAD6C step 14: "16pt too wide at main.tex:83: The matrix below arranges…", with the advice for a long formula or URL, while the table came a few lines later. Not known yet whether the log or `tooBig`/`howToFit` places it there: read the log of that compile.
+
+## Messages (`context/render.js`)
+
+- **Text next to a tool call is replayed after the tool results** (since 2026-12-10). `runAgentLoop` adds reasoning, calls, results, then the text of the same step, and `renderContextItems` keeps that order, so the model sees its remark after the answers to its calls.
 
 ## Checks (`planner/checks.js`)
 
-- **TikZ labels that overlap lines or boxes are not noticed** (since 2026-12-07). No check looks at the drawing.
-- **Column widths the plan asks for are not checked** (since 2026-12-07). 7981DE93 (2026-12-07): 1 : 1.5 : 1 was asked, three equal columns were written, and every check passed. It scored 10 in the next run, but nothing tests it.
-
-## Writers (`planner/writer.js`, `planner/turns.js`)
-
-- **What a writer sees depends on how fast the others are** (since 2026-12-07). Its first prompt shows the project, and the list of files, as they are when it starts, so the same answers lead to other requests. F5AA57C3 and 1D3ECE2D, replayed on 2026-12-09: another writer had or had not written yet. Runs are less repeatable, and the LLM cache misses from there on. Next: show every writer the project as it was at the start of the round, and new text only through a read that waits.
-- **Writers read what they already see whole** (since 2026-12-07). A read of a file that is in the prompt costs a call. Since d39ff48720 they get every file with its size and have no `list_files`; whether they still read whole files they see is not measured yet.
-- **A writer added a placeholder image nobody asked for** (since 2026-12-07).
+- **TikZ labels that overlap each other are not noticed** (since 2026-12-07). Since fd175dead3 a label with a line or the edge of a box under it is found; text on text is not.
 
 ## Benchmark and cost (`benchmark/`, `providers/`)
 
 - **Costs ignore DeepSeek's own prompt cache** (since 2026-12-09). DeepSeek answers a repeated start of a prompt from its cache (4,608 of 4,845 input tokens in a test) at a lower price, which `cost/priceTable.js` does not know. Reported costs are higher than what is paid.
 - **An API error stops a task** (since 2026-12-09). "Failed to process successful response" ended EB5256AD and 7D2F1053 in `hard-htn-current.jsonl`; run again, they scored 9 and 8. Nothing retries the call.
 - **A date in the PDF makes runs differ** (since 2026-12-09). 6BC0E705 prints the time of the compile, `pdf_facts` shows it to the writer, and the request is new in every run: the LLM cache cannot answer it.
-
-## Reviews
-
-- **Greptile has not reviewed PR #65 since 2026-12-07** (3/5 on `93d83dab19`), although commits were pushed since. Next: its retrigger link, once.

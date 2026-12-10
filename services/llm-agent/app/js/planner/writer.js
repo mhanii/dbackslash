@@ -11,10 +11,10 @@ import { contentOf } from './draft.js'
 
 /** LLM calls for one answer. */
 const MAX_STEPS = 10
-// no list_files: the files of the project are in every prompt
-const READ_TOOLS = ['read_file', 'grep', 'get_outline']
 
-const SYSTEM = `You are a writer in a LaTeX editing system. A planner has decided what changes; you write it, and others write other parts at the same time. Code puts your text in the document, compiles it and checks it, and comes back to you if something is not right. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. The user's words come first: where the intent asks for less than, or other than, what the user asked for there, do what the user asked. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. A column that wraps is wide enough for its longest word, the header's too, and is left-aligned (>{\\raggedright\\arraybackslash}p{..}): justified text in a narrow column has ugly gaps. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
+/** @typedef {{tools: string[], image?: string}} Writing  tools: what writers read with (agents/registry.js); image: the only image file they use */
+
+const SYSTEM = `You are a writer in a LaTeX editing system. A planner has decided what changes; you write it, and others write other parts at the same time. Code puts your text in the document, compiles it and checks it, and comes back to you if something is not right. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. The user's words come first: where the intent asks for less than, or other than, what the user asked for there, do what the user asked. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. A new file is loaded by code, at the place the plan chose, once it is written: do not load it yourself unless your order says so. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. A column that wraps is wide enough for its longest word, the header's too, and is left-aligned (>{\\raggedright\\arraybackslash}p{..}): justified text in a narrow column has ugly gaps. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 Text an order keeps must stay in its region word for word, and text it deletes must be gone.
 
@@ -51,11 +51,11 @@ export class Writer {
    * @param {{
    *   orders: import('./plan.js').Order[], after: Writer[],
    *   request: string, plan: import('./plan.js').Plan, draft: import('./draft.js').Draft,
-   *   turns: import('./turns.js').Turns, team: Writer[],
+   *   turns: import('./turns.js').Turns, team: Writer[], writers: Writing,
    *   llm: import('./agent.js').Llm, recordStep: import('../agentLoop.js').RecordStep,
    * }} p  after: the writers whose text it needs; team: all the writers
    */
-  constructor({ orders, after, request, plan, draft, turns, team, llm, recordStep }) {
+  constructor({ orders, after, request, plan, draft, turns, team, writers, llm, recordStep }) {
     this.request = request
     this.plan = plan
     this.draft = draft
@@ -64,8 +64,12 @@ export class Writer {
     this.orders = orders
     this.after = after
     this.place = Math.min(...orders.map(o => draft.segments.findIndex(s => s.id === o.id)))
-    this.agent = new Agent({ name: 'write', system: SYSTEM, ctx: draft.ctx, llm, recordStep })
+    this.toolNames = writers.tools
+    const image = writers.image ? `\n\nThe project has no image files: every image is \\includegraphics{${writers.image}}, never another file.` : ''
+    this.agent = new Agent({ name: 'write', system: SYSTEM + image, ctx: draft.ctx, llm, recordStep })
     this.started = false
+    /** @type {Map<string|null, string>} */
+    this.submitted = new Map()
   }
 
   /** @param {string|null} id */
@@ -83,14 +87,15 @@ export class Writer {
     const message = this.started ? fixPrompt(this, failures, worse, preambles) : writePrompt(this, failures.map(f => f.text), preambles)
     this.started = true
     const answer = await this.agent.say(message, { tools: this.tools(evidence), maxSteps: MAX_STEPS })
-    applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))
+    // the next turn shows a region again only if code changed it since
+    for (const [id, text] of applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))) this.submitted.set(id, text)
     return [...answer.replace(REGION, '').matchAll(/^NOTE: *(.+)/gm)].map(m => m[1])
   }
 
   /** @param {Omit<import('./checks.js').Evidence, 'text'>} [evidence] */
   tools(evidence) {
     const pdf = evidence?.pdf
-    const tools = searchEverywhere(buildTools(this.draft.ctx, [...READ_TOOLS, ...(pdf ? ['pdf_facts'] : [])]))
+    const tools = searchEverywhere(buildTools(this.draft.ctx, [...this.toolNames, ...(pdf ? ['pdf_facts'] : [])]))
     const read = tools.read_file
     tools.read_file = { ...read, execute: async (input, options) => (await this.read(input)) ?? (await read.execute(input, options)) }
     // the compile that all writers share: nobody starts one of their own
@@ -127,7 +132,7 @@ export class Writer {
     const start = now(first).from + (first.segment.text === first.text ? Math.max(0, fromLine - first.from) : 0)
     const end = now(last).to - (last.segment.text === last.text ? Math.max(0, last.to - toLine) : 0)
     const lines = contentOf(file).split('\n').slice(start - 1, end).map((line, i) => `${start + i}: ${line}`)
-    const changing = linesOf(file).filter(s => old.includes(s.segment)).map(s => `(Lines ${s.from}-${s.to} are the old text. Someone else is changing it: ${this.plan.orders.find(o => o.id === s.segment.id)?.intent.split('\n')[0].slice(0, 200)})`)
+    const changing = linesOf(file).filter(s => old.includes(s.segment)).map(s => `(Lines ${s.from}-${s.to} are the old text: ${s.segment.id} rewrites it)`)
     return [...lines, ...changing].join('\n')
   }
 }
@@ -151,7 +156,7 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
     ...showProject(draft, plan, orders, preambles),
     fileList(draft),
     `Work orders:\n${orders.map(showOrder).join('\n\n')}`,
-    others.length && `Others do the rest of the request, so do not write it:\n${others.map(o => `- ${o.path} ${o.anchor}: ${o.intent.split('\n')[0].slice(0, 200)}`).join('\n')}`,
+    others.length && `Others do the rest of the request, so do not write it:\n${others.map(o => `- ${o.id} (${o.path} ${o.anchor}): ${o.intent.split('\n')[0]}`).join('\n')}`,
     plan.checks.length && `Checks on the whole project:\n${plan.checks.map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
     failures.length && `What is wrong with the current text:\n${failures.map(f => `- ${f}`).join('\n')}`,
   ]
@@ -160,13 +165,12 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
 }
 
 /** @param {Writer} writer @param {import('./checks.js').Failure[]} failures @param {string[]} worse @param {string[]} preambles */
-function fixPrompt({ draft }, failures, worse, preambles) {
-  const regions = draft.segments.filter(s => failures.some(f => f.id === s.id) || preambles.includes(s.id ?? ''))
+function fixPrompt({ draft, submitted }, failures, worse, preambles) {
+  const regions = draft.segments.filter(s => (failures.some(f => f.id === s.id) || preambles.includes(s.id ?? '')) && submitted.get(s.id) !== s.text)
   return [
     `The document was compiled and checked with your text in it. This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
     worse.length && `Your last attempt was undone, because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
-    `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
-    fileList(draft),
+    regions.length && `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
     'Fix only what is not right, keep the rest as it is, and submit the complete text of each region you change.',
   ]
     .filter(Boolean)
@@ -184,8 +188,10 @@ const REGION = /<region\s+id=["'“”]([^"'“”]+)["'“”][^>]*>\n?([\s\S]*
  * @param {string} reply
  * @param {import('./draft.js').Draft} draft
  * @param {(id: string) => boolean} may  the regions it was given
+ * @returns {Map<string, string>} the text of each region as the writer gave it, before code adds to it
  */
 export function applyReply(reply, draft, may) {
+  const given = new Map()
   for (const [, id, block] of reply.matchAll(REGION)) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
@@ -203,9 +209,11 @@ export function applyReply(reply, draft, may) {
     const [, before, after] = /** @type {RegExpExecArray} */ (/^(\s*)[\s\S]*?(\s*)$/.exec(segment.text))
     segment.text = segment.text.trim() ? before + text.trim() + after : segment.text ? `${before}${text.trim()}\n` : apart(file, segment, text)
     segment.written = true
+    given.set(id, segment.text)
     if (/\.tex$/i.test(file.path)) {
       for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
       for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
     }
   }
+  return given
 }

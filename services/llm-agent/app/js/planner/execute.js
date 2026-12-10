@@ -25,20 +25,21 @@ const MAX_FIXES = 2
 /**
  * @param {{
  *   request: string, plan: import('./plan.js').Plan, draft: import('./draft.js').Draft,
+ *   writers: import('./writer.js').Writing,
  *   llm: import('./agent.js').Llm,
  *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: any, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
  * }} p
  */
-export async function executePlan({ request, plan, draft, llm, recordStep, record, build }) {
+export async function executePlan({ request, plan, draft, writers, llm, recordStep, record, build }) {
   const turns = new Turns()
   /** @type {Writer[]} */
   const team = []
   /** @param {string[]} ids @param {string[][]} [after] */
   const hire = (ids, after = []) => {
     const needs = team.filter(w => after.some(g => w.owns(g[0])))
-    team.push(new Writer({ orders: plan.orders.filter(o => ids.includes(o.id)), after: needs, request, plan, draft, turns, team, llm, recordStep }))
+    team.push(new Writer({ orders: plan.orders.filter(o => ids.includes(o.id)), after: needs, request, plan, draft, turns, team, writers, llm, recordStep }))
   }
   for (const g of plan.groups) hire(g.ids, g.after.map(a => a.ids))
 
@@ -54,8 +55,9 @@ export async function executePlan({ request, plan, draft, llm, recordStep, recor
    */
   const perform = async (actions, { failures, worse, evidence }) => {
     done.push(...actions)
+    // an action is only for its effects: one whose effects hold already, because a writer did it, is not done
     const act = async calls => {
-      for (const { name, args } of calls) await ACTIONS[name]({ draft, plan, failures }, ...args)
+      for (const call of calls) if (unmetEffects([call], factsWith(failures)).length) await ACTIONS[call.name]({ draft, plan, failures }, ...call.args)
     }
     const toWrite = new Set(actions.filter(a => a.name === 'write').map(a => a.args[0]))
     const code = actions.filter(a => a.name !== 'write')
@@ -101,9 +103,10 @@ export async function executePlan({ request, plan, draft, llm, recordStep, recor
   /** Compile, and compare the result with the plan. */
   const inspect = async () => {
     const verdict = await judge(draft, plan, build, llm.abortSignal)
-    // what a writer alone did wrong needs no place in the log
-    const only = plan.groups.length === 1 ? plan.groups[0].ids[0] : null
-    const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? only }))
+    // what no region explains (the PDF, an unordered preamble) is for the order that wrote the most lines
+    const lines = s => s.text.split('\n').length
+    const most = draft.segments.filter(s => s.written && plan.orders.some(o => o.id === s.id)).sort((a, b) => lines(b) - lines(a))[0]?.id ?? null
+    const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? most }))
     failures.push(...outdated(failures, plan.orders))
     // the facts about regions are in the failures already
     const regional = regionFacts([], [])

@@ -53,8 +53,8 @@ const PlanSchema = z.object({
   checks: Checks,
 })
 
-/** @param {number} features  how many features the planner knows */
-export const planSystem = features => `You are the planner of a LaTeX editing system. From the user's request and a map of the project (every file with its lines and characters, its sections, line numbers) you decide exactly what will change. Writers then write the regions you order, several at the same time. Each sees the request, its orders, the text around its regions, the preamble and the names of all labels and citation keys, and can look up the rest. Code does your tasks before that, compiles the result and tests whether the plan was followed; what is not right goes back to whoever can fix it. At the end you get the result.
+/** @param {number} features  how many features the planner knows @param {string} [image]  the only image file, in a project without any */
+export const planSystem = (features, image) => `You are the planner of a LaTeX editing system. From the user's request and a map of the project (every file with its lines and characters, its sections, line numbers) you decide exactly what will change. Writers then write the regions you order, several at the same time. Each sees the request, its orders, the text around its regions, the preamble and the names of all labels and citation keys, and can look up the rest. Code does your tasks before that, compiles the result and tests whether the plan was followed; what is not right goes back to whoever can fix it. At the end you get the result.
 
 How you work:
 - Read what the request is about before you plan. read_file returns the text and the ids of the paragraphs and environments in it. You can only order regions whose text you have read completely; empty regions and new files need no reading. Read only what you need, and when you know several places, read them in one step.
@@ -93,7 +93,7 @@ Tasks ("tasks"), done by code:
 
 Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.
 
-submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "keep": [], "delete": [], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}`
+submit_plan takes {"items": [{"item": "...", "by": ["w1"]}], "orders": [{"id": "w1", "path": "main.tex", "anchor": "...", "intent": "...", "features": [{"kind": "...", ...}], "checks": [{"kind": "...", "params": {}}], "keep": [], "delete": [], "deps": [], "solo": false}], "tasks": [], "bibEntries": {}, "checks": []}${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
@@ -108,17 +108,18 @@ export class Planner {
    *   ctx: import('../types.js').RunContext,
    *   features: number,
    *   toolNames: string[],
+   *   image?: string,
    *   llm: import('./agent.js').Llm,
    *   recordStep: import('../agentLoop.js').RecordStep,
    *   compile?: import('./checks.js').Build['compile'],
    * }} p
    */
-  constructor({ ctx, features, toolNames, llm, recordStep, compile = compileAndCheck }) {
+  constructor({ ctx, features, toolNames, image, llm, recordStep, compile = compileAndCheck }) {
     this.ctx = ctx
     this.toolNames = toolNames
     this.compile = compile
     this.signal = llm.abortSignal
-    this.agent = new Agent({ name: 'plan', system: planSystem(features), ctx, llm, recordStep })
+    this.agent = new Agent({ name: 'plan', system: planSystem(features, image), ctx, llm, recordStep })
   }
 
   /**

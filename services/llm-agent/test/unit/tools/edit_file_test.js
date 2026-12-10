@@ -76,7 +76,7 @@ describe('editFile', function () {
     )
     expect(result).to.be.a('string')
     expect(result).to.include('ghost.tex')
-    expect(result).to.include('list_files')
+    expect(result).to.include('not found')
     expect(called).to.be.false
   })
 })

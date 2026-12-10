@@ -1,6 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { describeRequest, runPlanner } from '../../../app/js/planner/index.js'
+import { planSystem } from '../../../app/js/planner/plan.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nIntro text.\n\n\\section{Methods}\nWe use a filter.\n\n\\section{End}\nBye.\n\\end{document}'
@@ -52,6 +53,7 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
     ctx,
     features: 50,
     toolNames: ['read_file', 'ask_question'],
+    writers: { tools: ['read_file', 'grep', 'get_outline'] },
     recordStep: async step => void steps.push(step.name),
     llm: {
       model: null,
@@ -309,6 +311,31 @@ describe('planner', function () {
     expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
   })
 
+  it('gives what no region explains to the writer that wrote the most lines', async function () {
+    // two writers: each takes both regions of the first answer, and keeps its own
+    const first = region('w1', '\\section{Intro}\nShort.') + region('w2', '\\section{End}\nA\nB\n\\bad')
+    const { docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3', { solo: true })] }, first, first, region('w2', '\\section{End}\nFixed.')],
+      { compile: d => (d['main.tex'].includes('\\bad') ? { errors: [{ message: 'Undefined control sequence.' }] } : {}) }
+    )
+    expect(docs['main.tex']).to.include('Fixed.').and.not.include('\\bad')
+  })
+
+  it('tells the planner of the one image only where the agent has one (the benchmark)', function () {
+    expect(planSystem(50, 'example-image')).to.include('every image the request asks for is the image file example-image')
+    expect(planSystem(50)).to.not.include('example-image')
+  })
+
+  it('does not load a part a writer loaded itself', async function () {
+    // FC3CAD6C: the body writer loaded the new file, then code loaded it again after the body
+    const { docs } = await run({ 'main.tex': DOC }, [
+      { orders: [order('w2', 'sec:3'), { ...order('w1', 'new'), path: 'new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:body']] },
+      region('w2', '\\section{End}\nBye.\n\\input{new}') + region('w1', 'Hi.'),
+    ])
+    expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
+  })
+
   it('sets up a bibliography of the kind of the entries when there is none', async function () {
     const cite = region('w1', 'Intro \\cite{k}.')
     const item = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: 'Knuth.', l: 'Lamport.' } }, cite])
@@ -414,7 +441,7 @@ describe('planner', function () {
     expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'First.').replace('We use a filter.', 'Second.').replace('Bye.', 'Third.'))
     expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
     // w2 started before w1 was there, w3 after it
-    expect(prompts[2]).to.include('Intro text.').and.include('someone else is changing the following text: write w1')
+    expect(prompts[2]).to.include('Intro text.').and.include('%% (w1 rewrites the following text)').and.include('- w1 (main.tex sec:1): write w1')
     expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')
   })
 
@@ -576,7 +603,8 @@ describe('planner', function () {
       [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3')] }, region('w1', '\\section{Intro}\nFine.') + region('w2', '\\section{End}\n\\bad'), region('w2', '\\section{End}\nGood.')],
       { compile: d => ({ errors: d['main.tex'].includes('\\bad') ? [{ message: 'Undefined control sequence.', file: 'main.tex', line: d['main.tex'].split('\n').indexOf('\\bad') + 1 }] : [] }) }
     )
-    expect(prompts[2].split('This is not right yet')[1]).to.include('BEGIN w2').and.not.include('BEGIN w1')
+    // w2 is as its writer gave it, which the conversation has; the preamble it may now fix is new to it
+    expect(prompts[2].split('This is not right yet')[1]).to.include('BEGIN preamble:main.tex').and.not.include('BEGIN w')
     expect(docs['main.tex']).to.include('Fine.').and.include('Good.')
   })
 

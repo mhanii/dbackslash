@@ -16,7 +16,7 @@ export function resolveFile(path, ctx) {
  * @returns {string}
  */
 export function unknownPathError(path) {
-  return `File "${path}" not found. Call list_files to see available files.`
+  return `File "${path}" not found: check the path against the files of the project.`
 }
 
 /**

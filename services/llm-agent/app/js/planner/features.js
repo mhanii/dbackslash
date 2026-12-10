@@ -81,9 +81,9 @@ export const FEATURES = [
   },
   {
     kind: 'figure',
-    is: 'images; those the project has no file for are example images that TeX Live ships, never drawn stand-ins',
+    is: 'images',
     use: ['graphicx'],
-    how: String.raw`every image is a real \includegraphics; when the project has no image file for it use example-image-a, example-image-b, example-image-c (shipped with TeX Live), never a box, rule or drawing as a stand-in, and never the draft option`,
+    how: String.raw`every image is a real \includegraphics, never a box, rule or drawing as a stand-in, and never the draft option`,
     slots: {
       images: 'how many',
       layout: { is: '"single", "side-by-side" or "grid"', how: String.raw`images side by side share one figure: subfigures or minipages separated by \hfill, widths summing below \linewidth` },
@@ -146,8 +146,13 @@ export const FEATURES = [
   },
   {
     kind: 'front-matter',
-    how: String.raw`\maketitle (or a titlepage), the abstract environment, \tableofcontents, \listoffigures, \listoftables`,
-    slots: { title: 'true', abstract: 'true', toc: 'true', listOfFigures: 'true', listOfTables: 'true' },
+    slots: {
+      title: { is: 'true', how: String.raw`the title with \maketitle (or a titlepage)` },
+      abstract: { is: 'true', how: 'the abstract environment' },
+      toc: { is: 'true', how: String.raw`\tableofcontents` },
+      listOfFigures: { is: 'true', how: String.raw`\listoffigures` },
+      listOfTables: { is: 'true', how: String.raw`\listoftables` },
+    },
   },
   {
     kind: 'sections',
@@ -165,7 +170,7 @@ export const FEATURES = [
   {
     kind: 'caption-format',
     use: ['caption'],
-    how: String.raw`caption format with \captionsetup{labelfont=bf, textfont=it} (font values: bf, it, sf, sc, small, ...; never itshape or italic)`,
+    how: String.raw`caption format with \captionsetup{labelfont=.., textfont=..} (font values: bf, it, sf, sc, small, ...; never itshape or italic)`,
     slots: { labelBold: 'true', textBold: 'true', textItalic: 'true', position: '"above" or "below"' },
   },
   {
@@ -219,7 +224,7 @@ export const FEATURES = [
   },
   {
     kind: 'table-width',
-    how: String.raw`a table as wide as the text: tabularx (\begin{tabularx}{\textwidth}{l X X}) or tabular* with @{\extracolsep{\fill}}; \resizebox only as a last resort`,
+    how: String.raw`a table as wide as the text: tabularx (\begin{tabularx}{\linewidth}{l X X}) or tabular* with @{\extracolsep{\fill}}; \resizebox only as a last resort`,
     slots: { full: 'the table spans the text width' },
   },
   { kind: 'document-class', slots: { class: 'the class the request names', options: 'the class options it names' } },

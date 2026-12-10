@@ -77,7 +77,7 @@ function showFile({ segments }, draft, plan, own) {
   return segments.map((s, i) => {
     if (own.has(s.id)) return showRegion(s)
     const other = othersIn(plan, id => own.has(id)).find(o => o.id === s.id)
-    const note = other && !s.written ? `%% (someone else is changing the following text: ${other.intent.split('\n')[0].slice(0, 200)})\n` : ''
+    const note = other && !s.written ? `%% (${other.id} rewrites the following text)\n` : ''
     const preamble = s === draft.root ? s.text.split('\\begin{document}')[0] : ''
     // how far the nearest regions being written are
     const distance = step => {

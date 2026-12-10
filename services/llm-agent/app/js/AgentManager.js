@@ -199,6 +199,7 @@ export async function run(runId, input, startedAt, opts = {}) {
           ctx: runCtx,
           features: opts.features ?? agent.features,
           toolNames: agent.plannerTools ?? [],
+          writers: { tools: agent.writerTools ?? [], image: agent.image },
           recordStep,
           llm: {
             model,

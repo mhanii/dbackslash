@@ -266,7 +266,10 @@ The loop (`execute.js`):
 
 Effects of code actions are tested too (a package that a rewritten preamble lost is loaded again). Facts are only what code can test: whether prose is good stays with the planner.
 
-Writers (`writer.js`) are agents with `list_files`, `read_file`, `grep`, `get_outline` and, after the first compile, `pdf_facts` on that shared compile.
+Writers (`writer.js`) are agents with the registry's `writerTools` (`read_file`, `grep`, `get_outline`; in the app also skills and `search_docs`) and, after the first compile, `pdf_facts` on that shared compile.
+- A new file is loaded by code at the place the plan chose, once it is written, and writers are told so in their system prompt (unless their order says to load it). An action of code is done only if its effects do not hold yet: a writer that loads a new part anyway is not doubled (FC3CAD6C).
+- What no region explains (the PDF, a preamble no order has) goes to the order that wrote the most lines.
+- A writer that comes back gets a region again only if code changed it since its answer.
 - They see their regions whole, 3,000 characters on each side, the preamble, and what the region needs or refers to. The rest they look up.
 - They change only their own regions. A region that comes back goes to the same writer, in the same conversation.
 - Reading a region that someone else is writing waits for it. In a circle of reads, the writer whose region comes first goes on with the old text, marked as such (`turns.js`).

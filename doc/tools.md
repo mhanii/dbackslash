@@ -217,7 +217,7 @@ The pipeline lives in `services/llm-agent/app/js/rag/`:
 | `store.js` | Chroma client (`settings.apis.chroma.url`, `develop` service `chroma`, collection `latex-docs`, cosine space). Embeddings are supplied explicitly, so no Chroma embedding-function package is needed. Metadata per chunk: `source`, `title`, `breadcrumb`, `url`, `anchor`. |
 | `scripts/index-docs.mjs` | Downloads every source into `rag/data/` (gitignored cache), converts PDFs with poppler (`pdftotext`, `pdftohtml` must be on PATH), chunks, embeds and rebuilds the collection. `--source <name>` limits to one corpus. Idempotent. |
 
-`search_docs` is allowed for `default` and `readonly`, and among bench agents only for the OP2b arms `bench-rag` / `bench-rag-refine` — it must not leak into the OP2a technique comparison. The unit tests inject fake `embedQuery`/`queryChunks` via `createSearchDocs(deps)`; nothing in the test suite downloads a model or needs Chroma.
+`search_docs` is allowed for `default`, `readonly` and the writers of `htn` (not its planner), and among bench agents only for the OP2b arms `bench-rag` / `bench-rag-refine` — it must not leak into the OP2a technique comparison. The unit tests inject fake `embedQuery`/`queryChunks` via `createSearchDocs(deps)`; nothing in the test suite downloads a model or needs Chroma.
 
 ## Tool Prompts
 
