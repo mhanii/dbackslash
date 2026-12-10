@@ -408,6 +408,8 @@ export function tooBig(compiled, draft) {
     const pt = overfull(t.message)
     const { file, lines, at } = source(t, draft)
     if (!range || !file) return []
+    // a longtable's caption wraps in \LTcapwidth: with \LTleft and \LTright fixed, TeX reports its row as too wide when nothing is
+    if (/\\caption\b/.test(lines[range[0] - 1] ?? '') && /longtable/.test(tableAround(lines, range[0]) ?? '')) return []
     const isBox = tableAround(lines, range[0]) || /\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(range[0] - 1, range[1]).join('\n'))
     if (pt < (isBox ? MAX_BOX_OVERFLOW_PT : MAX_OVERFLOW_PT)) return []
     const high = !/\\hbox/.test(t.message)

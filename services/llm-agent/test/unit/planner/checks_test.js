@@ -80,6 +80,14 @@ describe('planner/checks', function () {
     expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures[0].text).to.include('fit the text width')
   })
 
+  it('takes no report on the caption of a longtable for a box too wide', async function () {
+    // B3AD614A: with \LTleft and \LTright fixed, TeX reports the caption row as the text width too wide; it wraps and fits
+    const table = '\\begin{longtable}{l}\n\\caption{C}\\\\\na \\\\\n\\end{longtable}'
+    const at = line => [{ message: `Overfull \\hbox (345.0pt too wide) detected at line ${line}`, file: './main.tex' }]
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(5) }))).failures).to.deep.equal([])
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(6) }))).failures).to.have.lengthOf(1)
+  })
+
   it('allows a table or a drawing less than text', async function () {
     const typesetting = [{ message: 'Overfull \\hbox (7.8pt too wide) in paragraph at lines 4--6', file: './main.tex' }]
     expect((await judge(draftOf(DOC, 'a\nb\nc'), plan(), build({ typesetting }))).failures).to.deep.equal([])

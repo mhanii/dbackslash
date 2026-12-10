@@ -29,12 +29,6 @@ The items of 2026-12-10 come from reading the whole loop, from the request to th
 ## Prompt texts: features, checks, tools (`planner/features.js`, `planner/checks.js`, `tools/prompts/`)
 
 - **What a writer in the app does when a figure has no image file is not decided** (since 2026-12-07). Since 2026-12-10 the features name no placeholder image, and only `bench-htn` gives its writers one (`image: 'example-image'`, `agents/registry.js`); before, the figure feature listed `example-image-a`, `-b`, `-c`, and writers invented `-d`, `-1` … `-4`, `-3x2`, `-square` (fd175dead3, 7 errors). **(ask)**
-- **`pdf_facts` reports every overfull box twice** (since 2026-12-10), as `overfull_box` and as `overflow` (`pdf/facts.js`).
-- **A caption in a longtable reported as a row too wide gets the advice for a cell** (since 2026-12-10). TeXpert B3AD614A on 5198cb5319: "345pt too wide at main.tex:33: \\caption{Complex Table}" (345pt is the text width), with the advice to widen a column; the writer's workarounds broke the compile, and a second plan was needed (196k input tokens). Next: read the log of that compile, and say what is wrong with a caption row.
-
-## Messages (`context/render.js`)
-
-- **Text next to a tool call is replayed after the tool results** (since 2026-12-10). `runAgentLoop` adds reasoning, calls, results, then the text of the same step, and `renderContextItems` keeps that order, so the model sees its remark after the answers to its calls.
 
 ## Checks (`planner/checks.js`)
 

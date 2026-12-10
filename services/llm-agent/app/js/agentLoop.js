@@ -97,6 +97,18 @@ export async function runAgentLoop({
       })
     }
 
+    // what the model wrote next to its calls comes before them, as it wrote it
+    if (result.text) {
+      await cm.add({
+        kind: 'assistant_message',
+        role: 'assistant',
+        source: { kind: 'agent', ref: agentName },
+        content: result.text,
+        addedBy: 'llm:assistant',
+        meta: { stepIndex: i },
+      })
+      finalText = result.text
+    }
     const toolCalls = result.toolCalls ?? []
     const toolResults = result.toolResults ?? []
     for (const tc of toolCalls) {
@@ -139,17 +151,6 @@ export async function runAgentLoop({
         addedBy: `tool:${tc.toolName}`,
         meta: { toolCallId: tc.toolCallId, stepIndex: i, synthesized: true },
       })
-    }
-    if (result.text) {
-      await cm.add({
-        kind: 'assistant_message',
-        role: 'assistant',
-        source: { kind: 'agent', ref: agentName },
-        content: result.text,
-        addedBy: 'llm:assistant',
-        meta: { stepIndex: i },
-      })
-      finalText = result.text
     }
 
     if (shouldStop() || !(toolCalls.length > 0)) break
