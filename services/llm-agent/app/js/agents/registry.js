@@ -109,8 +109,7 @@ const PLANNER_TOOLS = ['read_file', 'grep', 'pdf_facts', 'ask_question']
 const WRITER_TOOLS = ['read_file', 'grep', 'get_outline', 'list_skills', 'read_skill', 'search_docs']
 
 // No user, skills or manual in the benchmark (see above).
-// a benchmark project starts as a skeleton of three lines: nothing to grep
-const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(t => !['ask_question', 'grep'].includes(t))
+const BENCH_PLANNER_TOOLS = PLANNER_TOOLS.filter(t => t !== 'ask_question')
 const BENCH_WRITER_TOOLS = WRITER_TOOLS.filter(t => !['list_skills', 'read_skill', 'search_docs'].includes(t))
 
 export const AGENT_REGISTRY = {
