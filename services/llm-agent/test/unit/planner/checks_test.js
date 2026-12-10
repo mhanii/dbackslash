@@ -86,6 +86,9 @@ describe('planner/checks', function () {
     const at = line => [{ message: `Overfull \\hbox (345.0pt too wide) detected at line ${line}`, file: './main.tex' }]
     expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(5) }))).failures).to.deep.equal([])
     expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(6) }))).failures).to.have.lengthOf(1)
+    // a word in the caption that cannot wrap is too wide for real
+    const inCaption = [{ message: 'Overfull \\hbox (357.6pt too wide) in paragraph at lines 5--5', file: './main.tex' }]
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: inCaption }))).failures).to.have.lengthOf(1)
   })
 
   it('allows a table or a drawing less than text', async function () {
