@@ -50,6 +50,9 @@ describe('latex/ops', function () {
     expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
     expect(missingPackages('\\toprule', addPackage(ROOT, 'booktabs'))).to.deep.equal([])
     expect(missingPackages('\\url{x}', addPackage(ROOT, 'hyperref'))).to.deep.equal([])
+    // \citet is natbib's, unless biblatex is loaded, which clashes with natbib
+    expect(missingPackages('\\citet{k}', ROOT)).to.deep.equal([['natbib', '']])
+    expect(missingPackages('\\citet{k}', addPackage(ROOT, 'biblatex'))).to.deep.equal([])
   })
 
   it('takePackages moves \\usepackage lines out of a text', function () {

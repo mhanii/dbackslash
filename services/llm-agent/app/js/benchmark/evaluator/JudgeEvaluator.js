@@ -26,6 +26,7 @@
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
+import { extractJson } from '../../llmJson.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SYSTEM_PROMPT = readFileSync(join(__dirname, 'prompts', 'judge-system.txt'), 'utf8').trim()
@@ -204,43 +205,4 @@ function clampScore(n) {
 function arrayOfStrings(v) {
   if (!Array.isArray(v)) return []
   return v.filter(x => typeof x === 'string' && x.trim().length > 0)
-}
-
-/**
- * Pull a JSON object out of a string. Tolerates leading prose / code fences
- * by finding the outermost {...}, and tolerates unescaped backslashes in
- * string values (the judge often writes LaTeX like \caption inside the
- * feedback fields, which JSON.parse rejects since \c isn't a valid escape).
- */
-function extractJson(s) {
-  // Strip ```json fences if present.
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(s)
-  const candidate = fence ? fence[1] : s
-  const direct = tolerantJsonParse(candidate)
-  if (direct) return direct
-  const start = candidate.indexOf('{')
-  const end = candidate.lastIndexOf('}')
-  if (start === -1 || end === -1 || end <= start) return null
-  return tolerantJsonParse(candidate.slice(start, end + 1))
-}
-
-/**
- * JSON.parse, with a fallback that doubles stray backslashes if the first
- * attempt fails. The alternation matches valid `\\` pairs first (left
- * alone) so only standalone backslashes get doubled — without that, the
- * second `\` of a legitimate escape would itself look standalone and get
- * doubled, breaking valid input. Returns null on hard failure.
- */
-function tolerantJsonParse(s) {
-  try {
-    return JSON.parse(s)
-  } catch {}
-  const escaped = s.replace(/\\\\|\\(?!["/bfnrtu])/g, m =>
-    m === '\\\\' ? m : '\\\\'
-  )
-  try {
-    return JSON.parse(escaped)
-  } catch {
-    return null
-  }
 }

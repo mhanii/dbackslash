@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { generateText, wrapLanguageModel } from 'ai'
+import { generateText, jsonSchema, wrapLanguageModel } from 'ai'
 import Settings from '@overleaf/settings'
 import { cacheRun, cached, cacheHash, cacheMiddleware, cacheStore, completionInput } from '../../../app/js/providers/cache.js'
 
@@ -13,7 +13,7 @@ function memory() {
     findOne: async ({ _id }) => docs.get(_id) ?? null,
     countDocuments: async ({ _id: { $regex } }) => [...docs.keys()].filter(k => new RegExp($regex).test(k)).length,
     insertOne: async doc => void docs.set(doc._id, doc),
-    updateOne: async ({ _id }, { $setOnInsert }) => void (docs.has(_id) || docs.set(_id, { _id, ...$setOnInsert })),
+    updateOne: async ({ _id }, { $setOnInsert, $set }) => void ($set ? docs.set(_id, { _id, ...$set }) : docs.has(_id) || docs.set(_id, { _id, ...$setOnInsert })),
   }
 }
 
@@ -88,5 +88,19 @@ describe('providers/cache', function () {
     for (const doc of store.docs.values()) store.docs.set(doc._id.replace(/:0$/, ':1'), JSON.parse(JSON.stringify(doc)))
     expect(await ask()).to.equal('hello')
     expect(calls).to.equal(1)
+  })
+
+  it('asks again when the stored answer calls a tool the request no longer offers', async function () {
+    const answer = (content, n) => ({ content, finishReason: { unified: n ? 'stop' : 'tool-calls', raw: 'stop' }, usage: { inputTokens: { total: 5 }, outputTokens: { total: 1 } }, warnings: [], response: { id: 'r', modelId: 'm', timestamp: new Date(0) } })
+    const replies = [answer([{ type: 'tool-call', toolCallId: 'c', toolName: 'get_outline', input: '{}' }], 0), answer([{ type: 'text', text: 'fresh' }], 1)]
+    let calls = 0
+    const model = new MockLanguageModelV3({ doGenerate: async () => replies[calls++] })
+    const wrapped = wrapLanguageModel({ model, middleware: cacheMiddleware })
+    const tool = { description: 't', inputSchema: jsonSchema({ type: 'object' }), execute: async () => 'x' }
+    // a run when the agent had get_outline
+    await cacheRun(() => generateText({ model: wrapped, prompt: 'hi', tools: { get_outline: tool } }))
+    // a later run without it: the stored call is not replayed
+    const { text } = await cacheRun(() => generateText({ model: wrapped, prompt: 'hi', tools: { read_file: tool } }))
+    expect([text, calls]).to.deep.equal(['fresh', 2])
   })
 })

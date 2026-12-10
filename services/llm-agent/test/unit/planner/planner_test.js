@@ -2,6 +2,7 @@
 import { expect } from 'chai'
 import { describeRequest, runPlanner } from '../../../app/js/planner/index.js'
 import { planSystem } from '../../../app/js/planner/plan.js'
+import { Writer } from '../../../app/js/planner/writer.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nIntro text.\n\n\\section{Methods}\nWe use a filter.\n\n\\section{End}\nBye.\n\\end{document}'
@@ -327,13 +328,33 @@ describe('planner', function () {
     expect(planSystem(50)).to.not.include('example-image')
   })
 
+  it('does not refresh what builds on an order that got a failure of the whole project', async function () {
+    const solo = (id, anchor, deps = []) => order(id, anchor, { solo: true, deps })
+    const first = region('w1', '\\section{Intro}\nA\nB\nC') + region('w3', '\\section{End}\nSums it up.')
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [solo('w1', 'sec:1'), solo('w3', 'sec:3', [{ read: 'w1', why: 'it sums it up' }])], checks: [{ kind: 'source_contains', params: { text: 'never there' } }] }, first, first, first])
+    expect(prompts.join('\n')).to.include('project: must contain the exact text "never there"').and.not.include('whose new text it builds on')
+  })
+
+  it('reads a check written flat, with its params beside its kind', async function () {
+    // 71DF7898: {"kind": "env_count", "name": "itemize", "min": 3} lost its name and could never pass
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1', { checks: [{ kind: 'env_count', name: 'itemize', min: 1 }] })] }, region('w1', 'No list.')])
+    expect(prompts[1]).to.include('must contain at least 1 itemize').and.not.include('undefined')
+  })
+
+  it('tells a writer that the PDF facts are of the compile its text was checked on', function () {
+    const writer = new Writer(/** @type {any} */ ({ orders: [], after: [], plan: {}, draft: { ctx: makeCtx(), segments: [] }, team: [], writers: { tools: [] }, llm: {} }))
+    expect(writer.tools({ pdf: {} }).pdf_facts.description).to.match(/^Return, for the compile your text was checked on, exact facts/)
+  })
+
   it('does not load a part a writer loaded itself', async function () {
     // FC3CAD6C: the body writer loaded the new file, then code loaded it again after the body
-    const { docs } = await run({ 'main.tex': DOC }, [
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [
       { orders: [order('w2', 'sec:3'), { ...order('w1', 'new'), path: 'new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:body']] },
       region('w2', '\\section{End}\nBye.\n\\input{new}') + region('w1', 'Hi.'),
     ])
     expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
+    // a file still to be written is new, not empty
+    expect(prompts[1]).to.include('- new.tex (new)')
   })
 
   it('sets up a bibliography of the kind of the entries when there is none', async function () {
@@ -420,6 +441,17 @@ describe('planner', function () {
     const { prompts, results, docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', table)], { compile })
     for (const told of [prompts[2], results[0]]) expect(told).to.include('wider than its column').and.include('The columns are: \\begin{tabular}{p{1cm}l}')
     expect(docs['main.tex']).to.not.include('adjustbox')
+  })
+
+  it('gives a box too wide outside every region to the planner, not to a writer that cannot reach it', async function () {
+    // code inserts the entry, with a long URL; no writer may rewrite it
+    const compile = d => {
+      const line = d['main.tex'].split('\n').findIndex(l => l.startsWith('\\bibitem')) + 1
+      return { typesetting: line ? [{ message: `Overfull \\hbox (40.0pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' }] : [] }
+    }
+    const { steps, results } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: 'https://example.org/a/very/long/url' } }, region('w1', 'Intro \\cite{k}.')], { compile })
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    expect(results[0]).to.include('40pt too wide')
   })
 
   it('judges a slide that is too high, and ignores checks the planner was not told about', async function () {
@@ -614,7 +646,7 @@ describe('planner', function () {
   })
 
   it('reads a plan closed with one brace too many', async function () {
-    const { extractJson } = await import('../../../app/js/planner/llmJson.js')
+    const { extractJson } = await import('../../../app/js/llmJson.js')
     expect(extractJson('{"orders": [{"id": "w1"}], "tasks": []}}')).to.deep.equal({ orders: [{ id: 'w1' }], tasks: [] })
     expect(extractJson('{"orders": [{"id": "w1"}]}, "tasks": []}')).to.equal(null)
   })

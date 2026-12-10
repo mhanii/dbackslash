@@ -103,11 +103,13 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   /** Compile, and compare the result with the plan. */
   const inspect = async () => {
     const verdict = await judge(draft, plan, build, llm.abortSignal)
-    // what no region explains (the PDF, an unordered preamble) is for the order that wrote the most lines
+    // what no region explains (the PDF, an unordered preamble) is for the order that wrote the most lines;
+    // a box too wide outside every region (code's text) is nobody's to rewrite, and goes to the planner
     const lines = s => s.text.split('\n').length
     const most = draft.segments.filter(s => s.written && plan.orders.some(o => o.id === s.id)).sort((a, b) => lines(b) - lines(a))[0]?.id ?? null
-    const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? most }))
-    failures.push(...outdated(failures, plan.orders))
+    const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? (f.fact === 'fits' ? null : most) }))
+    // only what its own text explains makes an order's text new for those that build on it
+    failures.push(...outdated(verdict.failures, plan.orders))
     // the facts about regions are in the failures already
     const regional = regionFacts([], [])
     for (const { fact, holds, by } of unmetEffects(done, factsWith(failures))) {

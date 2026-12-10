@@ -3,7 +3,7 @@
 import { generateText } from 'ai'
 import { runAgentLoop } from '../agentLoop.js'
 import { ContextManager } from '../context/ContextManager.js'
-import { extractJson } from './llmJson.js'
+import { extractJson } from '../llmJson.js'
 
 /**
  * An LLM with tools that remembers its conversation: the planner, and every

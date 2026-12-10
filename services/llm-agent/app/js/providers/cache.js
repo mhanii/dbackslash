@@ -15,7 +15,8 @@ import { mongoClient } from '../mongodb.js'
  *
  * The key is the model and the prompt only: tool definitions and settings
  * such as the temperature are not part of it, because old runs did not record
- * them. The n-th time a run (cacheRun) sends the same prompt, it gets the n-th answer
+ * them. An answer that calls a tool the request does not offer is asked again,
+ * and replaced. The n-th time a run (cacheRun) sends the same prompt, it gets the n-th answer
  * stored for it, so a retry is not answered with what it retries. Token counts
  * are those of the original call: runs stay comparable, but they are not what
  * was paid. Failures are not stored.
@@ -68,9 +69,10 @@ export const cacheHash = ({ kind, model, prompt }) => createHash('sha256').updat
  * @template T
  * @param {CacheInput} input
  * @param {() => Promise<T>} call
+ * @param {(answer: T) => boolean} [usable]  whether a stored answer still fits the request
  * @returns {Promise<T>}
  */
-export async function cached(input, call) {
+export async function cached(input, call, usable = () => true) {
   const hash = cacheHash(input)
   if (!isCacheOn()) {
     const answer = await call()
@@ -83,13 +85,13 @@ export async function cached(input, call) {
   seen.set(hash, n + 1)
   const key = `${hash}:${n}`
   const hit = await cacheStore.collection().findOne({ _id: /** @type {any} */ (key) })
-  if (hit) {
+  if (hit && usable(hit.answer)) {
     cacheStats.hits++
     return /** @type {T} */ (hit.answer)
   }
   cacheStats.misses++
   const answer = await call()
-  if (isStoreOn()) await cacheStore.collection().updateOne({ _id: /** @type {any} */ (key) }, { $setOnInsert: { answer, createdAt: new Date() } }, { upsert: true }).catch(() => {})
+  if (isStoreOn()) await cacheStore.collection().updateOne({ _id: /** @type {any} */ (key) }, { [hit ? '$set' : '$setOnInsert']: { answer, createdAt: new Date() } }, { upsert: true }).catch(() => {})
   return answer
 }
 
@@ -113,10 +115,16 @@ async function append(hash, answer) {
 export const cacheMiddleware = {
   specificationVersion: 'v3',
   wrapGenerate: async ({ doGenerate, params, model }) => {
-    const answer = await cached({ kind: 'model', model: model.modelId, prompt: params.prompt }, async () => {
-      const { request: _sent, response, ...result } = await doGenerate()
-      return { ...result, response: response && { id: response.id, modelId: response.modelId, timestamp: response.timestamp } }
-    })
+    const tools = new Set((params.tools ?? []).map(t => t.name))
+    const answer = await cached(
+      { kind: 'model', model: model.modelId, prompt: params.prompt },
+      async () => {
+        const { request: _sent, response, ...result } = await doGenerate()
+        return { ...result, response: response && { id: response.id, modelId: response.modelId, timestamp: response.timestamp } }
+      },
+      // the tools are not in the key: an agent may have lost one since
+      stored => stored.content.every(p => p.type !== 'tool-call' || tools.has(p.toolName))
+    )
     const timestamp = answer.response?.timestamp
     return { ...answer, response: answer.response && { ...answer.response, timestamp: timestamp && new Date(timestamp) } }
   },

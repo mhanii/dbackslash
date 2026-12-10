@@ -29,6 +29,13 @@ describe('planner/checks', function () {
     expect(passes('env_count', { name: 'figure', equals: 2 }, '\\begin{figure}\\end{figure}\\begin{figure}[h]\\end{figure}%\\begin{figure}')).to.equal(true)
     expect(passes('env_count', { name: 'section', min: 2 }, '\\section{A}\\section*{B}\\subsection{C}')).to.equal(true)
     expect(passes('env_count', { name: 'table', max: 0 }, 'none')).to.equal(true)
+    // a table and a figure as a reader counts them, however they are built
+    const count = (name, text) => CHECKS.env_count.run({ name, min: 0 }, /** @type {any} */ ({ text }))[1]
+    expect(count('table', '\\begin{longtable}{l}\na\n\\end{longtable}')).to.equal('there are 1')
+    expect(count('table', '\\begin{table}\n\\begin{tabular}{l}\na\n\\end{tabular}\n\\end{table}\n\\begin{tabular}{l}\nb\n\\end{tabular}')).to.equal('there are 2')
+    const cell = '\\includegraphics{x}\\refstepcounter{figure}\\label{f}'
+    expect(count('figure', `\\begin{longtable}{ll}\n${cell} & ${cell} \\\\\n\\end{longtable}`)).to.equal('there are 2')
+    expect(count('figure', '\\begin{figure}\n\\begin{subfigure}{a}\\end{subfigure}\\captionof{figure}{c}\n\\end{figure}')).to.equal('there are 1')
     expect(passes('paragraph_count', { equals: 2 }, 'One.\n\nTwo.')).to.equal(true)
     expect(passes('package_loaded', { name: 'graphicx' })).to.equal(true)
     expect(passes('package_loaded', { name: 'minted' })).to.equal(false)
@@ -60,7 +67,9 @@ describe('planner/checks', function () {
   })
 
   it('always reports compile errors with their line, and then no PDF check', async function () {
-    const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [{ message: 'Undefined control sequence.', file: './main.tex', line: 4 }] }))
+    // the log reports it twice: it is one failure
+    const error = { message: 'Undefined control sequence.', file: './main.tex', line: 4 }
+    const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [error, { ...error }] }))
     expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
     expect(v.broken).to.equal(1)
   })

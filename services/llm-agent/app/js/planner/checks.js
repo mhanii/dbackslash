@@ -67,6 +67,25 @@ const FONTS = {
   computermodern: ['cmr', 'lmroman', 'latinmodern'],
 }
 
+/**
+ * A table or a figure as a reader counts them, however they are built: the
+ * outermost of these environments, and for figures also the captions numbered
+ * as figures outside them (in table cells, where a float cannot be).
+ * @type {Record<string, {envs: string[], counter?: string, says: string}>}
+ */
+const KINDS = {
+  table: { envs: ['table', 'table*', 'sidewaystable', 'longtable', 'xltabular', 'longtblr', 'tabular', 'tabular*', 'tabularx', 'tabulary', 'tblr'], says: 'a table float, a longtable or a tabular' },
+  figure: { envs: ['figure', 'figure*', 'sidewaysfigure', 'wrapfigure'], counter: 'figure', says: 'a figure float, or a caption numbered as a figure' },
+}
+
+/** @param {string} text @param {typeof KINDS[string]} kind */
+function countKind(text, { envs, counter }) {
+  const found = listAnchors(text).filter(a => a.kind === 'env' && envs.includes(a.id.slice(4, a.id.lastIndexOf(':'))))
+  const outer = found.filter(a => !found.some(b => b !== a && b.from <= a.from && a.to <= b.to))
+  const captions = counter ? [...maskComments(text).matchAll(new RegExp(`\\\\(?:refstepcounter|captionof)\\s*\\{${counter}\\}`, 'g'))].filter(m => !outer.some(a => a.from <= m.index && m.index < a.to)) : []
+  return outer.length + captions.length
+}
+
 /** @type {Record<string, CheckKind>} */
 export const CHECKS = {
   // ── on the source ──
@@ -109,10 +128,10 @@ export const CHECKS = {
     run: (p, e) => [loadsFile(e.text, p.path), 'no command loads it'],
   },
   env_count: {
-    says: p => `must contain ${range(p)} ${p.name} (environment, or sectioning command)`,
+    says: p => `must contain ${range(p)} ${p.name} (${KINDS[p.name]?.says ?? 'environment, or sectioning command'})`,
     run: (p, e) => {
       const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
-      const n = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
+      const n = KINDS[p.name] ? countKind(e.text, KINDS[p.name]) : (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
       return [within(n, p), `there are ${n}`]
     },
   },
@@ -257,7 +276,8 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   failures.push(...duplicates(draft))
   check(plan.checks, null, Object.values(files).join('\n'))
 
-  failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
+  // the log may report an error twice: once each, so that it does not hide the others
+  failures.push(...[...new Map(errors.map(e => compileError(e, draft)).map(f => [f.text, f])).values()].slice(0, 8))
   if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
   if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft), ...labelsOnDrawings(pdf, draft, plan.orders))
   return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }

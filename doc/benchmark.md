@@ -103,6 +103,7 @@ Defined in `services/llm-agent/app/js/agents/registry.js`; each is a prompt + to
 | `bench-multi` | decomposition into `\input` parts | yes | multi |
 | `bench-rag` | RAG (OP2b): `search_docs` manual lookup before drafting | no | single |
 | `bench-rag-refine` | RAG + Reflexion-style: lookup, draft–compile–fix, lookup on command errors | yes | single |
+| `bench-htn` | the HTN planner (`planner/`): plan, decomposition, writers at the same time, checks on the compiled result; `--features N` sets how many features the planner knows (default 50); `example-image` is its only image | yes | multi |
 
 Comparing `bench-*` rows against each other isolates the prompting technique (same tools within each feedback group); comparing against `direct-llm` measures the whole agentic apparatus. Compile-iteration counts are derivable from each row's `steps[].metadata.toolCalls`.
 

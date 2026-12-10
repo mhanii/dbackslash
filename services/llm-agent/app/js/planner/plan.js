@@ -29,7 +29,10 @@ import { View } from './view.js'
  *   groups: the orders as they are written, one writer each; tasks: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet; problem: the network in HDDL
  */
 
-const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
+// a check written flat ({"kind": "env_count", "name": "itemize"}) has its params beside its kind
+const Checks = z
+  .array(z.looseObject({ kind: z.string(), params: z.record(z.string(), z.any()).optional() }).transform(({ kind, params, ...flat }) => ({ kind, params: params ?? flat })))
+  .default([])
 
 const PlanSchema = z.object({
   // first, so that it is written before the orders
@@ -83,7 +86,7 @@ ${describeFeatures(features)}
 Tasks ("tasks"), done by code:
 - ["add-part", "w1", "main.tex", "after:sec:3"]: the new file that order w1 writes becomes part of the document: code loads it in main.tex, at that place. Do not order that place yourself. Several parts at the same place are loaded in the order of the tasks.
 - ["fix-errors"]: for a project that does not compile. Code compiles it, finds the region of every error, loads a missing package itself and orders the rest. You need not compile, read or order anything for it.
-- ["fit", "main.tex", "sec:3"]: for tables, images or slides that stick out or do not fit; use it instead of an order for them. Code measures what is too big in that region ("body" for everything), scales an image itself and orders the rest. You need not read or order anything for it.
+- ["fit", "main.tex", "sec:3"]: for tables, images or slides already in the project that stick out or do not fit; use it instead of an order for them. What is written is always made to fit, so never ask it for new text. Code measures what is too big in that region ("body" for everything), scales an image itself and orders the rest. You need not read or order anything for it.
 - ["use-package", "name", "options"]: load a package no feature brings (options may be left out). Common packages the new text needs are also loaded automatically.
 - ["use-class-option", "twoside"]: pass an option to \\documentclass.
 - ["rename-file", "old.tex", "new.tex"]: rename and update every reference to it.

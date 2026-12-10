@@ -13,6 +13,7 @@ import {
 import { runAgentLoop } from './agentLoop.js'
 import { getAgent, defaultAgent } from './agents/registry.js'
 import { buildTools } from './tools/index.js'
+import { basicAuth, webUrl } from './tools/utils.js'
 import { createModel } from './providers/vercelPortkey.js'
 import { calcCostUsd } from './cost/priceTable.js'
 import { ContextManager } from './context/ContextManager.js'
@@ -25,73 +26,32 @@ import {
   seedUserMessage,
 } from './context/seeders.js'
 
-function webUrl(path) {
-  return new URL(path, settings.apis.web.url).toString()
+/** Tell web about a run: 'complete', 'cancelled' or 'tool-call'. */
+async function notifyWeb(projectId, event, payload) {
+  const response = await fetch(new URL(`/internal/project/${projectId}/agent/${event}`, webUrl()), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: basicAuth() },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) throw new Error(`agent ${event} callback failed with HTTP ${response.status}`)
 }
 
-function basicAuth() {
-  return (
-    'Basic ' +
-    Buffer.from(
-      `${settings.httpAuthUser}:${settings.httpAuthPass}`
-    ).toString('base64')
-  )
-}
-
-async function notifyWebAgentComplete(projectId, payload) {
-  const response = await fetch(
-    webUrl(`/internal/project/${projectId}/agent/complete`),
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: basicAuth(),
-      },
-      body: JSON.stringify(payload),
-    }
-  )
-  if (!response.ok) {
-    throw new Error(
-      `agent completion callback failed with HTTP ${response.status}`
-    )
+/**
+ * Store how the run ended and tell web, which shows it in the chat; the user
+ * is billed for what was spent. Neither failure stops the other being logged.
+ */
+async function finish(runId, input, output, startedAt, { outputTokens, costUsd }) {
+  try {
+    await finalizeRun(runId, output, startedAt)
+  } catch (err) {
+    logger.error({ err, runId }, 'failed to finalize run')
   }
-}
-
-async function notifyWebAgentToolCall(projectId, payload) {
-  const response = await fetch(
-    webUrl(`/internal/project/${projectId}/agent/tool-call`),
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: basicAuth(),
-      },
-      body: JSON.stringify(payload),
-    }
-  )
-  if (!response.ok) {
-    throw new Error(
-      `agent tool callback failed with HTTP ${response.status}`
-    )
-  }
-}
-
-async function notifyWebAgentCancelled(projectId, payload) {
-  const response = await fetch(
-    webUrl(`/internal/project/${projectId}/agent/cancelled`),
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: basicAuth(),
-      },
-      body: JSON.stringify(payload),
-    }
-  )
-  if (!response.ok) {
-    throw new Error(
-      `agent cancellation callback failed with HTTP ${response.status}`
-    )
+  const payload = { conversationId: input.conversationId, runId, userId: input.userId, outputTokensDelta: outputTokens, costUsdDelta: costUsd }
+  try {
+    if (output.type === 'cancelled') await notifyWeb(input.projectId, 'cancelled', payload)
+    else await notifyWeb(input.projectId, 'complete', { ...payload, content: output.content, ...(output.questions ? { questions: output.questions } : {}) })
+  } catch (err) {
+    logger.warn({ err, runId, projectId: input.projectId }, `agent ${output.type} callback failed`)
   }
 }
 
@@ -151,7 +111,7 @@ export async function run(runId, input, startedAt, opts = {}) {
       autoAcceptTrackChangesOnEdit: (input.chatHistory ?? []).length > 0,
       onToolEvent: async event => {
         try {
-          await notifyWebAgentToolCall(input.projectId, {
+          await notifyWeb(input.projectId, 'tool-call', {
             conversationId: input.conversationId,
             runId,
             ...event,
@@ -261,96 +221,14 @@ export async function run(runId, input, startedAt, opts = {}) {
         content,
       }
     }
-    await finalizeRun(runId, output, startedAt)
-    if (output.type === 'cancelled') {
-      try {
-        await notifyWebAgentCancelled(input.projectId, {
-          conversationId: input.conversationId,
-          runId,
-          userId: input.userId,
-          outputTokensDelta: totalOutputTokens,
-          costUsdDelta: totalCostUsd,
-        })
-      } catch (notifyErr) {
-        logger.warn(
-          { err: notifyErr, runId, projectId: input.projectId },
-          'agent cancellation callback failed'
-        )
-      }
-    } else {
-      try {
-        await notifyWebAgentComplete(input.projectId, {
-          conversationId: input.conversationId,
-          runId,
-          userId: input.userId,
-          content: output.content,
-          ...(output.type === 'question' && output.questions
-            ? { questions: output.questions }
-            : {}),
-          outputTokensDelta: totalOutputTokens,
-          costUsdDelta: totalCostUsd,
-        })
-      } catch (notifyErr) {
-        logger.warn(
-          { err: notifyErr, runId, projectId: input.projectId },
-          'agent completion callback failed'
-        )
-      }
-    }
+    await finish(runId, input, output, startedAt, { outputTokens: totalOutputTokens, costUsd: totalCostUsd })
   } catch (err) {
     // generateText throws an AbortError-shaped error when its abortSignal
     // fires mid-call. Treat that as a clean cancellation rather than a crash.
-    const aborted =
-      signal.aborted ||
-      err?.name === 'AbortError' ||
-      err?.name === 'ResponseAborted'
-    if (aborted) {
-      const output = {
-        type: 'cancelled',
-        content: 'Generation cancelled by user.',
-      }
-      try {
-        await finalizeRun(runId, output, startedAt)
-        await notifyWebAgentCancelled(input.projectId, {
-          conversationId: input.conversationId,
-          runId,
-          userId: input.userId,
-          outputTokensDelta: totalOutputTokens,
-          costUsdDelta: totalCostUsd,
-        })
-      } catch (cancelErr) {
-        logger.warn(
-          { err: cancelErr, runId },
-          'failed to finalize cancelled run'
-        )
-      }
-    } else {
-      logger.error({ err, runId }, 'agent run failed')
-      try {
-        const output = { type: 'error', content: err.message }
-        await finalizeRun(runId, output, startedAt)
-        try {
-          await notifyWebAgentComplete(input.projectId, {
-            conversationId: input.conversationId,
-            runId,
-            userId: input.userId,
-            content: output.content,
-            outputTokensDelta: totalOutputTokens,
-            costUsdDelta: totalCostUsd,
-          })
-        } catch (notifyErr) {
-          logger.warn(
-            { err: notifyErr, runId, projectId: input.projectId },
-            'agent error completion callback failed'
-          )
-        }
-      } catch (finalizeErr) {
-        logger.error(
-          { err: finalizeErr, runId },
-          'failed to finalize errored run'
-        )
-      }
-    }
+    const aborted = signal.aborted || err?.name === 'AbortError' || err?.name === 'ResponseAborted'
+    if (!aborted) logger.error({ err, runId }, 'agent run failed')
+    const output = aborted ? { type: 'cancelled', content: 'Generation cancelled by user.' } : { type: 'error', content: err.message }
+    await finish(runId, input, output, startedAt, { outputTokens: totalOutputTokens, costUsd: totalCostUsd })
   } finally {
     activeRuns.delete(runId)
   }

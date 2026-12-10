@@ -19,7 +19,7 @@ export const othersIn = (plan, own) => plan.orders.filter(o => !own(o.id) && pla
 
 /**
  * A file of the project with its size, so that reads can take what they need:
- * "main.tex (120 lines, 5400 characters)".
+ * "main.tex (120 lines, 5400 characters)"; a file a writer is still to write is "(new)".
  * @param {import('./draft.js').Draft} draft
  * @param {{path: string}} f  a file of the project's context, or of the draft
  */
@@ -27,6 +27,7 @@ export function describeFile(draft, f) {
   const file = draft.file(f.path)
   if (!file) return 'binary' in f ? `${f.path} (binary)` : f.path
   const text = contentOf(file)
+  if (!text && !file.docId) return `${f.path} (new)`
   return `${f.path} (${text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0} lines, ${text.length} characters)`
 }
 
