@@ -17,7 +17,9 @@ describe('planner/features', function () {
     expect(describeFeatures(8)).to.include('"table"').and.not.include('"plot"')
     expect(describeFeatures(50)).to.include('"plot"')
     // a fact the planner decides with, not only the executor
-    expect(describeFeatures(8)).to.match(/"figure".*example images.*Slots: images/)
+    expect(describeFeatures(8)).to.match(/"figure", \.\.\.\}: images\. Slots: images/)
+    // placeholder images are the benchmark's business (agents/registry.js), never a feature's
+    expect(describeFeatures(50) + JSON.stringify(expandFeatures([{ kind: 'figure', images: 2 }]))).to.not.include('example-image')
   })
 
   it('brings the packages, class options and advice of a feature and its used slots', function () {

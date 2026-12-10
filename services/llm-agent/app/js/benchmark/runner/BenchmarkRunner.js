@@ -1,6 +1,7 @@
 // @ts-check
 
 import { ResultWriter } from './ResultWriter.js'
+import { cacheRun } from '../../providers/cache.js'
 
 /**
  * Orchestrates dataset × pipeline × evaluator. Writes a JSONL row per task
@@ -100,10 +101,12 @@ export class BenchmarkRunner {
     let output = null
     let pipelineError = null
     try {
-      output = await this.pipeline.run({
-        prompt: task.prompt,
-        metadata: { difficulty: task.difficulty, taskId: task.id },
-      })
+      output = await cacheRun(() =>
+        this.pipeline.run({
+          prompt: task.prompt,
+          metadata: { difficulty: task.difficulty, taskId: task.id },
+        })
+      )
     } catch (err) {
       pipelineError = err.message || String(err)
     }
@@ -160,11 +163,13 @@ export class BenchmarkRunner {
 
     let judge = null
     if (this.judge) {
-      judge = await this.judge.evaluate({
-        task: { prompt: task.prompt, reference: task.reference },
-        output: output ?? { files: [], entrypoint: null },
-        compileResult: compile,
-      })
+      judge = await cacheRun(() =>
+        this.judge.evaluate({
+          task: { prompt: task.prompt, reference: task.reference },
+          output: output ?? { files: [], entrypoint: null },
+          compileResult: compile,
+        })
+      )
     }
 
     this.log(

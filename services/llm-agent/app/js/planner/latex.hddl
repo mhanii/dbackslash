@@ -3,41 +3,143 @@
 ; Total-order HDDL. The planner LLM never writes HDDL (LLM-written HDDL is
 ; rarely valid: L2HP, arXiv 2511.18165). It writes a plan: orders, features and
 ; tasks. planner/plan.js turns that into a network of the tasks below, and
-; planner/htn.js decomposes it, evaluating the preconditions on the project. A
-; task no method applies to goes back to the planner with the reason.
+; planner/htn.js decomposes it, evaluating the preconditions on the project.
 ;
-; Actions: write is done by the executor LLM (all of them in one call, after
-; the others); the rest is code (planner/execute.js ACTIONS).
+; The network is decomposed again after every compile (planner/execute.js),
+; with the facts as they then are. A task whose facts hold needs no action, so
+; what comes out is what the result still lacks. Therefore every action has
+; effects, every effect can be tested, and every task has a method for when it
+; is done.
+;
+; Actions: write is done by a writer LLM (planner/writer.js), the rest is code
+; (planner/actions.js).
 
 (define (domain latex-edit)
   (:requirements :hierarchy :negative-preconditions :typing)
-  (:types file region package option key - object)
+  (:types file region place package option key kind - object)
 
   (:predicates
     (file-exists ?f - file)
     (package-loaded ?p - package ?o - option)  ; with options ?o, by the document or its class
     (class-option ?o - option)
     (bib-has ?k - key)                         ; the project has an entry ?k
-    (bib-takes ?k - key)                       ; it has a bibliography of the kind of ?k's entry
-    (written ?r - region))
+    (bib-takes ?b - kind)                      ; it has a bibliography for entries of kind ?b (bibtex, bibitem)
+    (has-bibliography)                         ; of any kind, or the plan writes one
+    (has-document)                             ; there is a document to put one in
+    (refers-to ?f - file)                      ; some text loads the file ?f
+    (part-loaded ?r - region)                  ; the document loads the file ?r is in
+    ; on the text of a region (checks.js)
+    (changed ?r - region)                      ; what had to change in it is not as it was
+    (kept ?r - region)                         ; what had to stay in it is there, word for word
+    (deleted ?r - region)                      ; what had to go from it is nowhere
+    (meets-checks ?r - region)                 ; the plan's checks hold, and its references exist
+    (current ?r - region)                      ; no order whose new text it builds on is rewritten for its content
+    (goes ?r - region)                         ; all of it has to go, and nothing replaces it
+    ; on what the compiler says of a region (checks.js, diagnose.js)
+    (compiles ?r - region)
+    (fits ?r - region)                         ; the page
+    (lacks-package ?r - region)                ; a missing package explains its errors
+    (can-scale ?r - region))                   ; all that is too wide in it is images, tables or drawings that stay readable when scaled
 
   (:task edit             :parameters (?r - region))
+  (:task add-part         :parameters (?r - region ?f - file ?p - place))
+  (:task fix-error        :parameters (?r - region))
+  (:task fit-region       :parameters (?r - region))
   (:task use-package      :parameters (?p - package ?o - option))
   (:task use-class-option :parameters (?o - option))
-  (:task add-entry        :parameters (?k - key))
+  (:task add-entry        :parameters (?k - key ?b - kind))
   (:task rename-file      :parameters (?f - file ?g - file))
   (:task remove-file      :parameters (?f - file))
 
-  (:method m-edit
+  (:method m-edit-remove
     :parameters (?r - region)
     :task (edit ?r)
-    :precondition (not (written ?r))
+    :precondition (and (goes ?r) (not (deleted ?r)))
+    :ordered-subtasks (and (t1 (delete-region ?r))))
+
+  (:method m-edit-change
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (changed ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-edit-keep
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (kept ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-edit-delete
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (deleted ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-edit-check
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (meets-checks ?r))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-edit-current
+    :parameters (?r - region)
+    :task (edit ?r)
+    :precondition (not (current ?r))
     :ordered-subtasks (and (t1 (write ?r))))
 
   (:method m-edit-done
     :parameters (?r - region)
     :task (edit ?r)
-    :precondition (written ?r)
+    :precondition (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r) (current ?r))
+    :ordered-subtasks (and))
+
+  ; a file the document does not load yet: write it, and load it at ?p of ?f
+  (:method m-part-new
+    :parameters (?r - region ?f - file ?p - place)
+    :task (add-part ?r ?f ?p)
+    :precondition (not (part-loaded ?r))
+    :ordered-subtasks (and (t1 (edit ?r)) (t2 (load-part ?r ?f ?p))))
+
+  (:method m-part-loaded
+    :parameters (?r - region ?f - file ?p - place)
+    :task (add-part ?r ?f ?p)
+    :precondition (part-loaded ?r)
+    :ordered-subtasks (and (t1 (edit ?r))))
+
+  (:method m-fix-package
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (and (not (compiles ?r)) (lacks-package ?r))
+    :ordered-subtasks (and (t1 (load-missing ?r))))
+
+  (:method m-fix-text
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (and (not (compiles ?r)) (not (lacks-package ?r)))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-fix-done
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (compiles ?r)
+    :ordered-subtasks (and))
+
+  (:method m-fit-scale
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (and (not (fits ?r)) (can-scale ?r))
+    :ordered-subtasks (and (t1 (scale ?r))))
+
+  (:method m-fit-text
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (and (not (fits ?r)) (not (can-scale ?r)))
+    :ordered-subtasks (and (t1 (write ?r))))
+
+  (:method m-fit-done
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (fits ?r)
     :ordered-subtasks (and))
 
   (:method m-package-load
@@ -65,14 +167,20 @@
     :ordered-subtasks (and))
 
   (:method m-entry-add
-    :parameters (?k - key)
-    :task (add-entry ?k)
-    :precondition (and (not (bib-has ?k)) (bib-takes ?k))
+    :parameters (?k - key ?b - kind)
+    :task (add-entry ?k ?b)
+    :precondition (and (not (bib-has ?k)) (bib-takes ?b))
     :ordered-subtasks (and (t1 (insert-entry ?k))))
 
+  (:method m-entry-first
+    :parameters (?k - key ?b - kind)
+    :task (add-entry ?k ?b)
+    :precondition (and (not (bib-has ?k)) (not (has-bibliography)) (has-document))
+    :ordered-subtasks (and (t1 (set-up-bibliography ?b)) (t2 (insert-entry ?k))))
+
   (:method m-entry-there
-    :parameters (?k - key)
-    :task (add-entry ?k)
+    :parameters (?k - key ?b - kind)
+    :task (add-entry ?k ?b)
     :precondition (bib-has ?k)
     :ordered-subtasks (and))
 
@@ -83,17 +191,41 @@
     :precondition (and (file-exists ?f) (not (file-exists ?g)))
     :ordered-subtasks (and (t1 (move-file ?f ?g)) (t2 (update-references ?f ?g))))
 
+  (:method m-rename-references
+    :parameters (?f - file ?g - file)
+    :task (rename-file ?f ?g)
+    :precondition (and (not (file-exists ?f)) (file-exists ?g) (refers-to ?f))
+    :ordered-subtasks (and (t1 (update-references ?f ?g))))
+
+  (:method m-renamed
+    :parameters (?f - file ?g - file)
+    :task (rename-file ?f ?g)
+    :precondition (and (not (file-exists ?f)) (file-exists ?g) (not (refers-to ?f)))
+    :ordered-subtasks (and))
+
   (:method m-remove
     :parameters (?f - file)
     :task (remove-file ?f)
     :precondition (file-exists ?f)
     :ordered-subtasks (and (t1 (delete-file ?f))))
 
-  (:action write             :parameters (?r - region) :effect (written ?r))
+  (:method m-removed
+    :parameters (?f - file)
+    :task (remove-file ?f)
+    :precondition (not (file-exists ?f))
+    :ordered-subtasks (and))
+
+  (:action write             :parameters (?r - region)
+    :effect (and (changed ?r) (kept ?r) (deleted ?r) (meets-checks ?r) (current ?r) (compiles ?r) (fits ?r)))
+  (:action delete-region     :parameters (?r - region) :effect (and (changed ?r) (deleted ?r)))
+  (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
+  (:action load-missing      :parameters (?r - region) :effect (compiles ?r))
+  (:action scale             :parameters (?r - region) :effect (fits ?r))
   (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
   (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))
+  (:action set-up-bibliography :parameters (?b - kind) :effect (and (has-bibliography) (bib-takes ?b)))
   (:action insert-entry      :parameters (?k - key) :effect (bib-has ?k))
   (:action move-file         :parameters (?f - file ?g - file) :effect (and (not (file-exists ?f)) (file-exists ?g)))
-  (:action update-references :parameters (?f - file ?g - file))
+  (:action update-references :parameters (?f - file ?g - file) :effect (not (refers-to ?f)))
   (:action delete-file       :parameters (?f - file) :effect (not (file-exists ?f)))
 )

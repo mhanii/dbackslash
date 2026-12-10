@@ -61,6 +61,8 @@ describe('JudgeEvaluator', function () {
   it('returns -1 when the response cannot be parsed', function () {
     expect(parseJudgeResponse('').score).to.equal(-1)
     expect(parseJudgeResponse('no numbers at all').score).to.equal(-1)
+    // a verdict that forgot its score
+    expect(parseJudgeResponse('{"strengths": ["a 2x1 grid"], "weaknesses": []}').score).to.equal(-1)
   })
 
   it('retries a failed judge call once, then reports a judge failure (no score)', async function () {

@@ -15,7 +15,7 @@
  *
  * Run inside the llm-agent container (full dev stack up):
  *   docker compose exec llm-agent node app/js/scripts/e2e-scoped-edits.mjs \
- *     [--agents default,htn] [--only <scenario>] [--reps 1]
+ *     [--agents default,htn] [--only <scenario>,...] [--reps 1]
  */
 
 import fs from 'node:fs'
@@ -27,6 +27,7 @@ import { AgentPipeline } from '../benchmark/pipelines/AgentPipeline.js'
 import { CompileEvaluator } from '../benchmark/evaluator/CompileEvaluator.js'
 import { resolveAnchor } from '../latex/structure.js'
 import { mongoClient } from '../mongodb.js'
+import { cacheRun, cacheStats, isCacheOn } from '../providers/cache.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['agents', 'only', 'model'],
@@ -86,9 +87,36 @@ const region = (doc, id) => {
 }
 
 /**
- * Each scenario: request, gold anchors (resolved on SEED), hard checks on the
- * final main.tex. Anchor ids were checked against SEED with listAnchors (latex/structure.js).
+ * Each scenario: request, gold anchors (resolved on its seed; "after:<id>" is
+ * the place after one), hard checks on the final main.tex, the other files and
+ * the compile log. `seed` is SEED unless it says otherwise. Anchor ids were checked against SEED with listAnchors (latex/structure.js).
  */
+const TABLE = /\\begin\{table\}[\s\S]*\\end\{table\}/
+const NO_BIBLIOGRAPHY = SEED.replace(/\\begin\{thebibliography\}[\s\S]*\\end\{thebibliography\}\n/, '')
+const UNCLOSED = SEED.replace('The filter runs at 50 Hz on a commodity phone.', 'The filter has two steps:\n\\begin{itemize}\n\\item prediction with $x_{k+1} = F x_k\n\\item correction\n\n').replaceAll('\\hline', '\\midrule')
+const IMAGE = SEED.replace(TABLE, () => String.raw`\begin{figure}[h]
+\centering
+\includegraphics[width=1.6\textwidth]{example-image-a}
+\caption{Localisation error.}
+\label{tab:results}
+\end{figure}`).replace('\\usepackage{amsmath}', '\\usepackage{amsmath}\n\\usepackage{graphicx}')
+const WIDE = SEED.replace(TABLE, () => String.raw`\begin{table}[h]
+\centering
+\begin{tabular}{lcccccccc}
+\hline
+Method & Mean error (m) & Median error (m) & Maximum error (m) & Runtime (ms) & Memory (MB) & Battery (mW) & Survey hours & Devices tested \\
+\hline
+Fingerprinting & 2.4 & 2.1 & 9.7 & 12 & 310 & 420 & 36 & 4 \\
+PDR only & 3.1 & 2.8 & 14.2 & 3 & 18 & 95 & 0 & 6 \\
+Ours & 1.2 & 1.0 & 4.3 & 5 & 42 & 130 & 0 & 6 \\
+\hline
+\end{tabular}
+\caption{Localisation error and runtime.}
+\label{tab:results}
+\end{table}`)
+/** Reports of boxes 10pt or more too wide. */
+const tooWide = log => [...log.matchAll(/Overfull \\hbox \(([\d.]+)pt too wide\)/g)].filter(m => Number(m[1]) >= 10).length
+
 const SCENARIOS = [
   {
     id: 'two-paragraphs',
@@ -137,6 +165,87 @@ const SCENARIOS = [
       },
     },
   },
+  {
+    id: 'insert-section',
+    request: 'Add a new section "Limitations" with one short paragraph between Results and Conclusion.',
+    gold: ['after:sec:3'],
+    checks: {
+      'section is there, in its place': doc => /\\section\{Results\}[\s\S]*\\section\{Limitations\}\s*\S[\s\S]*\\section\{Conclusion\}/.test(doc),
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
+  {
+    id: 'add-file',
+    request: 'Create a file sections/ethics.tex with a section "Ethics" of two short paragraphs, and include it in the paper between Results and Conclusion.',
+    gold: ['after:sec:3'],
+    checks: {
+      'file has the section': (_, { files }) => /\\section\{Ethics\}/.test(files['sections/ethics.tex'] ?? ''),
+      'it is included in its place': doc => /\\section\{Results\}[\s\S]*\\(input|include)\{sections\/ethics(\.tex)?\}[\s\S]*\\section\{Conclusion\}/.test(doc),
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
+  {
+    id: 'three-files',
+    request:
+      'Add three long sections between Results and Conclusion, each in its own file and about one page long: sections/related.tex "Related Systems" with a comparison table of four systems, sections/hardware.tex "Hardware Platform" with a TikZ block diagram, and sections/discussion.tex "Discussion", which must discuss the systems of the comparison table by name and the parts of the block diagram.',
+    gold: ['preamble', 'after:sec:3'],
+    checks: {
+      'three files, included in order': (doc, { files }) =>
+        ['related', 'hardware', 'discussion'].every(f => /\\section\{/.test(files[`sections/${f}.tex`] ?? '')) &&
+        /Results[\s\S]*sections\/related[\s\S]*sections\/hardware[\s\S]*sections\/discussion[\s\S]*\\section\{Conclusion\}/.test(doc),
+      'table and diagram': (_, { files }) => /\\begin\{tabular/.test(files['sections/related.tex'] ?? '') && /\\begin\{tikzpicture/.test(files['sections/hardware.tex'] ?? ''),
+      'references resolve': (_, { log }) => !/(Reference|Citation) .* undefined/.test(log),
+      'it fits': (_, { log }) => tooWide(log) === 0,
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
+  {
+    id: 'first-citation',
+    seed: NO_BIBLIOGRAPHY,
+    request: 'At the end of the first sentence of the Methods section, cite R. E. Kalman, "A New Approach to Linear Filtering and Prediction Problems", Journal of Basic Engineering, 1960.',
+    gold: ['preamble', 'par:3', 'after:par:7'],
+    checks: {
+      'methods cites it': doc => /\\cite\{/.test(region(doc, 'sec:2')),
+      'the citation resolves': (doc, { log }) => /\\cite\{/.test(doc) && !/Citation .* undefined/.test(log),
+      'there is an entry': (_, { files }) => /Kalman/.test(Object.values(files).join('').match(/(\\bibitem|@\w+\{)[\s\S]*/)?.[0] ?? ''),
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
+  {
+    id: 'fix-package',
+    seed: SEED.replaceAll('\\hline', '\\midrule'),
+    request: 'Fix the compile errors.',
+    gold: ['preamble'],
+    checks: { 'it compiles': (_, { errors }) => errors === 0, 'table kept': doc => region(doc, 'env:table:1').includes('\\midrule') },
+  },
+  {
+    id: 'fix-unclosed',
+    seed: UNCLOSED,
+    request: 'Fix the compile errors.',
+    gold: ['preamble', 'sec:2'],
+    checks: {
+      'it compiles': (_, { errors }) => errors === 0,
+      'text kept': doc => ['The filter has two steps', 'prediction', 'correction', 'weighted by its estimated noise'].every(t => region(doc, 'sec:2').includes(t)),
+    },
+  },
+  {
+    id: 'fit-image',
+    seed: IMAGE,
+    request: 'The figure in the Results section goes off the page. Fix it.',
+    gold: ['env:figure:1'],
+    checks: { 'it fits': (_, { log }) => tooWide(log) === 0, 'image kept': doc => /\\includegraphics.*example-image-a/.test(doc), 'it compiles': (_, { errors }) => errors === 0 },
+  },
+  {
+    id: 'fit-table',
+    seed: WIDE,
+    request: 'The table in the Results section goes off the margins. Fix it.',
+    gold: ['preamble', 'env:table:1'],
+    checks: {
+      'it fits': (_, { log }) => tooWide(log) === 0,
+      'no value lost': doc => ['2.4', '9.7', '310', '420', '36', '14.2', '95', '4.3', '130', 'Survey', 'Devices'].every(v => region(doc, 'env:table:1').includes(v)),
+      'it compiles': (_, { errors }) => errors === 0,
+    },
+  },
 ]
 
 /**
@@ -149,9 +258,8 @@ const SCENARIOS = [
  */
 function outsideViolations(seed, final, gold) {
   const spans = gold
-    .map(id => resolveAnchor(seed, id))
+    .map(id => goldSpan(seed, id))
     .filter(a => a != null)
-    .map(a => [a.from, a.to])
     .sort((x, y) => x[0] - y[0])
   const fixed = []
   let cursor = 0
@@ -172,6 +280,12 @@ function outsideViolations(seed, final, gold) {
   return bad
 }
 
+/** @returns {[number, number] | null} */
+function goldSpan(seed, id) {
+  const a = resolveAnchor(seed, id.replace(/^after:/, ''))
+  return a && [id.startsWith('after:') ? a.to : a.from, a.to]
+}
+
 async function ownerId() {
   if (process.env.BENCHMARK_USER_ID) return process.env.BENCHMARK_USER_ID
   const user = await mongoClient
@@ -186,29 +300,34 @@ async function main() {
   // sanity: gold anchors exist in the seed
   for (const s of SCENARIOS) {
     for (const g of s.gold) {
-      if (!resolveAnchor(SEED, g)) throw new Error(`${s.id}: gold anchor ${g} not in seed`)
+      if (!goldSpan(s.seed ?? SEED, g)) throw new Error(`${s.id}: gold anchor ${g} not in seed`)
     }
   }
   const userId = await ownerId()
   const compiler = new CompileEvaluator({ clsiUrl: Settings.apis?.clsi?.url })
   const agents = String(argv.agents).split(',')
-  const scenarios = SCENARIOS.filter(s => !argv.only || s.id === argv.only)
+  const scenarios = SCENARIOS.filter(s => !argv.only || String(argv.only).split(',').includes(s.id))
   const rows = []
 
   for (let rep = 0; rep < Number(argv.reps); rep++) {
     for (const scenario of scenarios) {
       for (const agentName of agents) {
+        const seed = scenario.seed ?? SEED
         const pipeline = new AgentPipeline({ agentName, userId, model: argv.model, temperature: 0 })
         const started = Date.now()
-        const out = await pipeline.run({
-          prompt: scenario.request,
-          metadata: { taskId: scenario.id, seedDocLines: SEED.split('\n') },
-        })
+        const out = await cacheRun(() =>
+          pipeline.run({
+            prompt: scenario.request,
+            metadata: { taskId: scenario.id, seedDocLines: seed.split('\n') },
+          })
+        )
         const wallMs = Date.now() - started
         const main = out.files.find(f => f.path === 'main.tex')?.content ?? ''
         const compile = await compiler.evaluate({ files: out.files, entrypoint: 'main.tex' })
+        const log = compile.outputLogUrl ? await (await fetch(compile.outputLogUrl)).text() : ''
+        const result = { log, errors: compile.compileSuccess ? compile.errorCount : -1, files: Object.fromEntries(out.files.map(f => [f.path, f.content])) }
         const checks = Object.fromEntries(
-          Object.entries(scenario.checks).map(([name, fn]) => [name, !!fn(main)])
+          Object.entries(scenario.checks).map(([name, fn]) => [name, !!fn(main, result)])
         )
         // every step that spent tokens is one LLM call (agent loop or planner)
         const llmSteps = out.steps.filter(s => (s.metadata?.inputTokens ?? 0) > 0).length
@@ -217,7 +336,7 @@ async function main() {
           scenario: scenario.id,
           agent: agentName,
           rep,
-          outsideViolations: outsideViolations(SEED, main, scenario.gold),
+          outsideViolations: outsideViolations(seed, main, scenario.gold),
           checksPassed: Object.values(checks).filter(Boolean).length,
           checksTotal: Object.keys(checks).length,
           checks,
@@ -251,6 +370,7 @@ async function main() {
       `${agentName.padEnd(8)} runs=${mine.length} clean=${mine.filter(r => r.outsideViolations === 0).length} allChecks=${mine.filter(r => r.checksPassed === r.checksTotal).length} meanIn=${avg('inputTokens')} meanCost=${avg('costUsd')} meanWallMs=${avg('wallMs')}`
     )
   }
+  if (isCacheOn()) console.log(`llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid`)
   await mongoClient.close()
 }
 

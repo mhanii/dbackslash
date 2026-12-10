@@ -1,24 +1,28 @@
 // @ts-check
 import { expect } from 'chai'
 import { describeRequest, runPlanner } from '../../../app/js/planner/index.js'
+import { planSystem } from '../../../app/js/planner/plan.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nIntro text.\n\n\\section{Methods}\nWe use a filter.\n\n\\section{End}\nBye.\n\\end{document}'
 
 /**
  * Run a plan against an in-memory project: `replies` are the LLM's, in order.
- * While it plans an object is a plan it submits, or the tool calls in `calls`,
- * and a string is text; the last reply repeats. With `readAll` it has read every
+ * An object is a plan the planner submits, or the tool calls in `calls`, and a
+ * string is text; the last reply repeats. What the planner is told after a plan
+ * is its answer, unless `after` has others. With `readAll` it has read every
  * file before. `compile` gets the project's files and returns what differs from
  * a clean build.
  */
-async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true } = {}) {
+async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]) } = {}) {
   const docs = { ...files }
   stubFetch(async (url, opts) => {
     const body = opts?.body ? JSON.parse(opts.body) : {}
-    const [, path] = /\/doc\/([^/]+)/.exec(decodeURIComponent(String(url))) ?? []
+    const [, path] = /\/doc\/(.+?)(?:\/(?:peek|agent-replace))?$/.exec(decodeURIComponent(String(url))) ?? []
     if (String(url).endsWith('agent-replace')) {
       const id = String(path)
+      // like document-updater: empty old text only fills an empty document
+      if (body.old_text === '' && (body.pos !== 0 || docs[id])) return fakeResponse(400, {})
       if (!docs[id].startsWith(body.old_text, body.pos)) return fakeResponse(404, {})
       docs[id] = docs[id].slice(0, body.pos) + body.new_text + docs[id].slice(body.pos + body.old_text.length)
       return fakeResponse(204)
@@ -35,6 +39,7 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
   ctx.context.files = Object.keys(files).map(path => ({ path, docId: path }))
   const prompts = []
   const steps = []
+  const results = []
   const usage = { inputTokens: 1, outputTokens: 1 }
   let toRead = readAll ? Object.keys(files) : []
   const callTools = async (tools, calls) => {
@@ -48,26 +53,34 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
     ctx,
     features: 50,
     toolNames: ['read_file', 'ask_question'],
+    writers: { tools: ['read_file', 'grep', 'get_outline'] },
     recordStep: async step => void steps.push(step.name),
     llm: {
       model: null,
       abortSignal: new AbortController().signal,
-      generate: async ({ prompt, messages, tools }) => {
-        if (messages && toRead.length) {
+      generate: async ({ messages, tools }) => {
+        const said = messages.slice(1).flatMap(m => (typeof m.content === 'string' ? m.content : m.content.map(c => c.output?.value ?? '')))
+        const told = said.findLastIndex(t => typeof t === 'string' && t.startsWith('Your plan was carried out'))
+        if (tools.submit_plan && told !== -1) {
+          if (told === said.length - 1) results.push(said[told])
+          const next = after.shift() ?? said[told]
+          return typeof next === 'string' ? { text: next, usage } : await callTools(tools, next.calls)
+        }
+        if (toRead.length) {
           const calls = toRead.map(path => ['read_file', { path }])
           toRead = []
           return await callTools(tools, calls)
         }
-        prompts.push(prompt ?? messages.slice(1).flatMap(m => (typeof m.content === 'string' ? m.content : m.content.map(c => c.output?.value ?? ''))).join('\n'))
+        prompts.push(said.join('\n'))
         if (prompts.length === 2) meanwhile(docs)
         const r = replies[prompts.length - 1] ?? replies.at(-1)
-        return typeof r === 'string' ? { text: r, usage } : await callTools(tools, r.calls ?? [['submit_plan', r]])
+        return typeof r === 'string' ? { text: r, usage } : await callTools(tools, r.calls ?? [['submit_plan', { items: (r.orders ?? []).map(o => ({ item: `item of ${o.id}`, by: [o.id] })), ...r }]])
       },
     },
     record: async name => void steps.push(name),
     build: { compile: async () => /** @type {any} */ ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 1, ...compile(docs) }), pdf: async () => null },
   })
-  return { docs, reply, prompts, steps, ctx }
+  return { docs, reply, prompts, steps, ctx, results }
 }
 const order = (id, anchor, more = {}) => ({ id, path: 'main.tex', anchor, intent: `write ${id}`, ...more })
 const region = (id, text) => `<region id="${id}">\n${text}\n</region>`
@@ -81,9 +94,9 @@ describe('planner', function () {
       region('w1', '\\section{Methods}\nNew text. \\toprule'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('{article}\n', '{article}\n\\usepackage[table]{xcolor}\n\\usepackage{booktabs}\n').replace('We use a filter.', 'New text. \\toprule'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'write', 'summary'])
-    expect(reply).to.include('main.tex sec:2: write w1').and.include('checks pass')
-    // the executor sees the package that code loaded, its region, and how to build the feature
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(reply).to.include('every fact was tested')
+    // the writer sees the package that code loaded, its region, and how to build the feature
     expect(prompts[1]).to.include('\\usepackage[table]{xcolor}').and.include('%%>>> BEGIN w1\n\\section{Methods}').and.include('\\rowcolors{').and.include('at least 1 text paragraph')
   })
 
@@ -117,11 +130,19 @@ describe('planner', function () {
     expect(docs['main.tex']).to.equal(DOC)
   })
 
+  it('tells the planner the size of a table it reads', async function () {
+    const doc = DOC.replace('We use a filter.', '\\begin{table}\n\\begin{tabular}{lcc}\n\\hline\nA & B & C \\\\\n\\hline\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n7 & 8 & 9 \\\\\n\\hline\n\\end{tabular}\n\\end{table}')
+    const { prompts } = await run({ 'main.tex': doc }, [{ calls: [['read_file', { path: 'main.tex' }]] }, 'ok'], { readAll: false })
+    expect(prompts[1]).to.include('(4 rows, the header included, × 3 columns)')
+  })
+
   it('starts from a map, and may only order what it has read', async function () {
     const plan = { orders: [order('w1', 'par:2')] }
     const { prompts, docs } = await run({ 'main.tex': DOC }, [plan, { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] }, plan, region('w1', 'Hi.')], { readAll: false })
-    expect(prompts[0]).to.match(/main\.tex\n {2}file .*\n {2}preamble .*\n {2}body .*\n {2}sec:1 +lines 3-5 +Intro/).and.not.include('We use a filter.')
+    expect(prompts[0]).to.match(/main\.tex \(\d+ lines, \d+ characters\)\n {2}file .*\n {2}preamble .*\n {2}body .*\n {2}sec:1 +lines 3-5 +Intro/).and.not.include('We use a filter.')
     expect(prompts[1]).to.include('read these regions first: main.tex par:2 (lines 7-7)')
+    // the writer is told every file and its size, and has no list_files
+    expect(prompts[3]).to.match(/Files of the project, as they are now:\n- main\.tex \(\d+ lines, \d+ characters\)/)
     expect(prompts[2]).to.include('7: We use a filter.').and.match(/Regions in these lines:\n {2}par:2 +lines 7-7/).and.not.include('Intro text.')
     expect(docs['main.tex']).to.include('Hi.')
   })
@@ -141,7 +162,7 @@ describe('planner', function () {
     // the second read is after the edit
     expect(prompts[2].match(/7: We use a filter\./g)).to.have.lengthOf(2)
     expect(docs['main.tex']).to.include('New first.').and.include('Ours.').and.not.include('We use a filter.')
-    expect(reply).to.include('checks pass')
+    expect(reply).to.include('every fact was tested')
   })
 
   it('reads lines that a collaborator has removed meanwhile', async function () {
@@ -192,10 +213,10 @@ describe('planner', function () {
     expect(prompts[2]).to.include('compile error: Undefined control sequence. at main.tex:7: \\oops').and.include('%%>>> BEGIN preamble')
     expect(prompts[1]).to.not.include('BEGIN preamble')
     expect(docs['main.tex']).to.include('\\newcommand{\\oops}{!}\n\\begin{document}')
-    expect(reply).to.include('after 1 repair')
+    expect(reply).to.include('every fact was tested')
   })
 
-  it('undoes a repair that made things worse and tells the next one', async function () {
+  it('undoes a fix that made things worse and tells the next one', async function () {
     const { docs, prompts, reply } = await run(
       { 'main.tex': DOC },
       [{ orders: [order('w1', 'par:2', { checks: [{ kind: 'source_contains', params: { text: 'good' } }] })] }, region('w1', 'fair'), region('w1', 'broken'), region('w1', 'broken')],
@@ -203,13 +224,13 @@ describe('planner', function () {
     )
     expect(prompts[3]).to.include('was undone').and.include('Emergency stop.').and.include('\nfair\n')
     expect(docs['main.tex']).to.include('\nfair\n').and.not.include('broken')
-    expect(reply).to.include('Still failing:').and.include('must contain the exact text "good"')
+    expect(reply).to.include('must contain the exact text "good"')
   })
 
-  it('reports a region the executor did not write, and stops when a repair changes nothing', async function () {
+  it('reports a region the writer did not write, and stops when a fix changes nothing', async function () {
     const { reply, prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, 'sorry', 'sorry'])
     expect(prompts).to.have.lengthOf(3)
-    expect(reply).to.include('w1: the region was not written')
+    expect(reply).to.include('w1: the region must change, and is as it was')
   })
 
   it('keeps what others edit elsewhere, and never overwrites their text', async function () {
@@ -241,14 +262,366 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\input{older}')
   })
 
-  it('asks for a bibliography when entries have nowhere to go', async function () {
-    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, { orders: [order('w1', 'par:1')] }, region('w1', 'x')])
-    expect(prompts[1]).to.include('(add-entry k) cannot be done').and.include('(bib-takes k)')
+  it('inserts between two regions, and writes only the new text', async function () {
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'after:sec:2'), order('w2', 'after:par:1'), order('w3', 'after:body')] }, region('w1', '\\section{New}\nText.') + region('w2', 'Second.') + region('w3', 'Last.')])
+    expect(docs['main.tex']).to.equal(DOC.replace('Intro text.\n', 'Intro text.\n\nSecond.\n').replace('\\section{End}', '\\section{New}\nText.\n\n\\section{End}').replace('Bye.\n', 'Bye.\n\nLast.\n'))
+    expect(prompts[1]).to.include('%%>>> BEGIN w1\n\n%%<<< END w1')
+  })
+
+  it('inserts next to a region that is also written, and repairs what it inserted', async function () {
+    const { docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'after:sec:2'), order('w2', 'sec:3'), order('w3', 'sec:2')] }, region('w1', '\\bad') + region('w2', '\\section{End}\nCiao.') + region('w3', '\\section{Methods}\nNew.'), region('w1', 'Good.')],
+      { compile: d => (d['main.tex'].includes('\\bad') ? { errors: [{ message: 'Undefined control sequence.' }] } : {}) }
+    )
+    expect(docs['main.tex']).to.include('\\section{Methods}\nNew.\n\nGood.\n\n\\section{End}\nCiao.\n\\end{document}')
+  })
+
+  it('does not insert where someone else changed the text', async function () {
+    const { docs, reply } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'after:sec:2')] }, region('w1', 'New.')], { meanwhile: d => (d['main.tex'] = d['main.tex'].replace('a filter', 'two filters')) })
+    expect(docs['main.tex']).to.equal(DOC.replace('a filter', 'two filters'))
+    expect(reply).to.include('someone else changed this text')
+  })
+
+  it('writes a new part and loads it, once', async function () {
+    const plan = { orders: [{ ...order('w1', 'new'), path: 'sections/new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:sec:2']] }
+    const { docs } = await run({ 'main.tex': DOC }, [plan, region('w1', '\\section{New}')])
+    expect(docs['main.tex']).to.equal(DOC.replace('\\section{End}', '\\input{sections/new}\n\n\\section{End}'))
+    expect(docs['sections/new.tex']).to.equal('\\section{New}\n')
+    restoreFetch()
+    const loaded = { 'main.tex': DOC.replace('\\section{End}', '\\input{sections/new.tex}\n\\section{End}') }
+    expect((await run(loaded, [plan, region('w1', 'Hi.')])).docs['main.tex']).to.equal(loaded['main.tex'])
+    restoreFetch()
+    const nowhere = await run({ 'main.tex': DOC }, [{ ...plan, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:9']] }, 'ok'])
+    expect(nowhere.prompts[1]).to.include('main.tex after:sec:9 is not a place')
+  })
+
+  it('loads a new part in the main document when the task names the new file itself', async function () {
+    const plan = { orders: [{ ...order('w1', 'new'), path: 'sections/new.tex' }], tasks: [['add-part', 'w1', 'sections/new.tex', 'after:sec:2']] }
+    const { docs } = await run({ 'main.tex': DOC }, [plan, region('w1', '\\section{New}')])
+    expect(docs['main.tex']).to.equal(DOC.replace('\\section{End}', '\\input{sections/new}\n\n\\section{End}'))
+  })
+
+  it('has the writer load a part inside a region it rewrites', async function () {
+    const { prompts, docs } = await run({ 'main.tex': DOC }, [
+      { orders: [order('w2', 'body'), { ...order('w1', 'new'), path: 'new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1']] },
+      region('w2', 'All.\n\\input{new}') + region('w1', 'Hi.'),
+    ])
+    expect(prompts[1]).to.include('Load the new file at after:sec:1 with \\input{new}.').and.include('must load the file new.tex')
+    expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
+  })
+
+  it('gives what no region explains to the writer that wrote the most lines', async function () {
+    // two writers: each takes both regions of the first answer, and keeps its own
+    const first = region('w1', '\\section{Intro}\nShort.') + region('w2', '\\section{End}\nA\nB\n\\bad')
+    const { docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3', { solo: true })] }, first, first, region('w2', '\\section{End}\nFixed.')],
+      { compile: d => (d['main.tex'].includes('\\bad') ? { errors: [{ message: 'Undefined control sequence.' }] } : {}) }
+    )
+    expect(docs['main.tex']).to.include('Fixed.').and.not.include('\\bad')
+  })
+
+  it('tells the planner of the one image only where the agent has one (the benchmark)', function () {
+    expect(planSystem(50, 'example-image')).to.include('every image the request asks for is the image file example-image')
+    expect(planSystem(50)).to.not.include('example-image')
+  })
+
+  it('does not load a part a writer loaded itself', async function () {
+    // FC3CAD6C: the body writer loaded the new file, then code loaded it again after the body
+    const { docs } = await run({ 'main.tex': DOC }, [
+      { orders: [order('w2', 'sec:3'), { ...order('w1', 'new'), path: 'new.tex' }], tasks: [['add-part', 'w1', 'main.tex', 'after:body']] },
+      region('w2', '\\section{End}\nBye.\n\\input{new}') + region('w1', 'Hi.'),
+    ])
+    expect(docs['main.tex'].match(/\\input\{new\}/g)).to.have.lengthOf(1)
+  })
+
+  it('sets up a bibliography of the kind of the entries when there is none', async function () {
+    const cite = region('w1', 'Intro \\cite{k}.')
+    const item = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: 'Knuth.', l: 'Lamport.' } }, cite])
+    expect(item.docs['main.tex']).to.include('Bye.\n\n\\begin{thebibliography}{99}\n\\bibitem{k} Knuth.\n\\bibitem{l} Lamport.\n\\end{thebibliography}\n\n\\end{document}')
+    restoreFetch()
+    const bib = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, cite])
+    expect(bib.docs['main.tex']).to.include('\\bibliographystyle{plain}\n\\bibliography{references}\n\n\\end{document}')
+    expect(bib.docs['references.bib']).to.equal('@book{k,}\n')
+    restoreFetch()
+    const biblatex = await run({ 'main.tex': DOC.replace('\n', '\n\\usepackage{biblatex}\n') }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, cite])
+    expect(biblatex.docs['main.tex']).to.include('\\addbibresource{references.bib}\n\\begin{document}').and.include('\\printbibliography').and.not.include('\\bibliography{')
+  })
+
+  it('calls no writer when code does it all', async function () {
+    const { docs, steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }])
+    expect(docs['main.tex']).to.include('\\usepackage{booktabs}')
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'check', 'summary', 'planner.plan'])
+  })
+
+  it('fixes errors: a missing package by code, the rest by a writer, and reads nothing for it', async function () {
+    const broken = DOC.replace('Intro text.', '\\toprule').replace('Bye.', '\\foo')
+    const errors = d => [
+      ...(d.includes('{booktabs}') ? [] : [{ message: 'Undefined control sequence.', file: './main.tex', line: '4' }]),
+      ...(d.includes('\\foo') ? [{ message: 'Undefined control sequence.', file: './main.tex', line: '10' }] : []),
+    ]
+    const compile = d => ({ errors: errors(d['main.tex']) })
+    const { docs, prompts, steps, reply } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:3', '\\section{End}\nBye.')], { compile, readAll: false })
+    expect(docs['main.tex']).to.equal(broken.replace('{article}\n', '{article}\n\\usepackage{booktabs}\n').replace('\\foo', 'Bye.'))
+    expect(prompts[1]).to.include('at the line: \\foo').and.not.include('at the line: \\toprule')
+    expect(steps).to.deep.equal(['planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(reply).to.include('every fact was tested')
+    restoreFetch()
+    const clean = await run({ 'main.tex': DOC }, [{ tasks: [['fix-errors']] }, 'It compiles.'])
+    expect(clean.prompts[1]).to.include('compiles without errors')
+  })
+
+  it('waits when web refuses to compile again so soon', async function () {
+    let compiles = 0
+    const { steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }], { compile: () => (compiles++ ? {} : { success: false, status: 'too-recently-compiled', pageCount: null }) })
+    expect(steps.filter(s => s === 'check')).to.have.lengthOf(1)
+    expect(compiles).to.equal(2)
+  })
+
+  it('writes a region whose errors are not all missing packages', async function () {
+    const broken = DOC.replace('Intro text.', '\\toprule\n\\foo')
+    const compile = d => ({ errors: d['main.tex'].includes('\\foo') ? [undefined, 4, 5].map(line => ({ message: 'Undefined control sequence.', file: 'main.tex', line })) : [] })
+    const { docs } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:1', '\\section{Intro}\n\\toprule')], { compile })
+    expect(docs['main.tex']).to.include('\\usepackage{booktabs}').and.not.include('\\foo')
+  })
+
+  it('fits what the log measures: an image, a table and a drawing by code', async function () {
+    const image = '\\begin{figure}\n\\includegraphics[scale=3,angle=90]{a}\n\\end{figure}'
+    const tabular = '\\begin{tabular}{l}\nlong\n\\end{tabular}'
+    const wide = DOC.replace('Intro text.', image).replace('Bye.', `\\begin{table}\n${tabular}\n\\end{table}`)
+    const box = (pt, from, to = from) => ({ message: `Overfull \\hbox (${pt}pt too wide) in paragraph at lines ${from}--${to}`, file: './main.tex' })
+    const log = d => [...(d.includes('scale=3') ? [box(80, 5)] : []), ...(d.includes('{adjustbox}') ? [] : [box(50.2, 13, 16)])]
+    const compile = d => ({ typesetting: log(d['main.tex']) })
+    const one = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:1']] }], { compile })
+    expect(one.docs['main.tex']).to.equal(wide.replace('scale=3,angle=90', 'width=\\linewidth,angle=90'))
+    restoreFetch()
+    const all = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'body']] }], { compile })
+    expect(all.docs['main.tex']).to.include(`\\begin{adjustbox}{max width=\\linewidth}\n${tabular}\n\\end{adjustbox}`).and.include('width=\\linewidth,').and.include('\\usepackage{adjustbox}')
+    expect(all.steps).to.include('check').and.not.include('planner.write')
+    restoreFetch()
+    const none = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:2']] }, 'ok'], { compile })
+    expect(none.prompts[1]).to.include('reports nothing there')
+  })
+
+  // the run of 2026-12-07: two writers' fixes left a table of 19pt too wide at 15pt
+  it('scales what a writer made a little too wide, without asking it again', async function () {
+    const drawing = '\\begin{tikzpicture}\n\\node{a};\n\\end{tikzpicture}'
+    const compile = d => ({ typesetting: d['main.tex'].includes('{tikzpicture}') && !d['main.tex'].includes('{adjustbox}') ? [{ message: 'Overfull \\hbox (81.0pt too wide) in paragraph at lines 10--11', file: './main.tex' }] : [] })
+    const { docs, steps, reply } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', drawing)], { compile })
+    expect(docs['main.tex']).to.include(`{max width=\\linewidth}\n${drawing}\n\\end{adjustbox}`)
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    expect(reply).to.include('every fact was tested')
+  })
+
+  it('tells the writer, and then the planner, why a table does not fit and what helps', async function () {
+    const table = '\\begin{tabular}{p{1cm}l}\nFingerprinting & a \\\\\n\\end{tabular}'
+    const compile = d => ({ typesetting: d['main.tex'].includes('Fingerprinting') ? [{ message: `Overfull \\hbox (15.0pt too wide) in paragraph at lines ${d['main.tex'].split('\n').findIndex(l => l.startsWith('Finger')) + 1}--8`, file: './main.tex' }] : [] })
+    const { prompts, results, docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', table)], { compile })
+    for (const told of [prompts[2], results[0]]) expect(told).to.include('wider than its column').and.include('The columns are: \\begin{tabular}{p{1cm}l}')
+    expect(docs['main.tex']).to.not.include('adjustbox')
+  })
+
+  it('judges a slide that is too high, and ignores checks the planner was not told about', async function () {
+    const slides = DOC.replace('Intro text.', '\\begin{frame}\nold\n\\end{frame}')
+    const { reply } = await run({ 'main.tex': slides }, [{ orders: [order('w1', 'env:frame:1')], checks: [{ kind: 'pdf_no_issue', params: { issue: 'overflow' } }] }, region('w1', '\\begin{frame}\nnew\n\\end{frame}')], {
+      compile: () => ({ typesetting: [{ message: 'Overfull \\vbox (45.0pt too high) detected at line 6', file: 'main.tex' }] }),
+    })
+    expect(reply).to.include('45pt too high').and.not.include('no overflow')
+  })
+
+  it('writes what needs nothing at the same time, and the rest after what it needs', async function () {
+    const solo = (id, anchor, deps = []) => order(id, anchor, { solo: true, deps })
+    const { docs, prompts, steps } = await run({ 'main.tex': DOC }, [
+      { orders: [solo('w3', 'sec:3', [{ read: 'w1', why: 'it sums it up' }]), solo('w1', 'sec:1'), solo('w2', 'sec:2')] },
+      region('w1', '\\section{Intro}\nFirst.') + region('w2', 'not its region'),
+      region('w2', '\\section{Methods}\nSecond.'),
+      region('w3', '\\section{End}\nThird.'),
+    ])
+    expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'First.').replace('We use a filter.', 'Second.').replace('Bye.', 'Third.'))
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
+    // w2 started before w1 was there, w3 after it
+    expect(prompts[2]).to.include('Intro text.').and.include('%% (w1 rewrites the following text)').and.include('- w1 (main.tex sec:1): write w1')
+    expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')
+  })
+
+  it('wants every item of the request covered, and gives the writer its items', async function () {
+    const orders = [order('w1', 'par:1')]
+    const { prompts } = await run({ 'main.tex': DOC }, [
+      { orders, items: [] },
+      { orders, items: [{ item: 'a', by: ['w1'] }, { item: 'footnotes in both tables', by: ['w7'] }] },
+      { orders, items: [{ item: 'footnotes in both tables', by: ['w1'] }, { item: 'tikz', by: ['use-package'] }], tasks: [['use-package', 'tikz']] },
+      region('w1', 'Hi.'),
+    ])
+    expect(prompts[1]).to.include('"items" is empty')
+    expect(prompts[2]).to.include('nothing covers these items: "footnotes in both tables"')
+    expect(prompts[3]).to.match(/in full.*\n- footnotes in both tables\n/).and.not.include('- tikz')
+  })
+
+  it('lets whoever writes the whole text write the preamble, and nobody else', async function () {
+    const pre = region('preamble:main.tex', '\\documentclass{article}\n\\newcommand{\\x}{X}')
+    const body = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body')] }, region('w1', '\\x') + pre])
+    expect(body.docs['main.tex']).to.include('\\newcommand{\\x}')
+    restoreFetch()
+    const part = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1')] }, region('w1', '\\section{Intro}') + pre])
+    expect(part.docs['main.tex']).to.not.include('\\newcommand')
+    expect(part.prompts[1]).to.not.include('BEGIN preamble')
+  })
+
+  it('writes the preamble with the body, or before the rest', async function () {
+    const both = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body', { solo: true }), order('w2', 'preamble')] }, region('w1', 'Hi.') + region('w2', '\\documentclass{article}\n\\setlength{\\parindent}{0pt}')])
+    expect(both.steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    restoreFetch()
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { solo: true }), order('w2', 'preamble')] }, region('w2', '\\documentclass{article}\n\\newcommand{\\x}{X}'), region('w1', '\\x')])
+    expect(prompts[2]).to.include('BEGIN w1').and.include('\\newcommand{\\x}{X}')
+  })
+
+  it('reads a region with curly quotes or closed with the marker, not one that was cut off', async function () {
+    for (const [reply, taken] of [['<region id=“w1”>\nNew.\n</region>', true], ['<region id="w1">\nNew.\n\n%%<<< END w1', true], ['<region id="w1">\nNew.', false]]) {
+      const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')] }, String(reply)])
+      expect(docs['main.tex'].includes('New.')).to.equal(taken)
+      restoreFetch()
+    }
+  })
+
+  it('reports a paragraph that was written twice', async function () {
+    const long = 'A long paragraph that the document has once. '.repeat(6).trim()
+    const doc = DOC.replace('Intro text.', long)
+    const { prompts, docs } = await run({ 'main.tex': doc }, [{ orders: [order('w1', 'par:2')] }, region('w1', long), region('w1', 'We use a filter, too.')])
+    expect(prompts[2]).to.include('must not be in the document twice')
+    expect(docs['main.tex'].split(long)).to.have.lengthOf(2)
+    restoreFetch()
+    const same = await run({ 'main.tex': doc.replace('Bye.', long) }, [{ orders: [order('w1', 'par:1')] }, region('w1', long)])
+    expect(same.reply).to.not.include('twice')
+  })
+
+  it('answers with what the planner says once it knows the result', async function () {
+    const plan = { orders: [order('w1', 'par:1')] }
+    const compile = () => ({ errors: [{ message: 'Bad.' }] })
+    const { reply, results } = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { compile, after: ['He cambiado la introducción.'] })
+    expect(reply).to.equal('He cambiado la introducción.')
+    expect(results[0]).to.include('Bad.').and.include('Project map, as it is now')
+  })
+
+  it('plans again for what the first plan did not achieve, at most three times', async function () {
+    const plan = { calls: [['read_file', { path: 'main.tex' }], ['submit_plan', { items: [{ item: 'x', by: ['w1'] }], orders: [order('w1', 'par:1')] }]] }
+    let n = 0
+    const texts = () => region('w1', `Text ${n++}.`)
+    const replies = [{ orders: [order('w1', 'par:1', { checks: [{ kind: 'source_contains', params: { text: 'never' } }] })] }, texts(), texts(), texts(), texts(), texts()]
+    const compile = () => ({ success: false, errors: [{ message: `Bad ${n}.` }] })
+    const { results, steps, reply } = await run({ 'main.tex': DOC }, replies, { compile, after: [plan, plan, plan, 'It does not work.'] })
+    expect(steps.filter(s => s === 'summary')).to.have.lengthOf(3)
+    expect(results[2]).to.include('Answer the user now.').and.not.include('Project map')
+    expect(reply).to.equal('It does not work.')
+  })
+
+  it('sends text that had to stay back to its writer, in the same conversation', async function () {
+    const keep = { orders: [order('w1', 'par:1', { keep: ['par:1'], solo: true }), order('w2', 'par:2', { keep: ['par:2'], solo: true })] }
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [keep, region('w1', 'We use a filter. More.'), region('w2', 'We use a filter. More.'), region('w1', 'Intro text. More.')])
+    expect(prompts).to.have.lengthOf(4)
+    expect(prompts[3]).to.include('Keep this text in the region, word for word:\n- Intro text.').and.include('w1: this text must be in the region as it was, word for word: "Intro text."')
+    expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'Intro text. More.').replace('a filter.', 'a filter. More.'))
+  })
+
+  it('deletes a region without a writer, and checks text that has to go', async function () {
+    const gone = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2', { intent: '', delete: ['par:2'] })] }])
+    expect(gone.docs['main.tex']).to.equal(DOC.replace('We use a filter.', ''))
+    expect(gone.steps).to.not.include('planner.write')
+    restoreFetch()
+    const part = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:2', { delete: ['par:2'] })] }, region('w1', '\\section{Methods}\nNew.\n\nWe use a filter.'), region('w1', '\\section{Methods}\nNew.')])
+    expect(part.prompts[2]).to.include('this text must go, and is still in the project: "We use a filter."')
+    expect(part.docs['main.tex']).to.not.include('a filter')
+    restoreFetch()
+    const outside = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:2', { delete: ['par:1'] })] }, 'ok'])
+    expect(outside.prompts[1]).to.include('w1 keeps or deletes par:1, which is not in its region sec:2')
+    restoreFetch()
+    const keeps = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:2', { keep: ['par:9'] })] }, 'ok'])
+    expect(keeps.prompts[1]).to.include('w1 keeps or deletes par:9')
+  })
+
+  it('keeps a good document when the LLM fails during a fix', async function () {
+    const fail = { get calls() { throw new Error('no balance') } }
+    const { reply, docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1', { checks: [{ kind: 'source_contains', params: { text: 'better' } }] })] }, region('w1', 'Good.'), fail])
+    expect(docs['main.tex']).to.include('Good.')
+    expect(reply).to.include('must contain the exact text "better"')
+  })
+
+  it('does again what the writers undid, by code', async function () {
+    const { docs, steps } = await run({ 'main.tex': DOC }, [
+      { orders: [order('w1', 'preamble')], tasks: [['use-package', 'lipsum']] },
+      region('w1', '\\documentclass[a4paper]{article}\n'),
+    ])
+    expect(docs['main.tex']).to.include('[a4paper]').and.include('\\usepackage{lipsum}')
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    expect(steps.filter(s => s === 'check')).to.have.lengthOf(2)
+  })
+
+  it('lets a writer look things up, and read what another one is writing once it is there', async function () {
+    const solo = (id, anchor) => order(id, anchor, { solo: true })
+    const { prompts, docs } = await run({ 'main.tex': DOC }, [
+      { orders: [solo('w1', 'par:1'), solo('w2', 'par:2')] },
+      { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] },
+      region('w2', 'Second.\n\nOne.\n\nMore.'),
+      region('w1', 'First, like the second.'),
+    ])
+    // all of it, also when it has become longer
+    expect(prompts[3]).to.include('7: Second.').and.include('11: More.')
+    expect(docs['main.tex']).to.include('First, like the second.').and.include('Second.')
+  })
+
+  it('keeps everything the user said, and only the last replies', function () {
+    const chatHistory = Array.from({ length: 10 }, (_, i) => [{ role: 'user', content: `ask ${i}` }, { role: 'assistant', content: `reply ${i}` }]).flat()
+    const text = describeRequest(/** @type {any} */ ({ userMessage: 'now', chatHistory }), /** @type {any} */ ({}))
+    expect(text).to.include('User: ask 0\n').and.include('Assistant: reply 9').and.not.include('reply 5')
+  })
+
+  it('gives every new file a writer of its own', async function () {
+    const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
+    const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(2)
+    expect(docs['main.tex']).to.include('\\input{a}\n\n\\input{b}\n\n\\section{Methods}')
+  })
+
+  it('rejects orders that need each other, and deps that do not exist', async function () {
+    const dep = read => [{ read, why: '' }]
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { deps: dep('w2') }), order('w2', 'sec:2', { deps: dep('main.tex sec:1') })] }, { orders: [order('w1', 'sec:1', { deps: dep('main.tex sec:9') })] }, 'ok'])
+    expect(prompts[1]).to.include('these orders need each other: w1 needs w2 needs w1')
+    expect(prompts[2]).to.include('w1 needs "main.tex sec:9", which is neither an order nor a region')
+  })
+
+  it('shows a writer what is near its region, needed or referred to, not the whole project', async function () {
+    const far = 'far away. '.repeat(2000)
+    const doc = DOC.replace('Intro text.', `See \\ref{tab:a}.\n\n${far}`).replace('Bye.', '\\label{sec:end} Bye.')
+    const { prompts } = await run({ 'main.tex': doc, 'data.tex': 'DATA\n\n\\begin{table}\nTHE TABLE \\label{tab:a}\n\\end{table}' }, [{ orders: [order('w1', 'par:1', { deps: [{ read: 'data.tex par:1', why: 'numbers' }] })] }, region('w1', 'Hi.')])
+    expect(prompts[1].length).to.be.below(9000)
+    expect(prompts[1]).to.include('characters not shown').and.include('>\nDATA\n<').and.include('THE TABLE').and.include('Labels in the project: sec:end, tab:a')
+  })
+
+  it('repairs only the region that fails', async function () {
+    const { prompts, docs } = await run(
+      { 'main.tex': DOC },
+      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3')] }, region('w1', '\\section{Intro}\nFine.') + region('w2', '\\section{End}\n\\bad'), region('w2', '\\section{End}\nGood.')],
+      { compile: d => ({ errors: d['main.tex'].includes('\\bad') ? [{ message: 'Undefined control sequence.', file: 'main.tex', line: d['main.tex'].split('\n').indexOf('\\bad') + 1 }] : [] }) }
+    )
+    // w2 is as its writer gave it, which the conversation has; the preamble it may now fix is new to it
+    expect(prompts[2].split('This is not right yet')[1]).to.include('BEGIN preamble:main.tex').and.not.include('BEGIN w')
+    expect(docs['main.tex']).to.include('Fine.').and.include('Good.')
+  })
+
+  it('does not set up a second bibliography', async function () {
+    const { prompts } = await run({ 'main.tex': DOC.replace('Bye.', '\\begin{thebibliography}{9}\n\\end{thebibliography}') }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }, 'ok'])
+    expect(prompts[1]).to.include('(add-entry k bibtex) cannot be done').and.include('(bib-takes bibtex)')
+  })
+
+  it('reads a plan closed with one brace too many', async function () {
+    const { extractJson } = await import('../../../app/js/planner/llmJson.js')
+    expect(extractJson('{"orders": [{"id": "w1"}], "tasks": []}}')).to.deep.equal({ orders: [{ id: 'w1' }], tasks: [] })
+    expect(extractJson('{"orders": [{"id": "w1"}]}, "tasks": []}')).to.equal(null)
   })
 
   it('reads a follow-up with the conversation and the selection', function () {
     const text = describeRequest(/** @type {any} */ ({ userMessage: 'yes', chatHistory: [{ role: 'assistant', content: 'Shall I?' }], selection: { docId: 'doc111', fromLine: 1, toLine: 3 } }), /** @type {any} */ (makeCtx()))
-    expect(text).to.equal('Earlier in this conversation (context only; it is already done):\nAssistant: Shall I?\n\nCurrent request (do this):\nyes\n(The user selected main.tex lines 2-4.)')
+    expect(text).to.equal('Earlier in this conversation (these requests are already done, but what the user said about how to work, or never to do, still holds):\nAssistant: Shall I?\n\nCurrent request (do this):\nyes\n(The user selected main.tex lines 2-4.)')
     expect(describeRequest(/** @type {any} */ ({ userMessage: 'hi' }), /** @type {any} */ (makeCtx()))).to.equal('hi')
   })
 })

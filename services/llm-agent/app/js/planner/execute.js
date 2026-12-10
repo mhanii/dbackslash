@@ -1,168 +1,146 @@
 // @ts-check
 
-import { generateText } from 'ai'
-import { addClassOption, addEntry, addPackage, missingPackages, renameReferences, takePackages, takesEntry } from '../latex/ops.js'
-import { deleteFile } from '../tools/delete_file.js'
-import { moveFile } from '../tools/move_file.js'
-import { CHECKS, judge } from './checks.js'
+import { ACTIONS } from './actions.js'
+import { judge, outdated, regionFacts } from './checks.js'
+import { mayWritePreamble } from './context.js'
+import { decompose, show, unmetEffects } from './htn.js'
+import { projectFacts } from './plan.js'
+import { Turns } from './turns.js'
+import { Writer } from './writer.js'
 
 /**
- * Carry out a plan on the draft:
- *   1. code does the actions (packages, entries, files);
- *   2. the executor LLM writes every ordered region in one call;
- *   3. the draft is saved, compiled and judged (checks.js);
- *   4. while something fails, back to 2 with the failures, from the best
- *      draft so far.
+ * Carry out a plan. The task network is the controller (latex.hddl):
+ *   1. it is decomposed into actions, on the facts as they are;
+ *   2. code does its actions, and the writers theirs: at the same time, each as
+ *      soon as the text it needs is there;
+ *   3. the project is compiled once, for all of them, and the facts are tested
+ *      on the result: did the actions have their effects?
+ *   4. back to 1: a task whose facts hold needs no action, so what comes out is
+ *      what is still missing. Nothing, or MAX_FIXES times: done.
+ * The best draft is kept. What is then still not met is for the planner.
  */
 
-const MAX_REPAIRS = 2
-/** Larger projects show the executor only the regions, not what is around them. */
-const MAX_CHARS = 60_000
-
-/**
- * The actions of latex.hddl that code does. `write` is the executor's.
- * @type {Record<string, (draft: import('./draft.js').Draft, plan: import('./plan.js').Plan, ...args: string[]) => void|Promise<string|void>>}
- */
-const ACTIONS = {
-  write() {},
-  'load-package': (draft, _, name, options) => onRoot(draft, text => addPackage(text, name, options)),
-  'set-class-option': (draft, _, option) => onRoot(draft, text => addClassOption(text, option)),
-  'insert-entry': (draft, plan, key) => {
-    const entry = plan.bibEntries[key]
-    const target = draft.files.flatMap(f => f.segments.filter(s => takesEntry(f.path, s.text, entry))).at(-1)
-    if (target) target.text = addEntry(target.text, key, entry)
-  },
-  'update-references': (draft, _, from, to) => {
-    for (const s of draft.segments) s.text = renameReferences(s.text, from, to)
-  },
-  'move-file': async (draft, _, from, to) => {
-    const result = await moveFile({ oldPath: from, newPath: to }, draft.ctx)
-    if (result !== 'Moved.') throw new Error(result)
-    const file = draft.file(from)
-    if (file) file.path = to
-  },
-  'delete-file': async (draft, _, path) => {
-    const result = await deleteFile({ path }, draft.ctx)
-    if (result !== 'Deleted.') throw new Error(result)
-    draft.files = draft.files.filter(f => f.path !== path)
-  },
-}
-
-function onRoot(draft, change) {
-  if (draft.root) draft.root.text = change(draft.root.text)
-}
-
-const SYSTEM = `You are the executor of a LaTeX editing system. A planner has decided what changes; you write it. For each work order, rewrite its region so it does exactly what the intent says and meets its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. Write valid LaTeX for the document's engine. The packages the project needs are already loaded, and others you use are loaded for you: write \\usepackage only in a preamble you were given, and keep the ones it has. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
-
-When failures are listed, the regions hold your previous text: fix only what fails and keep the rest as it is. You may then also rewrite a "preamble:<file>" region if it is marked.
-
-Reply with one block per region you write, containing the COMPLETE new text of that region (not a diff), and nothing else:
-<region id="w1">
-...new text...
-</region>`
-
-/** @param {import('./plan.js').Order} o */
-const showOrder = o => {
-  const slots = f => Object.entries(f).filter(([k, v]) => k !== 'kind' && v !== false && v !== '').map(([k, v]) => (v === true ? k : `${k}: ${JSON.stringify(v)}`))
-  const block = (title, items) => (items.length ? `${title}:\n${items.map(i => `- ${i}`).join('\n')}\n` : '')
-  return `<order id="${o.id}" path="${o.path}"${o.anchor === 'new' ? ' new file' : ''}>
-Intent: ${o.intent}
-${block('Features', o.features.map(f => `${f.kind}: ${slots(f).join(', ')}`))}${block('How to build them', o.how)}${block("Checks on the region's new text", o.checks.map(c => CHECKS[c.kind].says(c.params)))}</order>`
-}
-
-/**
- * @param {string} request
- * @param {import('./draft.js').Draft} draft
- * @param {import('./plan.js').Plan} plan
- * @param {string[]} failures  of the draft, when this is a repair
- * @param {string[]} worse     what the last repair led to, when it was undone
- */
-export function writePrompt(request, draft, plan, failures = [], worse = []) {
-  const large = draft.segments.reduce((n, s) => n + s.text.length, 0) > MAX_CHARS
-  const show = s => {
-    const preamble = s.id?.startsWith('preamble:')
-    if (s.id && (!preamble || failures.length)) return `%%>>> BEGIN ${s.id}\n${s.text}\n%%<<< END ${s.id}\n`
-    return large && !preamble ? '%% (not shown)\n' : s.text
-  }
-  const files = draft.files.filter(f => !large || f.segments.some(s => s.id)).map(f => `<file path="${f.path}">\n${f.segments.map(show).join('')}\n</file>`)
-  return [
-    `User request:\n${request}`,
-    `The project (the %%>>> and %%<<< lines mark the regions and are not part of the text; change only what is between them):\n${files.join('\n')}`,
-    `Work orders:\n${plan.orders.map(showOrder).join('\n\n')}`,
-    plan.checks.length && `Checks on the whole project:\n${plan.checks.filter(c => CHECKS[c.kind]).map(c => `- ${CHECKS[c.kind].says(c.params)}`).join('\n')}`,
-    failures.length && `Failures of the current text:\n${failures.map(f => `- ${f}`).join('\n')}`,
-    worse.length && `An earlier attempt to fix them was undone because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
-
-/** Put the executor's regions in the draft. @param {string} reply @param {import('./draft.js').Draft} draft */
-export function applyReply(reply, draft) {
-  for (const [, id, block] of reply.matchAll(/<region\s+id="([^"]+)"[^>]*>\n?([\s\S]*?)\n?<\/region>/g)) {
-    const file = draft.files.find(f => f.segments.some(s => s.id === id))
-    const segment = file?.segments.find(s => s.id === id)
-    if (!file || !segment) continue
-    let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '')
-    // lines a document has once, written again although they are around the region
-    const around = file.segments.filter(s => s !== segment).map(s => s.text).join('')
-    for (const once of ['\\documentclass', '\\begin{document}', '\\end{document}']) {
-      if (around.includes(once)) text = text.split('\n').filter(l => !l.trim().startsWith(once)).join('\n')
-    }
-    /** @type {Array<[string, string]>} */
-    let packages = []
-    if (segment !== draft.root && /\.tex$/i.test(file.path) && !/\\documentclass/.test(text)) ({ text, packages } = takePackages(text))
-    // the space around the region stays, so its neighbours stay apart
-    const [, before, after] = /** @type {RegExpExecArray} */ (/^(\s*)[\s\S]*?(\s*)$/.exec(segment.text))
-    segment.text = segment.text.trim() ? before + text.trim() + after : `${before}${text.trim()}\n`
-    segment.written = true
-    if (/\.tex$/i.test(file.path)) {
-      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
-    }
-  }
-}
+const MAX_FIXES = 2
 
 /**
  * @param {{
  *   request: string, plan: import('./plan.js').Plan, draft: import('./draft.js').Draft,
- *   llm: {model: any, temperature?: number, abortSignal?: AbortSignal, generate?: any},
+ *   writers: import('./writer.js').Writing,
+ *   llm: import('./agent.js').Llm,
+ *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: any, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
  * }} p
  */
-export async function executePlan({ request, plan, draft, llm, record, build }) {
-  for (const { name, args } of plan.actions) await ACTIONS[name](draft, plan, ...args)
-  // a new document has no \documentclass until it is written: its settings follow then
-  const late = draft.root ? [] : plan.actions.filter(a => ['load-package', 'set-class-option'].includes(a.name))
-
-  /** @type {{failures: string[], checked: number, badness: number, snapshot: ReturnType<typeof draft.snapshot>}|undefined} */
-  let best
-  let worse = []
-  let repairs = 0
-  for (;;) {
-    const prompt = writePrompt(request, draft, plan, best?.failures, worse)
-    const { generate = generateText, ...options } = llm
-    const started = Date.now()
-    const reply = await generate({ ...options, system: SYSTEM, prompt, maxOutputTokens: 64_000 })
-    applyReply(reply.text ?? '', draft)
-    for (const { name, args } of late) await ACTIONS[name](draft, plan, ...args)
-    const unsaved = await draft.save()
-    const verdict = await judge(draft, plan, build)
-    verdict.failures.push(...unsaved)
-    await record(best ? 'repair' : 'write', { ...reply.usage, latencyMs: Date.now() - started, trace: { system: SYSTEM, prompt, replies: [reply.text] } }, verdict)
-
-    const stuck = best && String(best.failures) === String(verdict.failures)
-    if (!best || verdict.badness <= best.badness) {
-      best = { ...verdict, snapshot: draft.snapshot() }
-      worse = []
-    } else {
-      draft.restore(best.snapshot)
-      worse = verdict.failures
-    }
-    if (!best.failures.length || unsaved.length || stuck || repairs === MAX_REPAIRS) break
-    repairs++
+export async function executePlan({ request, plan, draft, writers, llm, recordStep, record, build }) {
+  const turns = new Turns()
+  /** @type {Writer[]} */
+  const team = []
+  /** @param {string[]} ids @param {string[][]} [after] */
+  const hire = (ids, after = []) => {
+    const needs = team.filter(w => after.some(g => w.owns(g[0])))
+    team.push(new Writer({ orders: plan.orders.filter(o => ids.includes(o.id)), after: needs, request, plan, draft, turns, team, writers, llm, recordStep }))
   }
-  // the last repair may have been undone
-  const unsaved = await draft.save()
-  return { failures: [...new Set([...best.failures, ...unsaved])], checked: best.checked, repairs }
+  for (const g of plan.groups) hire(g.ids, g.after.map(a => a.ids))
+
+  /** @type {Set<string>} */
+  const notes = new Set()
+  /** @type {import('./htn.js').Call[]} */
+  const done = []
+
+  /**
+   * @param {import('./htn.js').Call[]} actions
+   * @param {{failures: import('./checks.js').Failure[], worse: string[], evidence?: any}} state  what they are for
+   * @returns {Promise<string[]>} what could not be saved
+   */
+  const perform = async (actions, { failures, worse, evidence }) => {
+    done.push(...actions)
+    // an action is only for its effects: one whose effects hold already, because a writer did it, is not done
+    const act = async calls => {
+      for (const call of calls) if (unmetEffects([call], factsWith(failures)).length) await ACTIONS[call.name]({ draft, plan, failures }, ...call.args)
+    }
+    const toWrite = new Set(actions.filter(a => a.name === 'write').map(a => a.args[0]))
+    const code = actions.filter(a => a.name !== 'write')
+    // a part is loaded when it is written: the document never loads a file that is not there
+    const isLate = a => (a.name === 'load-part' ? toWrite.has(a.args[0]) : !draft.root && ['load-package', 'set-class-option'].includes(a.name))
+    // a new document has no \documentclass until it is written: its settings follow then
+    const late = code.filter(isLate)
+    await act(code.filter(a => !isLate(a)))
+
+    const orphans = [...toWrite].filter(id => !team.some(w => w.owns(id)))
+    if (orphans.length) hire(orphans)
+    const busy = team.filter(w => w.orders.some(o => toWrite.has(o.id)))
+    for (const w of busy) turns.begin(w)
+    // only one may rewrite a preamble: whoever writes the whole text of that document, else the first one with an error
+    const fixer = evidence && busy.find(w => failures.some(f => f.fact === 'compiles' && w.owns(f.id)))
+    const isFor = (writer, id) => writer === (busy.find(w => mayWritePreamble(w.orders, id)) ?? fixer)
+
+    /** @param {Writer} writer */
+    const write = async writer => {
+      const mine = failures.filter(f => evidence && writer.owns(f.id))
+      const preambles = draft.segments.map(s => s.id ?? '').filter(id => id.startsWith('preamble:') && isFor(writer, id))
+      for (const note of await writer.write({ failures: mine, worse, preambles, evidence })) notes.add(note)
+      const isWritten = id => writer.owns(id) && draft.segments.some(s => s.id === id && s.written)
+      await act(late.filter(a => a.name !== 'load-part' || isWritten(a.args[0])))
+      return await draft.save()
+    }
+    /** @type {Map<Writer, Promise<string[]>>} */
+    const calls = new Map()
+    for (const writer of busy) {
+      const before = Promise.allSettled(writer.after.map(w => calls.get(w)))
+      calls.set(writer, before.then(() => write(writer)).finally(() => turns.end(writer)))
+    }
+    const results = await Promise.allSettled(calls.values())
+    const failed = results.filter(r => r.status === 'rejected')
+    // a writer that failed leaves its regions as they were, which the facts show; unless nothing was written at all
+    if (failed.length && ((!evidence && failed.length === results.length) || llm.abortSignal?.aborted)) throw failed[0].reason
+    return [...results.flatMap(r => (r.status === 'fulfilled' ? r.value : [])), ...(await draft.save())]
+  }
+
+  /** The predicates of latex.hddl, on the project and what the compiler says of it. */
+  const factsWith = failures => ({ ...projectFacts(draft, plan.orders), ...regionFacts(failures, plan.orders) })
+
+  /** Compile, and compare the result with the plan. */
+  const inspect = async () => {
+    const verdict = await judge(draft, plan, build, llm.abortSignal)
+    // what no region explains (the PDF, an unordered preamble) is for the order that wrote the most lines
+    const lines = s => s.text.split('\n').length
+    const most = draft.segments.filter(s => s.written && plan.orders.some(o => o.id === s.id)).sort((a, b) => lines(b) - lines(a))[0]?.id ?? null
+    const failures = verdict.failures.map(f => ({ ...f, id: f.id ?? most }))
+    failures.push(...outdated(failures, plan.orders))
+    // the facts about regions are in the failures already
+    const regional = regionFacts([], [])
+    for (const { fact, holds, by } of unmetEffects(done, factsWith(failures))) {
+      if (!(fact.name in regional)) failures.push({ fact: fact.name, id: null, text: `${show(by)} should have made ${show(fact)} ${holds}, and it is ${!holds}` })
+    }
+    return { ...verdict, failures, badness: 1000 * verdict.broken + failures.length }
+  }
+
+  let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
+  /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
+  let best
+  let fixes = 0
+  for (;;) {
+    const result = await inspect()
+    const texts = result.failures.map(f => f.text)
+    const stuck = best && String(best.failures.map(f => f.text)) === String(texts)
+    /** @type {string[]} */
+    let worse = []
+    if (!best || result.badness <= best.badness) best = { ...result, snapshot: draft.snapshot() }
+    else {
+      draft.restore(best.snapshot)
+      worse = texts
+    }
+    const facts = factsWith(best.failures)
+    // a task that cannot be done any more is for the planner; the others go on
+    const { actions = [] } = decompose(plan.tasks.filter(t => decompose([t], facts).actions), facts)
+    const last = stuck || unsaved.length > 0 || fixes === MAX_FIXES || !actions.length
+    await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
+    if (last) break
+    fixes++
+    unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })
+  }
+  // the last fix may have been undone
+  unsaved.push(...(await draft.save()))
+  return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], notes: [...notes], checked: best.checked, fixes, writers: team.length, pages: best.evidence.compiled.pageCount }
 }

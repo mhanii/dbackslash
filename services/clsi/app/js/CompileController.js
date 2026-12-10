@@ -313,7 +313,8 @@ async function pdfText(req, res, next) {
   const projectId = req.params.project_id
   const userId = req.params.user_id ?? null
   try {
-    const info = await CompileManager.promises.getPdfText(projectId, userId)
+    const ink = String(req.query.ink ?? '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)
+    const info = await CompileManager.promises.getPdfText(projectId, userId, ink)
     if (!info) return res.status(404).json({ error: 'no compiled PDF', code: 'NO_PDF' })
     res.json(info)
   } catch (err) {

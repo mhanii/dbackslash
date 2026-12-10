@@ -1,31 +1,47 @@
 // @ts-check
 
+import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { hasPackage } from '../latex/ops.js'
-import { tableSizes } from '../latex/tables.js'
+import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
+import { columnWidths, tableSizes } from '../latex/tables.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
 import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.js'
+import { decodeSynctex, pagesOfLines } from '../pdf/synctex.js'
 import { contentOf } from './draft.js'
 
 /**
- * What is checked after every write, without an LLM:
- *   - always: the project compiles, what was written fits the page, and its
- *     references exist;
- *   - the plan's own checks: facts the request fixes (a size, a count, a
- *     wording, a font), on an order's region or on the whole project.
+ * The facts of latex.hddl about the text of a region and about the PDF, tested
+ * on the result without an LLM. Each thing that is wrong is a failure, and a
+ * fact holds when it has none:
+ *   - changed, kept, deleted: what the plan says about the old text;
+ *   - compiles, fits: always, for what was written;
+ *   - meets-checks: its references exist, and the plan's own checks hold:
+ *     facts the request fixes (a size, a count, a wording, a font), on an
+ *     order's region or on the whole project;
+ *   - current: no order whose new text it builds on is rewritten for what
+ *     that text says (changed, kept, deleted, meets-checks). An error or a
+ *     width is how it looks, and leaves what builds on it as it is.
  * They judge the result, never which construct produced it.
  *
  * @typedef {{kind: string, params: Record<string, any>}} Check
  * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any}} Evidence
  *   text: the source checked (a region, or everything)
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
- *   says: the line the executor reads; run: the verdict
+ *   says: the line the writer reads; run: the verdict
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, box?: string|null}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; box: the source of what is too wide, if code can scale it
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
 /** Content this far past the text width is visible; below it, it rarely is. */
 const MAX_OVERFLOW_PT = 10
+
+/** Less, for a table, a drawing or a cell: they have an edge, or text right next to them. */
+const MAX_BOX_OVERFLOW_PT = 3
+
+/** A table or drawing wider than this is too small to read when it is scaled to the text width. */
+const MAX_SCALED_PT = 100
 
 const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -75,6 +91,22 @@ export const CHECKS = {
       const fits = t => (p.rows == null || t.rows === Number(p.rows) || t.rows === Number(p.rows) + 1) && (p.cols == null || t.cols === Number(p.cols))
       return [sizes.some(fits), sizes.length ? `rows × columns, header included: ${sizes.map(t => `${t.rows}×${t.cols}`).join(', ')}` : 'there is no table']
     },
+  },
+  column_widths: {
+    says: p => `must have a table whose columns are as wide as ${(p.ratios ?? []).join(' : ')}, each within a tenth`,
+    run: (p, e) => {
+      const want = (p.ratios ?? []).map(Number)
+      const norm = ws => ws.map(w => w / ws.reduce((a, b) => a + b, 0))
+      const tables = columnWidths(e.text)
+      const fits = ws => ws.length === want.length && ws.every(w => w != null) && norm(ws).every((w, i) => Math.abs(w - norm(want)[i]) <= norm(want)[i] / 10)
+      const show = ws => (ws.every(w => w != null) ? norm(ws).map(w => (w * ws.length).toFixed(2)).join(' : ') : `${ws.length} columns, ${ws.filter(w => w == null).length} without a width of their own (l, c, r)`)
+      return [tables.some(fits), tables.length ? `the columns are: ${tables.map(show).join('; ')}` : 'there is no table']
+    },
+  },
+  // not for the planner: code adds it for a part inside a region that is rewritten
+  loads_file: {
+    says: p => `must load the file ${p.path}`,
+    run: (p, e) => [loadsFile(e.text, p.path), 'no command loads it'],
   },
   env_count: {
     says: p => `must contain ${range(p)} ${p.name} (environment, or sectioning command)`,
@@ -138,44 +170,150 @@ export const CHECKS = {
   },
 }
 
+/** The issues of pdf/facts.js a plan may check; the others are always judged, with a tolerance. */
+const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page']
+
+/** Is it one of the checks the planner was told about? @param {Check} c */
+export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PDF_ISSUES.includes(c.params.issue))
+
+const REGION_FACTS = ['changed', 'kept', 'deleted', 'meets-checks', 'current', 'compiles', 'fits']
+const CONTENT_FACTS = ['changed', 'kept', 'deleted', 'meets-checks']
+
+/**
+ * The orders that build on the new text of one that has to be rewritten for its content.
+ * @param {Failure[]} failures
+ * @param {import('./plan.js').Order[]} orders
+ * @returns {Failure[]}
+ */
+export function outdated(failures, orders) {
+  const rewritten = new Set(failures.filter(f => CONTENT_FACTS.includes(f.fact)).map(f => f.id))
+  const on = o => [...new Set(o.deps.map(d => d.order).filter(id => id && id !== o.id && rewritten.has(id)))]
+  // down the whole chain: what is written again for an order is new text for the orders that build on it
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const o of orders) if (!rewritten.has(o.id) && on(o).length) grew = !!rewritten.add(o.id)
+  }
+  return orders.flatMap(o => {
+    const ids = on(o)
+    return ids.length ? [{ fact: 'current', id: o.id, text: `${o.id}: ${ids.join(', ')}, whose new text it builds on, is rewritten. Read it again once it is, and make ${o.id} agree with it; change nothing else` }] : []
+  })
+}
+
+/**
+ * The predicates of latex.hddl about regions.
+ * @param {Failure[]} failures
+ * @param {import('./plan.js').Order[]} orders
+ * @returns {Record<string, (...args: string[]) => boolean>}
+ */
+export function regionFacts(failures, orders) {
+  const of = (fact, id) => failures.filter(f => f.fact === fact && f.id === id)
+  /** does it explain all the failures there are? */
+  const all = (found, explains) => found.length > 0 && found.every(explains)
+  return {
+    ...Object.fromEntries(REGION_FACTS.map(fact => [fact, id => !of(fact, id).length])),
+    goes: id => !!orders.find(o => o.id === id)?.goes,
+    'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
+    'can-scale': id => all(of('fits', id), f => f.box),
+  }
+}
+
 /**
  * Compile the saved draft and judge it.
  *
  * @param {import('./draft.js').Draft} draft
- * @param {{orders: Array<{id: string, checks: Check[]}>, checks: Check[]}} plan
+ * @param {Pick<import('./plan.js').Plan, 'orders'|'checks'>} plan
  * @param {Build} [build]
- * @returns {Promise<{failures: string[], checked: number, badness: number}>} badness orders drafts: lower is better
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{failures: Failure[], checked: number, broken: number, evidence: Omit<Evidence, 'text'>}>}
+ *   broken: 0 when it compiles, more without a PDF than with errors
  */
-export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }) {
-  const compiled = await build.compile({}, draft.ctx)
+export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }, signal) {
+  const compiled = await whenAllowed(() => build.compile({}, draft.ctx), signal)
   const errors = compiled.errors ?? []
-  const pdf = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
+  const first = compiled.pageCount ? await build.pdf(draft.ctx).catch(() => null) : null
+  // once more, with the pages of the drawings that were written: is anything drawn under their labels?
+  const ink = first && !errors.length ? drawingPages(first, draft, plan.orders) : []
+  const pdf = ink.length ? ((await build.pdf(draft.ctx, ink).catch(() => null)) ?? first) : first
   const files = Object.fromEntries(draft.files.map(f => [f.path, contentOf(f)]))
   const evidence = { root: draft.root?.text ?? '', files, compiled, pdf }
+  /** @type {Failure[]} */
   const failures = []
   let checked = 0
 
-  const check = (/** @type {Check[]} */ checks, /** @type {string} */ where, /** @type {string} */ text) => {
+  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text) => {
     for (const { kind, params } of checks) {
       // with a compile error the PDF is missing or half made: fix that first
       if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
       checked++
       const [pass, found] = verdict(kind, params, { ...evidence, text })
-      if (!pass) failures.push(`${where}: ${CHECKS[kind].says(params)}. Found: ${found}`)
+      if (!pass) failures.push({ fact: 'meets-checks', id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
     }
   }
   for (const order of plan.orders) {
-    const segment = draft.segments.find(s => s.id === order.id)
-    if (!segment?.written) failures.push(`${order.id}: the region was not written`)
-    else check(order.checks, order.id, segment.text)
+    const old = oldText(order, draft)
+    failures.push(...old)
+    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '')
   }
-  check(plan.checks, 'project', Object.values(files).join('\n'))
+  failures.push(...duplicates(draft))
+  check(plan.checks, null, Object.values(files).join('\n'))
 
   failures.push(...errors.slice(0, 8).map(e => compileError(e, draft)))
-  if (!compiled.success && !errors.length) failures.push(`the project does not compile: ${compiled.hint ?? compiled.status}`)
-  if (!errors.length) failures.push(...overflows(compiled, draft), ...undefinedReferences(compiled, draft))
-  // no PDF is worse than errors, and errors are worse than any failed check
-  return { failures, checked: checked + 3, badness: (compiled.pageCount ? 0 : 1000) + (errors.length ? 100 : 0) + failures.length }
+  if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
+  if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft), ...labelsOnDrawings(pdf, draft, plan.orders))
+  return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
+}
+
+const squeeze = text => text.replace(/\s+/g, ' ').trim()
+const count = (texts, part) => texts.reduce((n, t) => n + t.split(part).length - 1, 0)
+
+/** What the order says about the text that was there. @param {import('./plan.js').Order} order @param {import('./draft.js').Draft} draft @returns {Failure[]} */
+function oldText(order, draft) {
+  const { id } = order
+  const segment = draft.segments.find(s => s.id === id)
+  const now = squeeze(segment?.text ?? '')
+  if (order.change && now === squeeze(segment?.original ?? '')) return [{ fact: 'changed', id, text: `${id}: the region must change, and is as it was` }]
+  const quote = t => `"${t.length > 160 ? `${t.slice(0, 80)} [...] ${t.slice(-80)}` : t}"`
+  // deleted: there is one less in the whole project, because it may have been moved
+  const texts = draft.files.map(f => squeeze(contentOf(f)))
+  const before = draft.files.map(f => squeeze(f.segments.map(s => s.original).join('')))
+  return [
+    ...order.keep.map(squeeze).filter(t => !now.includes(t)).map(t => ({ fact: 'kept', id, text: `${id}: this text must be in the region as it was, word for word: ${quote(t)}` })),
+    ...order.delete.flatMap(pieces).filter(t => count(texts, t) >= count(before, t)).map(t => ({ fact: 'deleted', id, text: `${id}: this text must go, and is still in the project: ${quote(t)}` })),
+  ]
+}
+
+/** Text that had to go is there as long as one of its paragraphs is. */
+function pieces(text) {
+  const paragraphs = text.split(/\n\s*\n/).map(squeeze).filter(p => p.length >= 40)
+  return paragraphs.length ? paragraphs : [squeeze(text)].filter(Boolean)
+}
+
+/**
+ * Web refuses a compile within a second of another one. That says nothing
+ * about the document, so nobody is told: wait until it compiles, or the run is
+ * cancelled.
+ * @template {{status?: string}} T
+ * @param {() => Promise<T>} compile
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<T>}
+ */
+export async function whenAllowed(compile, signal) {
+  for (;;) {
+    const compiled = await compile()
+    if (compiled?.status !== 'too-recently-compiled') return compiled
+    await setTimeout(1000, undefined, { signal })
+  }
+}
+
+/** The order that has this line. @param {import('./draft.js').DraftFile|undefined} file @param {number} line */
+function regionOf(file, line) {
+  let last = 0
+  for (const s of file?.segments ?? []) {
+    const first = last
+    last += s.text.split('\n').length - 1
+    if (s.id && !/^(preamble|load):/.test(s.id) && line > first && line <= last + (s.text.endsWith('\n') ? 0 : 1)) return s.id
+  }
+  return null
 }
 
 /** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
@@ -189,36 +327,170 @@ function verdict(kind, params, evidence) {
 
 /**
  * The file a log entry is about and its lines; `at(n)` quotes line n, because
- * the executor sees no line numbers.
+ * the writer sees no line numbers.
  */
-function source(entry, draft) {
+export function source(entry, draft) {
   const file = draft.file(entry.file?.replace(/^\.\//, '')) ?? draft.files.find(f => f.segments.includes(draft.root))
   const lines = file ? contentOf(file).split('\n') : []
   return { file, lines, at: n => (lines[n - 1] == null ? '' : ` at ${file.path}:${n}: ${lines[n - 1].trim().slice(0, 200)}`) }
 }
 
-const compileError = (e, draft) => `compile error: ${String(e.message).split('\n')[0]}${source(e, draft).at(Number(e.line))}`
+/** "\\begin{itemize} on input line 12 ended by ...": the line it names is where the mistake is. */
+export const errorLine = e => Number(/on input line (\d+)/.exec(e.message)?.[1] ?? e.line)
 
-/** Boxes too wide for the page, on lines that were not in the file before. */
-function overflows(compiled, draft) {
-  const found = []
-  for (const t of compiled.typesetting ?? []) {
+/** @returns {Failure} */
+function compileError(e, draft) {
+  const { file, lines, at } = source(e, draft)
+  const line = errorLine(e)
+  return { fact: 'compiles', id: regionOf(file, line), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
+}
+
+/**
+ * The source of what code can scale to make it fit: the only image of the
+ * region, or the table or drawing that the log measured.
+ * @param {ReturnType<typeof tooBig>[number]} big
+ * @param {string} region  its text
+ */
+export function scalable(big, region) {
+  if (big.high) return null
+  const images = region.match(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/g) ?? []
+  if (images.length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(region) && fitImages(images[0]) !== images[0]) return images[0]
+  const box = big.pt <= MAX_SCALED_PT ? wideBox(contentOf(big.file), big.from, big.to) : null
+  return box && region.includes(box) ? box : null
+}
+
+/** The line that begins the table this line is inside of. @param {string[]} lines @param {number} n */
+function tableAround(lines, n) {
+  const at = lines.slice(0, n - 1).findLastIndex(l => /\\(begin|end)\{(tabular|longtable)/.test(l))
+  return at !== -1 && /\\begin\{(tabular|longtable)(?!.*\\end\{)/.test(lines[at]) && !/\\end\{(tabular|longtable)/.test(lines[n - 1]) ? lines[at].trim() : null
+}
+
+/**
+ * Why it does not fit, and what helps: for the writer, and for the planner if
+ * that one does not solve it.
+ * @param {ReturnType<typeof tooBig>[number]} big
+ */
+export function howToFit({ lines, from, to, high, whole }) {
+  const here = lines.slice(from - 1, to).join('\n')
+  const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
+  const table = tableAround(lines, from)
+  if (high) return isTable ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
+  if (table && !whole) return `The table itself is not the problem: something in this row is wider than its column, such as a word that cannot be broken. Make that column wider (never narrower), and take the space from a column with short words. The columns are: ${table}`
+  if (isTable || table) return 'The table as a whole is too wide, because l, c and r columns never wrap. Let the long cells wrap (tabularx, or p columns that add up to the text width, each wide enough for its longest word), with a smaller font and less space between columns if they are many.'
+  if (/\\(begin|end)\{(tikzpicture|circuitikz)\}/.test(here)) return 'The drawing as a whole is too wide. Put its parts closer together, or in more rows.'
+  return 'Something there cannot be broken over lines, such as a long formula, a URL or code: break it, or put it on lines of its own.'
+}
+
+/** Boxes too wide for the text, and slides too high, that the log places in the source. */
+export function tooBig(compiled, draft) {
+  return (compiled.typesetting ?? []).flatMap(t => {
     const range = reportLines(t.message)
-    if (!range || !/\\hbox/.test(t.message) || overfull(t.message) < MAX_OVERFLOW_PT) continue
+    const pt = overfull(t.message)
     const { file, lines, at } = source(t, draft)
-    const before = new Set(file?.original.split('\n').map(l => l.trim()))
-    if (!lines.slice(range[0] - 1, range[1]).some(l => l.trim() && !before.has(l.trim()))) continue
-    found.push(`everything must fit the text width. Found: ${Math.round(overfull(t.message))}pt too wide${at(range[0])}`)
+    if (!range || !file) return []
+    const isBox = tableAround(lines, range[0]) || /\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(range[0] - 1, range[1]).join('\n'))
+    if (pt < (isBox ? MAX_BOX_OVERFLOW_PT : MAX_OVERFLOW_PT)) return []
+    const high = !/\\hbox/.test(t.message)
+    // a slide is reported at its end
+    const frame = high ? listAnchors(contentOf(file)).find(a => a.id.startsWith('env:frame:') && a.fromLine <= range[1] && range[1] <= a.toLine) : null
+    if (high && !frame) return []
+    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
+  })
+}
+
+const DRAWING = /\\begin\s*\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\s*\{\1\}/g
+
+/** Every drawing of the project, in the order of the source, with its file and lines, and whether it was written. @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
+function drawings(draft, orders) {
+  const ids = new Set(orders.map(o => o.id))
+  return draft.files.flatMap(file => {
+    let line = 1
+    return file.segments.flatMap(s => {
+      const from = line
+      line += s.text.split('\n').length - 1
+      return [...s.text.matchAll(DRAWING)].map(m => ({ id: s.id, written: ids.has(s.id), path: file.path, text: m[0], from: from + s.text.slice(0, m.index).split('\n').length - 1, to: from + s.text.slice(0, m.index + m[0].length).split('\n').length - 1 }))
+    })
+  })
+}
+
+/** The pages the written drawings are on. @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders */
+function drawingPages(pdf, draft, orders) {
+  const sync = decodeSynctex(pdf.synctex)
+  return sync ? [...new Set(drawings(draft, orders).filter(d => d.written).flatMap(d => pagesOfLines(sync, d.path, d.from, d.to)))].sort((a, b) => a - b) : []
+}
+
+/**
+ * Labels of a written drawing with a line or the edge of a box under them,
+ * found by CLSI (PdfInk.js). A label is known by its text and its page: on a
+ * page, the drawings that have that text come in the order of the source, top
+ * to bottom, and so do its spans; only those that were written are reported.
+ * Without SyncTeX, only a text one drawing has.
+ * @param {any} pdf @param {import('./draft.js').Draft} draft @param {import('./plan.js').Order[]} orders @returns {Failure[]}
+ */
+function labelsOnDrawings(pdf, draft, orders) {
+  const all = drawings(draft, orders)
+  const sync = decodeSynctex(pdf?.synctex)
+  const onPage = (d, page) => (sync ? pagesOfLines(sync, d.path, d.from, d.to).includes(page) : true)
+  /** @type {Map<string|null, string[]>} */
+  const found = new Map()
+  for (const page of pdf?.pages ?? []) {
+    for (const span of page.spans) {
+      const text = span.text.trim()
+      if (!span.drawnUnder || text.length < 2) continue
+      // one entry per time a drawing has the text, in the order of the source
+      const places = all.filter(d => onPage(d, page.number)).flatMap(d => Array(d.text.split(text).length - 1).fill(d))
+      if (!sync && new Set(places).size > 1) continue
+      const same = page.spans.filter(s => s.text.trim() === text).sort((a, b) => a.top - b.top)
+      const d = places[same.indexOf(span)]
+      if (d?.written) found.set(d.id, [...(found.get(d.id) ?? []), `"${text}" (page ${page.number})`])
+    }
   }
-  return found.slice(0, 3)
+  return [...found].map(([id, labels]) => ({
+    fact: 'fits',
+    id,
+    text: `${id}: a label of the drawing must not sit on a line or the edge of a box. Found: ${labels.slice(0, 5).join(', ')}. Move the label (anchor=above, below, left or right; xshift, yshift) or what is under it, and change nothing else`,
+  }))
+}
+
+/** What is too big, on lines that were not in the file before or in regions that had to be fixed. */
+function overflows(compiled, draft, orders) {
+  return tooBig(compiled, draft)
+    .filter(b => {
+      if (orders.some(o => !o.change && o.id === regionOf(b.file, b.from))) return true
+      const before = new Set(b.file.original.split('\n').map(l => l.trim()))
+      return b.lines.slice(b.from - 1, b.to).some(l => l.trim() && !before.has(l.trim()))
+    })
+    .map(b => {
+      const id = regionOf(b.file, b.from)
+      return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
+    })
+    .slice(0, 3)
+}
+
+/** A paragraph this long is in a document once. */
+const LONG_PARAGRAPH = 200
+
+/** Paragraphs that were written a second time, usually in place of another one. */
+function duplicates(draft) {
+  const paragraphs = text => text.split(/\n\s*\n/).map(p => p.trim()).filter(p => p.length >= LONG_PARAGRAPH)
+  const now = draft.files.filter(f => f.path.endsWith('.tex')).map(contentOf)
+  const before = draft.files.map(f => f.original)
+  const found = new Map()
+  for (const s of draft.segments.filter(s => s.written)) {
+    for (const p of paragraphs(s.text)) if (!s.original.includes(p) && count(now, p) > Math.max(1, count(before, p))) found.set(p, s.id)
+  }
+  return [...found].slice(0, 3).map(([p, id]) => ({ fact: 'kept', id, text: `the same paragraph must not be in the document twice; if it replaced another one, put that back: "${p.slice(0, 120)}..."` }))
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */
 function undefinedReferences(compiled, draft) {
-  const written = draft.segments.filter(s => s.written).map(s => s.text).join('\n')
+  const written = draft.segments.filter(s => s.written)
   return (compiled.warnings ?? [])
     .map(w => String(w.message))
-    .filter(m => UNDEFINED_REF.test(m) && written.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
+    .filter(m => UNDEFINED_REF.test(m))
+    .flatMap(m => {
+      const region = written.find(s => s.text.includes(/[`']([^']*)'/.exec(m)?.[1] ?? ''))
+      return region ? [{ fact: 'meets-checks', id: region.id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}` }] : []
+    })
     .slice(0, 3)
-    .map(m => `every reference and citation must resolve. Found: ${m.split('\n')[0]}`)
 }

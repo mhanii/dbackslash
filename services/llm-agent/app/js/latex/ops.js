@@ -102,6 +102,34 @@ export function missingPackages(text, root) {
     .map(r => [r.pkg, r.options ?? ''])
 }
 
+/** TikZ libraries, by what only they define. @type {Array<[name: string, test: RegExp]>} */
+const TIKZ_LIBRARIES = [
+  ['arrows.meta', /\b(Latex|Stealth|Triangle|Circle)\b(?=[^;\]]*[\]}])|-\{?(Latex|Stealth)/],
+  ['positioning', /\b(above|below|left|right)( (left|right))?\s*=[^,\]]*\bof\b/],
+  ['calc', /\(\s*\$/],
+  ['shapes.geometric', /\b(diamond|ellipse|trapezium|regular polygon|cylinder)\b(?=[^;\]]*\])/],
+  ['fit', /\bfit\s*=/],
+  ['backgrounds', /on background layer/],
+]
+
+/**
+ * The TikZ libraries the pictures in `text` need and `all` does not load.
+ * @param {string} text
+ * @param {string} all
+ */
+export function missingTikzLibraries(text, all) {
+  const pictures = [...maskComments(text).matchAll(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g)].map(m => m[0]).join('\n')
+  const loaded = [...maskComments(all).matchAll(/\\usetikzlibrary\s*\{([^}]*)\}/g)].flatMap(m => list(m[1]))
+  return TIKZ_LIBRARIES.filter(([name, test]) => test.test(pictures) && !loaded.includes(name)).map(([name]) => name)
+}
+
+/** @param {string} root @param {string} library */
+export function addTikzLibrary(root, library) {
+  const text = addPackage(root, 'tikz')
+  const at = beforeDocument(text)
+  return `${text.slice(0, at).trimEnd()}\n\\usetikzlibrary{${library}}\n${text.slice(at)}`
+}
+
 /**
  * Take \usepackage lines out of text that is not the preamble.
  * @param {string} text
@@ -116,30 +144,103 @@ export function takePackages(text) {
   return { text: rest, packages }
 }
 
+// ── what is too wide ──
+
+/** Make the images as wide as the text around them. @param {string} text */
+export const fitImages = text => text.replace(/\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{/g, (_, options) => `\\includegraphics[${['width=\\linewidth', ...list(options).filter(o => !/^(width|height|totalheight|scale|keepaspectratio)\b/.test(o))].join(',')}]{`)
+
+const BOX = /\\(begin|end)\s*\{(?:tabular|tikzpicture|circuitikz)\}/g
+
+/**
+ * The one table or drawing that is too wide as a whole, when the log reports
+ * these lines: a report about the box has its first or last line, one about a
+ * cell has neither. Null when there is none, or scaling it would not help.
+ * @param {string} text
+ * @param {number} fromLine
+ * @param {number} toLine
+ */
+export function wideBox(text, fromLine, toLine) {
+  const masked = maskComments(text)
+  const lineAt = at => masked.slice(0, at).split('\n').length
+  const reported = at => fromLine <= lineAt(at) && lineAt(at) <= toLine
+  const found = []
+  let depth = 0
+  let from = 0
+  for (const m of masked.matchAll(BOX)) {
+    if (m[1] === 'begin' && depth++ === 0) from = m.index
+    if (m[1] === 'end' && --depth === 0 && (reported(from) || reported(m.index))) found.push([from, m.index + m[0].length])
+  }
+  if (found.length !== 1) return null
+  const before = masked.slice(0, found[0][0])
+  const isScaled = /\\(begin\s*\{adjustbox\}|adjustbox|resizebox|scalebox)[^\n]*\s*$/.test(before)
+  // it measures its table itself
+  const hasNotes = before.lastIndexOf('\\begin{threeparttable}') > before.lastIndexOf('\\end{threeparttable}')
+  return isScaled || hasNotes ? null : text.slice(...found[0])
+}
+
+/** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
+export const fitBox = box => `\\begin{adjustbox}{max width=\\linewidth}\n${box}\n\\end{adjustbox}`
+
 // ── bibliography ──
 
 /** @param {string} text @param {string} key */
 export const hasEntry = (text, key) => new RegExp(`\\\\bibitem\\s*(\\[[^\\]]*\\])?\\s*\\{${escape(key)}\\}|@\\w+\\s*\\{\\s*${escape(key)}\\s*,`).test(text)
 
+/** @typedef {'bibtex'|'bibitem'} EntryKind */
+
+/** @param {string} entry @returns {EntryKind} */
+export const entryKind = entry => (/^\s*@/.test(entry) ? 'bibtex' : 'bibitem')
+
 /**
- * Can this text of `path` take the entry: a .bib file for a BibTeX entry, a
+ * Can this text of `path` take such entries: a .bib file for BibTeX, a
  * thebibliography environment for a \bibitem?
  * @param {string} path
  * @param {string} text
- * @param {string} entry
+ * @param {string} kind
  */
-export const takesEntry = (path, text, entry) => (/^\s*@/.test(entry) ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
+export const takesEntry = (path, text, kind) => (kind === 'bibtex' ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
+
+/** Does the text print a bibliography, or name its files? @param {string} text */
+export const hasBibliography = text => /\\(begin\s*\{thebibliography\}|(bibliography|addbibresource|printbibliography)(?![a-zA-Z]))/.test(maskComments(text))
+
+/**
+ * Print an empty bibliography at the end of the document.
+ * @param {string} text  with \end{document}
+ * @param {string} root
+ * @param {string} kind
+ * @param {string} file  where BibTeX entries are
+ */
+export function addBibliography(text, root, kind, file) {
+  const at = maskComments(text).lastIndexOf('\\end{document}')
+  const lines =
+    kind === 'bibitem'
+      ? '\\begin{thebibliography}{99}\n\\end{thebibliography}'
+      : hasPackage(root, 'biblatex')
+        ? '\\printbibliography'
+        : `\\bibliographystyle{${hasPackage(root, 'natbib') ? 'plainnat' : 'plain'}}\n\\bibliography{${stem(file)}}`
+  return splice(text, at, 0, `\n${lines}\n\n`)
+}
+
+/** Name the file with the entries in the preamble, as biblatex wants. @param {string} root @param {string} file */
+export const addBibResource = (root, file) => (hasPackage(root, 'biblatex') ? `${root.slice(0, beforeDocument(root)).trimEnd()}\n\\addbibresource{${file}}\n${root.slice(beforeDocument(root))}` : root)
+const beforeDocument = root => {
+  const at = maskComments(root).indexOf('\\begin{document}')
+  return at === -1 ? root.length : at
+}
 
 /** @param {string} text @param {string} key @param {string} entry  BibTeX, or a \bibitem, which may be only its text */
 export function addEntry(text, key, entry) {
-  if (/^\s*@/.test(entry)) return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
+  if (entryKind(entry) === 'bibtex') return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
   return splice(text, maskComments(text).lastIndexOf('\\end{thebibliography}'), 0, `${entry.includes('\\bibitem') ? '' : `\\bibitem{${key}} `}${entry.trim()}\n`)
 }
 
 // ── references to files ──
 
 const FILE_REF = /(\\(?:input|include|subfile|includegraphics|bibliography|addbibresource|lstinputlisting)\s*(?:\[[^\]]*\])?\s*\{)([^}]*)(?=\})/g
-const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, '')
+export const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, '')
+
+/** Does the text load the file, with or without its extension? @param {string} text @param {string} path */
+export const loadsFile = (text, path) => [...maskComments(text).matchAll(FILE_REF)].some(m => list(m[2]).some(n => [path, stem(path)].includes(n.replace(/^\.\//, ''))))
 
 /**
  * Point every reference to the file `from` at `to`, with or without extension
@@ -149,4 +250,4 @@ const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, '')
  * @param {string} to
  */
 export const renameReferences = (text, from, to) =>
-  text.replace(FILE_REF, (_, command, names) => command + names.split(',').map(n => (n.trim() === from ? to : n.trim() === stem(from) ? stem(to) : n)).join(','))
+  text.replace(FILE_REF, (_, command, names) => command + names.split(',').map(n => ({ [from]: to, [stem(from)]: stem(to) })[n.trim().replace(/^\.\//, '')] ?? n).join(','))

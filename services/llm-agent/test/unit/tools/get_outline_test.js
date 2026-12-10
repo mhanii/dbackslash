@@ -83,7 +83,7 @@ describe('getOutline', function () {
     const result = await getOutline({ path: 'nope.tex' }, makeCtx())
     expect(result).to.be.a('string')
     expect(result).to.include('nope.tex')
-    expect(result).to.include('list_files')
+    expect(result).to.include('not found')
     expect(called).to.be.false
   })
 })
