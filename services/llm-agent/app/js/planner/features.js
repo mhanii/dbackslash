@@ -92,7 +92,7 @@ export const FEATURES = [
       subCaptions: {
         is: 'each image has its own caption, title or description',
         use: ['subcaption'],
-        how: String.raw`images with their own captions are subfigure environments (subcaption) inside one figure, each with \includegraphics[width=\linewidth] and a \caption holding all the text the request gives for that image`,
+        how: String.raw`images with their own captions are subfigure environments (subcaption) inside one figure, each with \includegraphics[width=\linewidth] and a \caption holding all the text the request gives for that image. A caption the request gives parts or styles (a title in a large font, a rule, a description in a smaller one) is still one real \caption holding those parts, never text styled to look like a caption`,
       },
       caption,
       label: 'the one the request gives',
