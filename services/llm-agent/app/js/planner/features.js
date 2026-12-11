@@ -29,7 +29,7 @@
 // pick one as each page starts
 const EVEN_HEAD = String.raw`\makeatletter \ifdefined\LTevenhead\else \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \fi \makeatother`
 
-const caption = { is: 'true', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
+const caption = { is: 'true when the float or table as a whole has a caption', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
 
 /** @type {Feature[]} */
 export const FEATURES = [
