@@ -545,6 +545,15 @@ describe('planner', function () {
     }
   })
 
+  it('reads a region opened with the marker of the prompt, as writers copy it', async function () {
+    // EB5256AD: w1 closed with its marker, then w2 opened with its own, after a line of the document
+    const reply = '<region id="w1">\nOne.\n%%<<< END w1\n\\begin{document}%%>>> BEGIN w2\nTwo.\n%%<<< END w2\n</region>'
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1'), order('w2', 'par:2')] }, reply])
+    expect(prompts).to.have.lengthOf(2)
+    expect(docs['main.tex']).to.include('One.').and.include('Two.')
+    expect(docs['main.tex'].match(/\\begin\{document\}/g)).to.have.lengthOf(1)
+  })
+
   it('reports a paragraph that was written twice', async function () {
     const long = 'A long paragraph that the document has once. '.repeat(6).trim()
     const doc = DOC.replace('Intro text.', long)

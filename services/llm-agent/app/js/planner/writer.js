@@ -193,7 +193,9 @@ const REGION = /<region\s+id=["'“”]([^"'“”]+)["'“”][^>]*>\n?([\s\S]*
  */
 export function applyReply(reply, draft, may) {
   const given = new Map()
-  for (const [, id, block] of reply.matchAll(REGION)) {
+  // the markers the prompt shows the regions with are taken as tags: a model may open a region with them too
+  const tagged = reply.replace(/%%>>> BEGIN ([^\s<]+)[ \t]*/g, '\n<region id="$1">\n').replace(/%%<<< END ([^\s<]+)[ \t]*(?=\n|$)/g, '\n</region>\n')
+  for (const [, id, block] of tagged.matchAll(REGION)) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
     if (!file || !segment || !may(id)) continue
