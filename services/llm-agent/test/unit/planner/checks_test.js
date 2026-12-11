@@ -92,6 +92,10 @@ describe('planner/checks', function () {
     expect(failures).to.have.lengthOf(1)
     expect(failures[0]).to.include({ fact: 'compiles', id: 'w2' })
     expect(failures[0].text).to.include('Argument of \\@caption has an extra }')
+    // a file that loads itself: its error is on that \input, and it is still reported
+    const self = { message: 'TeX capacity exceeded, sorry [text input levels=15].', file: './panel.tex', line: 1 }
+    const loop = new Draft(/** @type {any} */ (makeCtx()), [{ path: 'main.tex', docId: 'm', content: '\\documentclass{article}\n\\begin{document}\n\\input{panel}\n\\end{document}' }, { path: 'panel.tex', docId: 'p', content: '\\input{panel}' }])
+    expect((await judge(loop, /** @type {any} */ ({ orders: [], checks: [] }), build({ errors: [self] }))).failures.filter(f => f.fact === 'compiles')).to.have.lengthOf(1)
     // alone, an error with no line is still reported
     const alone = (await judge(draft, /** @type {any} */ ({ orders: [], checks: [] }), build({ errors: [errors[2]] }))).failures
     expect(alone).to.have.lengthOf(1)

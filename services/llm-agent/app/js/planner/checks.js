@@ -411,10 +411,12 @@ function causes(errors, draft) {
   const located = errors.filter(e => Number(e.line) > 0)
   if (!located.length) return errors
   const broken = new Set(located.map(e => source(e, draft).file?.path))
-  return located.filter(e => {
+  const own = located.filter(e => {
     const loads = /\\(?:input|include)\s*\{([^}]+)\}/.exec(source(e, draft).lines[Number(e.line) - 1] ?? '')
     return !loads || !broken.has(loads[1].endsWith('.tex') ? loads[1] : `${loads[1]}.tex`)
   })
+  // a compile that failed never looks clean (a file that loads itself has its error on that \input)
+  return own.length ? own : located
 }
 
 /** @returns {Failure} */
