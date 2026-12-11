@@ -74,6 +74,29 @@ describe('planner/checks', function () {
     expect(v.broken).to.equal(1)
   })
 
+  it('gives a writer the error in its text, not what that error did elsewhere', async function () {
+    // C98A3830: \footnote in a \caption of figurepanel.tex; TeX then reports an \iffalse left open at
+    // its \input, and errors with no line, which went to the writers of other regions
+    const draft = new Draft(/** @type {any} */ (makeCtx()), [
+      { path: 'main.tex', docId: 'm', content: '\\documentclass{article}\n\\begin{document}\nold\n\\input{panel}\n\\end{document}' },
+      { path: 'panel.tex', docId: 'p', content: 'old' },
+    ])
+    draft.cut(draft.files[0], [{ id: 'w1', from: 33, to: 52 }])
+    draft.cut(draft.files[1], [{ id: 'w2', from: 0, to: 3 }])
+    const errors = [
+      { message: 'Argument of \\@caption has an extra }.', file: './panel.tex', line: 1 },
+      { message: 'Incomplete \\iffalse; all text was ignored after line 1.', file: './main.tex', line: 4 },
+      { message: 'File ended while scanning definition of \\reserved@a.', file: './main.tex', line: null },
+    ]
+    const failures = (await judge(draft, /** @type {any} */ ({ orders: [{ id: 'w1', checks: [], keep: [], delete: [] }, { id: 'w2', checks: [], keep: [], delete: [] }], checks: [] }), build({ errors }))).failures
+    expect(failures).to.have.lengthOf(1)
+    expect(failures[0]).to.include({ fact: 'compiles', id: 'w2' })
+    expect(failures[0].text).to.include('Argument of \\@caption has an extra }')
+    // alone, an error with no line is still reported
+    const alone = (await judge(draft, /** @type {any} */ ({ orders: [], checks: [] }), build({ errors: [errors[2]] }))).failures
+    expect(alone).to.have.lengthOf(1)
+  })
+
   it('reports content that is too wide only where the text is new', async function () {
     const wide = line => ({ message: `Overfull \\hbox (25.0pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' })
     expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(3)] }))).failures).to.deep.equal([])

@@ -293,7 +293,7 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   check(plan.checks, null, Object.values(files).join('\n'))
 
   // the log may report an error twice: once each, so that it does not hide the others
-  failures.push(...[...new Map(errors.map(e => compileError(e, draft)).map(f => [f.text, f])).values()].slice(0, 8))
+  failures.push(...[...new Map(causes(errors, draft).map(e => compileError(e, draft)).map(f => [f.text, f])).values()].slice(0, 8))
   if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
   if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft), ...labelsOnDrawings(pdf, draft, plan.orders))
   return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
@@ -396,6 +396,26 @@ export function source(entry, draft) {
 
 /** "\\begin{itemize} on input line 12 ended by ...": the line it names is where the mistake is. */
 export const errorLine = e => Number(/on input line (\d+)/.exec(e.message)?.[1] ?? e.line)
+
+/**
+ * The errors that are causes. TeX goes on after an error, and much of what it
+ * reports next is what that error did: a definition run to the end of the
+ * file, an \iffalse left open at the \input of the file, BibTeX on a broken
+ * run. With errors that have a line, one with no line, or at the \input of a
+ * file that has errors of its own, is left for the next compile: if it is
+ * real, it is reported again, alone. Otherwise each goes to a writer that
+ * looks in its own text for what is in another.
+ * @param {any[]} errors @param {import('./draft.js').Draft} draft
+ */
+function causes(errors, draft) {
+  const located = errors.filter(e => Number(e.line) > 0)
+  if (!located.length) return errors
+  const broken = new Set(located.map(e => source(e, draft).file?.path))
+  return located.filter(e => {
+    const loads = /\\(?:input|include)\s*\{([^}]+)\}/.exec(source(e, draft).lines[Number(e.line) - 1] ?? '')
+    return !loads || !broken.has(loads[1].endsWith('.tex') ? loads[1] : `${loads[1]}.tex`)
+  })
+}
 
 /** @returns {Failure} */
 function compileError(e, draft) {
