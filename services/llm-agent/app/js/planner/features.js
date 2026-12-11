@@ -47,6 +47,7 @@ export const FEATURES = [
       },
       headerRow: { is: 'the first row is a styled header', how: String.raw`a header row has bold labels, its own colour if rows are coloured, and a rule under it` },
       rowColors: { is: 'alternating row colours', use: ['xcolor[table]'], how: String.raw`alternating row colours with \rowcolors{<first row>}{<colour 1>}{<colour 2>}` },
+      rowFonts: { is: 'rows have their own font style (bold, italic), the whole row', how: String.raw`a font style for a row: \bfseries or \itshape in a cell ends with that cell, so the style goes in every cell of the row (\textbf{..} or \textit{..} around each cell's text)` },
       columnColors: { is: 'columns have background colours', use: ['xcolor[table]'], how: String.raw`column colours in the column spec: >{\columncolor{name}}c` },
       rowAndColumnColors: {
         is: 'both at once, instead of rowColors and columnColors',
