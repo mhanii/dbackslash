@@ -25,8 +25,9 @@ import { contentOf } from './draft.js'
  * They judge the result, never which construct produced it.
  *
  * @typedef {{kind: string, params: Record<string, any>}} Check
- * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any}} Evidence
- *   text: the source checked (a region, or everything)
+ * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any, region?: Place|null}} Evidence
+ *   text: the source checked (a region, or everything); region: where that region is, for a check of an order
+ * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
  * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, box?: string|null}} Failure
@@ -179,6 +180,16 @@ export const CHECKS = {
       return [used.some(u => names.some(n => norm(u).includes(n))), `it uses ${used.slice(0, 8).join(', ')}`]
     },
   },
+  // the pages SyncTeX puts the region's lines on
+  pdf_spans: {
+    says: p => `must be printed on ${range(p)} page(s) of the PDF`,
+    run: (p, e) => {
+      const sync = e.region && decodeSynctex(e.pdf?.synctex)
+      if (!sync) return [true, 'not measured']
+      const pages = pagesOfLines(sync, e.region.path, e.region.from, e.region.to)
+      return [within(pages.length, p), pages.length ? `it is printed on page(s) ${pages.join(', ')}` : 'it is printed on no page']
+    },
+  },
   // an issue pdf/facts.js finds: stranded_heading, image_overflow, ...
   pdf_no_issue: {
     says: p => `the PDF must have no ${p.issue}`,
@@ -259,19 +270,19 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   const failures = []
   let checked = 0
 
-  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text) => {
+  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text, /** @type {Place|null} */ region = null) => {
     for (const { kind, params } of checks) {
       // with a compile error the PDF is missing or half made: fix that first
       if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
       checked++
-      const [pass, found] = verdict(kind, params, { ...evidence, text })
+      const [pass, found] = verdict(kind, params, { ...evidence, text, region })
       if (!pass) failures.push({ fact: 'meets-checks', id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
     }
   }
   for (const order of plan.orders) {
     const old = oldText(order, draft)
     failures.push(...old)
-    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '')
+    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '', placeOf(draft, order.id))
   }
   failures.push(...duplicates(draft))
   check(plan.checks, null, Object.values(files).join('\n'))
@@ -323,6 +334,19 @@ export async function whenAllowed(compile, signal) {
     if (compiled?.status !== 'too-recently-compiled') return compiled
     await setTimeout(1000, undefined, { signal })
   }
+}
+
+/** The file and lines of a region, as the compiler numbers them. @param {import('./draft.js').Draft} draft @param {string} id @returns {Place|null} */
+function placeOf(draft, id) {
+  for (const file of draft.files) {
+    let line = 1
+    for (const s of file.segments) {
+      const to = line + s.text.split('\n').length - 1
+      if (s.id === id) return { path: file.path, from: line, to }
+      line = to
+    }
+  }
+  return null
 }
 
 /** The order that has this line. @param {import('./draft.js').DraftFile|undefined} file @param {number} line */

@@ -156,6 +156,15 @@ describe('planner/checks', function () {
 
   // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
   // and a third was written over with another one
+  it('measures on how many pages a region is printed, from SyncTeX', function () {
+    // fixtures/page-breaks.json: line 13 is a paragraph broken over pages 2 and 3
+    const { pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
+    const spans = (region, params) => CHECKS.pdf_spans.run(params, /** @type {any} */ ({ pdf, region }))
+    expect(spans({ path: 'main.tex', from: 13, to: 13 }, { min: 2 })).to.deep.equal([true, 'it is printed on page(s) 2, 3'])
+    expect(spans({ path: 'main.tex', from: 4, to: 4 }, { min: 2 })).to.deep.equal([false, 'it is printed on page(s) 1'])
+    expect(spans(null, { min: 2 })[0]).to.equal(true)
+  })
+
   describe('the old text', function () {
     const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
     const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })
