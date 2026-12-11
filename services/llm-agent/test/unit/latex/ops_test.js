@@ -48,6 +48,8 @@ describe('latex/ops', function () {
 
   it('missingPackages names what the text uses and the root does not load', function () {
     expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
+    expect(missingPackages('\\begin{figure}[H]', ROOT)).to.deep.equal([['float', '']])
+    expect(missingPackages('\\begin{table}[htbp]', ROOT)).to.deep.equal([])
     expect(missingPackages('\\toprule', addPackage(ROOT, 'booktabs'))).to.deep.equal([])
     expect(missingPackages('\\url{x}', addPackage(ROOT, 'hyperref'))).to.deep.equal([])
     // \citet is natbib's, unless biblatex is loaded, which clashes with natbib

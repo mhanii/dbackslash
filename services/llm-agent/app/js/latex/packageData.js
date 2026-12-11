@@ -86,6 +86,8 @@ export const REQUIREMENTS = [
     commands: ['fancyhead', 'fancyfoot', 'fancyhf', 'lhead', 'chead', 'rhead', 'lfoot', 'cfoot', 'rfoot'],
   },
   { pkg: 'lastpage', test: /\\pageref\*?\{LastPage\}/ },
+  // a float placed exactly here: [H] is an option only the float package defines
+  { pkg: 'float', test: /\\begin\{(?:figure|table)\*?\}\s*\[[^\]]*H/ },
   { pkg: 'cleveref', commands: ['cref', 'Cref', 'crefrange'] },
   { pkg: 'lipsum', commands: ['lipsum'] },
   { pkg: 'xspace', commands: ['xspace'] },
