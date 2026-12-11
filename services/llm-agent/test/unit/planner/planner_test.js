@@ -140,6 +140,13 @@ describe('planner', function () {
     expect(docs['main.tex']).to.equal(DOC)
   })
 
+  it('sends back a plan whose bibliography entry is cut off, before code inserts it', async function () {
+    const cut = { orders: [order('w1', 'par:1')], bibEntries: { g: '@book{g, author = {George Gr{\\"' } }
+    const whole = { orders: [order('w1', 'par:1')], bibEntries: { g: '@book{g, author = {George Gr{\\"a}tzer}}' } }
+    const { prompts } = await run({ 'main.tex': DOC }, [cut, whole, region('w1', 'Hi.')])
+    expect(prompts[1]).to.include('the entry of g is cut off, its braces do not close')
+  })
+
   it('tells the planner the size of a table it reads', async function () {
     const doc = DOC.replace('We use a filter.', '\\begin{table}\n\\begin{tabular}{lcc}\n\\hline\nA & B & C \\\\\n\\hline\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n7 & 8 & 9 \\\\\n\\hline\n\\end{tabular}\n\\end{table}')
     const { prompts } = await run({ 'main.tex': doc }, [{ calls: [['read_file', { path: 'main.tex' }]] }, 'ok'], { readAll: false })

@@ -268,6 +268,9 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   if (raw.orders.length && !raw.items.length) return { error: '"items" is empty: list everything the request asks for, and the order or task that covers it' }
   const open = raw.items.filter(i => !i.by.some(b => covers.has(b)))
   if (open.length) return { error: `nothing covers these items: ${open.map(i => `"${i.item}"`).join(', ')}. Add them to an order ("by" has ids of orders, or names of tasks)` }
+  // code inserts entries as they are: one cut short (a quote that ended its JSON string) breaks the bibliography
+  const cut = Object.entries(raw.bibEntries).find(([, entry]) => !closes(entry))
+  if (cut) return { error: `the entry of ${cut[0]} is cut off, its braces do not close: "${cut[1].slice(-40)}". Write a letter with an accent as itself (ä), or with the quote escaped for JSON` }
   const placed = [...raw.orders, ...found.orders].map(o => {
     const file = draft.file(o.path)
     const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
@@ -470,3 +473,13 @@ export const projectFacts = (draft, orders) => ({
   'refers-to': path => draft.segments.some(s => loadsFile(s.text, path)),
   'part-loaded': id => draft.segments.some(s => loadsFile(s.text, orders.find(o => o.id === id)?.path ?? '')),
 })
+
+/** Do the braces of a bibliography entry close? Escaped braces (\{) do not count. @param {string} entry */
+function closes(entry) {
+  let depth = 0
+  for (const m of entry.matchAll(/\\.|[{}]/g)) {
+    if (m[0] === '{') depth++
+    else if (m[0] === '}' && --depth < 0) return false
+  }
+  return depth === 0
+}
