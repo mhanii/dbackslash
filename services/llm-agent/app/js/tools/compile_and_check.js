@@ -9,7 +9,8 @@ import { webUrl, basicAuth } from './utils.js'
  *   message: string,
  *   ruleId?: string,
  *   command?: string,
- * }} LogEntry
+ *   content?: string,
+ * }} LogEntry  content: for a box that is too wide, what TeX shows of it
  *
  * @typedef {{
  *   success: boolean,

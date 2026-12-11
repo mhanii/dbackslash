@@ -1,7 +1,7 @@
 // @ts-check
 import fs from 'node:fs'
 import { expect } from 'chai'
-import { CHECKS, judge } from '../../../app/js/planner/checks.js'
+import { CHECKS, howToFit, judge, printedText } from '../../../app/js/planner/checks.js'
 import { Draft } from '../../../app/js/planner/draft.js'
 import { makeCtx } from '../tools/helpers.js'
 
@@ -163,6 +163,19 @@ describe('planner/checks', function () {
     expect(spans({ path: 'main.tex', from: 13, to: 13 }, { min: 2 })).to.deep.equal([true, 'it is printed on page(s) 2, 3'])
     expect(spans({ path: 'main.tex', from: 4, to: 4 }, { min: 2 })).to.deep.equal([false, 'it is printed on page(s) 1'])
     expect(spans(null, { min: 2 })[0]).to.equal(true)
+  })
+
+  it('says what in a row is too wide, as TeX shows it', function () {
+    // the lines a real pdflatex log has after "Overfull \hbox ... in paragraph"
+    const image = '[]|[]| \n []'
+    const word = '[]|\\OT1/cmr/m/n/10 Averyveryverylongunbreakablewordthatsticksout| \n []'
+    expect(printedText(image)).to.equal('')
+    expect(printedText(word)).to.equal('Averyveryverylongunbreakablewordthatsticksout')
+    const lines = ['\\begin{longtable}{p{2cm}p{2.2cm}}', 'A & \\includegraphics[width=3cm]{example-image} \\\\', '\\end{longtable}']
+    const fit = printed => howToFit({ lines, from: 2, to: 2, high: false, whole: false, printed })
+    expect(fit(image)).to.include('a box (an image, a rule or a parbox) is wider than its column')
+    expect(fit(word)).to.include('could not break "Averyveryverylongunbreakablewordthatsticksout"')
+    expect(fit('')).to.include('such as a word that cannot be broken')
   })
 
   describe('the old text', function () {

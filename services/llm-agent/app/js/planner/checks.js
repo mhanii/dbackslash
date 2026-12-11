@@ -414,16 +414,28 @@ function tableAround(lines, n) {
  * that one does not solve it.
  * @param {ReturnType<typeof tooBig>[number]} big
  */
-export function howToFit({ lines, from, to, high, whole }) {
+export function howToFit({ lines, from, to, high, whole, printed }) {
   const here = lines.slice(from - 1, to).join('\n')
   const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
   const table = tableAround(lines, from)
+  const text = printedText(printed)
   if (high) return isTable ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
+  // TeX shows what is in the line that is too wide: only boxes, or text it could not break
+  if (table && !whole && printed && !text) return `The table itself is not the problem: in this row a box (an image, a rule or a parbox) is wider than its column. Make it at most \\linewidth wide. The columns are: ${table}`
+  if (table && !whole && text) return `The table itself is not the problem: TeX could not break "${text}" to fit its column. Make that column wider (never narrower), taking the space from a column with short words, or let that text break. The columns are: ${table}`
   if (table && !whole) return `The table itself is not the problem: something in this row is wider than its column, such as a word that cannot be broken. Make that column wider (never narrower), and take the space from a column with short words. The columns are: ${table}`
   if (isTable || table) return 'The table as a whole is too wide, because l, c and r columns never wrap. Let the long cells wrap (tabularx, or p columns that add up to the text width, each wide enough for its longest word), with a smaller font and less space between columns if they are many.'
   if (/\\(begin|end)\{(tikzpicture|circuitikz)\}/.test(here)) return 'The drawing as a whole is too wide. Put its parts closer together, or in more rows.'
+  if (text) return `TeX could not break "${text}" over lines: break it, or put it on lines of its own.`
   return 'Something there cannot be broken over lines, such as a long formula, a URL or code: break it, or put it on lines of its own.'
 }
+
+/**
+ * The text of a line TeX reports too wide, from what it shows of the box:
+ * "[]|\OT1/cmr/m/n/10 word|" is "word"; "[]|[]|", only boxes, is "".
+ * @param {string} [printed]
+ */
+export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
 /** Boxes too wide for the text, and slides too high, that the log places in the source. */
 export function tooBig(compiled, draft) {
@@ -441,7 +453,7 @@ export function tooBig(compiled, draft) {
     // a slide is reported at its end
     const frame = high ? listAnchors(contentOf(file)).find(a => a.id.startsWith('env:frame:') && a.fromLine <= range[1] && range[1] <= a.toLine) : null
     if (high && !frame) return []
-    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
+    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), printed: t.content ?? '', from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
   })
 }
 
