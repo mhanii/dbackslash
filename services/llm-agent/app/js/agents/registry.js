@@ -261,6 +261,7 @@ export const AGENT_REGISTRY = {
     writerTools: BENCH_WRITER_TOOLS,
     // its projects have no image files
     image: 'example-image',
+    replyByCode: true,
   },
 }
 

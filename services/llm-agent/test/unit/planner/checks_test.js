@@ -1,7 +1,7 @@
 // @ts-check
 import fs from 'node:fs'
 import { expect } from 'chai'
-import { CHECKS, judge } from '../../../app/js/planner/checks.js'
+import { CHECKS, howToFit, judge, printedText } from '../../../app/js/planner/checks.js'
 import { Draft } from '../../../app/js/planner/draft.js'
 import { makeCtx } from '../tools/helpers.js'
 
@@ -156,6 +156,46 @@ describe('planner/checks', function () {
 
   // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
   // and a third was written over with another one
+  it('counts every way to build a table towards at least, and only the environment named towards at most', function () {
+    const long = '\\begin{longtable}{ll}\na & b \\\\\n\\end{longtable}'
+    const float = '\\begin{table}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{table}'
+    const count = (params, text) => CHECKS.env_count.run({ name: 'table', ...params }, /** @type {any} */ ({ text }))[0]
+    expect(count({ min: 1 }, long)).to.equal(true)
+    expect(count({ max: 0 }, long)).to.equal(true)
+    expect(count({ max: 0 }, float)).to.equal(false)
+    expect(count({ equals: 1 }, float)).to.equal(true)
+    expect(count({ equals: 1 }, long)).to.equal(true)
+    expect(count({ equals: 1 }, `${long}\n${long}`)).to.equal(false)
+    expect(count({ min: 1 }, 'no table')).to.equal(false)
+  })
+
+  it('measures on how many pages a region is printed, from SyncTeX', async function () {
+    // fixtures/page-breaks.json: the paragraph of line 12 runs over pages 2 and 3 (its glue is on
+    // line 12; its rows on blank line 13, where TeX broke it into lines, which the region takes too)
+    const { tex, pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
+    const lines = tex.split('\n')
+    const paragraph = lines[11]
+    const doc = [...lines.slice(0, 11), '@', ...lines.slice(12)].join('\n')
+    const failures = async check => (await judge(draftOf(doc, paragraph), plan(check), { ...build({}), pdf: async () => pdf })).failures.filter(f => f.fact === 'meets-checks')
+    expect(await failures({ kind: 'pdf_spans', params: { min: 2 } })).to.deep.equal([])
+    const [one] = await failures({ kind: 'pdf_spans', params: { max: 1 } })
+    expect(one.text).to.include('it is printed on page(s) 2, 3')
+    expect(CHECKS.pdf_spans.run({ min: 2 }, /** @type {any} */ ({ pdf, region: null }))[0]).to.equal(true)
+  })
+
+  it('says what in a row is too wide, as TeX shows it', function () {
+    // the lines a real pdflatex log has after "Overfull \hbox ... in paragraph"
+    const image = '[]|[]| \n []'
+    const word = '[]|\\OT1/cmr/m/n/10 Averyveryverylongunbreakablewordthatsticksout| \n []'
+    expect(printedText(image)).to.equal('')
+    expect(printedText(word)).to.equal('Averyveryverylongunbreakablewordthatsticksout')
+    const lines = ['\\begin{longtable}{p{2cm}p{2.2cm}}', 'A & \\includegraphics[width=3cm]{example-image} \\\\', '\\end{longtable}']
+    const fit = printed => howToFit({ lines, from: 2, to: 2, high: false, whole: false, printed })
+    expect(fit(image)).to.include('a box (an image, a rule or a parbox) is wider than its column')
+    expect(fit(word)).to.include('could not break "Averyveryverylongunbreakablewordthatsticksout"')
+    expect(fit('')).to.include('such as a word that cannot be broken')
+  })
+
   describe('the old text', function () {
     const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
     const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })

@@ -29,7 +29,7 @@
 // pick one as each page starts
 const EVEN_HEAD = String.raw`\makeatletter \ifdefined\LTevenhead\else \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \fi \makeatother`
 
-const caption = { is: 'true', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
+const caption = { is: 'true when the float or table as a whole has a caption', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
 
 /** @type {Feature[]} */
 export const FEATURES = [
@@ -72,8 +72,8 @@ export const FEATURES = [
       },
       figuresInCells: {
         is: 'cells hold images',
-        use: ['graphicx', 'array'],
-        how: String.raw`an image in a cell: \includegraphics[width=\linewidth]{..} in a p{..} or m{..} column. Its caption cannot be a \caption or a figure float there: write \refstepcounter{figure}\label{..}\textbf{Figure~\thefigure:} text under it`,
+        use: ['graphicx', 'array', 'caption'],
+        how: String.raw`an image in a cell: \includegraphics[width=\linewidth]{..} in a p{..} or m{..} column, never a figure float. Its caption is a real numbered one: in a tabular or tabularx, \captionof{figure}{text}\label{..} under it; a longtable takes \caption over, so \captionof breaks there, and its cells need \refstepcounter{figure}\addcontentsline{lof}{figure}{\protect\numberline{\thefigure}text}\label{..}\textbf{Figure~\thefigure:} text`,
       },
       listsInCells: { is: 'cells hold lists', use: ['enumitem', 'array'], how: String.raw`a list in a cell needs a paragraph column (p{..}, m{..} or X, never l, c, r) and the nosep option` },
       caption,

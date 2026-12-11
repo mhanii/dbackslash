@@ -25,8 +25,9 @@ import { contentOf } from './draft.js'
  * They judge the result, never which construct produced it.
  *
  * @typedef {{kind: string, params: Record<string, any>}} Check
- * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any}} Evidence
- *   text: the source checked (a region, or everything)
+ * @typedef {{text: string, root: string, files: Record<string, string>, compiled: import('../tools/compile_and_check.js').CompileResult, pdf: any, region?: Place|null}} Evidence
+ *   text: the source checked (a region, or everything); region: where that region is, for a check of an order
+ * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
  * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, box?: string|null}} Failure
@@ -131,8 +132,13 @@ export const CHECKS = {
     says: p => `must contain ${range(p)} ${p.name} (${KINDS[p.name]?.says ?? 'environment, or sectioning command'})`,
     run: (p, e) => {
       const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
-      const n = KINDS[p.name] ? countKind(e.text, KINDS[p.name]) : (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
-      return [within(n, p), `there are ${n}`]
+      const exact = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
+      if (!KINDS[p.name]) return [within(exact, p), `there are ${exact}`]
+      // a kind counts every way to build it (a longtable is a table), outermost only; "at most"
+      // counts only the environment named: "no table" means no table float, not no longtable
+      const n = countKind(e.text, KINDS[p.name])
+      if (p.equals != null || p.max == null) return [within(n, p), `there are ${n}`]
+      return [within(n, { min: p.min ?? 0 }) && within(exact, { min: 0, max: p.max }), n === exact ? `there are ${n}` : `there are ${n}, ${exact} of them ${p.name} itself`]
     },
   },
   paragraph_count: {
@@ -177,6 +183,16 @@ export const CHECKS = {
       const used = [...new Set([...Object.values(e.pdf.fonts).map(f => f.family), ...e.pdf.fontNames.map(n => n.replace(/^[A-Z]{6}\+/, ''))])]
       const names = [norm(p.family), ...(FONTS[norm(p.family)] ?? [])]
       return [used.some(u => names.some(n => norm(u).includes(n))), `it uses ${used.slice(0, 8).join(', ')}`]
+    },
+  },
+  // the pages SyncTeX puts the region's lines on
+  pdf_spans: {
+    says: p => `must be printed on ${range(p)} page(s) of the PDF`,
+    run: (p, e) => {
+      const sync = e.region && decodeSynctex(e.pdf?.synctex)
+      if (!sync) return [true, 'not measured']
+      const pages = pagesOfLines(sync, e.region.path, e.region.from, e.region.to)
+      return [within(pages.length, p), pages.length ? `it is printed on page(s) ${pages.join(', ')}` : 'it is printed on no page']
     },
   },
   // an issue pdf/facts.js finds: stranded_heading, image_overflow, ...
@@ -259,19 +275,19 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   const failures = []
   let checked = 0
 
-  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text) => {
+  const check = (/** @type {Check[]} */ checks, /** @type {string|null} */ id, /** @type {string} */ text, /** @type {Place|null} */ region = null) => {
     for (const { kind, params } of checks) {
       // with a compile error the PDF is missing or half made: fix that first
       if (!CHECKS[kind] || (kind.startsWith('pdf_') && (errors.length || !pdf))) continue
       checked++
-      const [pass, found] = verdict(kind, params, { ...evidence, text })
+      const [pass, found] = verdict(kind, params, { ...evidence, text, region })
       if (!pass) failures.push({ fact: 'meets-checks', id, text: `${id ?? 'project'}: ${CHECKS[kind].says(params)}. Found: ${found}` })
     }
   }
   for (const order of plan.orders) {
     const old = oldText(order, draft)
     failures.push(...old)
-    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '')
+    if (!old.some(f => f.fact === 'changed')) check(order.checks, order.id, draft.segments.find(s => s.id === order.id)?.text ?? '', placeOf(draft, order.id))
   }
   failures.push(...duplicates(draft))
   check(plan.checks, null, Object.values(files).join('\n'))
@@ -323,6 +339,29 @@ export async function whenAllowed(compile, signal) {
     if (compiled?.status !== 'too-recently-compiled') return compiled
     await setTimeout(1000, undefined, { signal })
   }
+}
+
+/**
+ * The file and lines of a region, as the compiler numbers them, with the
+ * blank lines after it: TeX breaks a paragraph into lines when it reaches the
+ * blank line that ends it, so SyncTeX puts the paragraph's rows there.
+ * @param {import('./draft.js').Draft} draft @param {string} id @returns {Place|null}
+ */
+function placeOf(draft, id) {
+  for (const file of draft.files) {
+    let line = 1
+    for (const s of file.segments) {
+      const to = line + s.text.split('\n').length - 1
+      if (s.id === id) {
+        const lines = contentOf(file).split('\n')
+        let end = to
+        while (end < lines.length && !lines[end].trim()) end++
+        return { path: file.path, from: line, to: end }
+      }
+      line = to
+    }
+  }
+  return null
 }
 
 /** The order that has this line. @param {import('./draft.js').DraftFile|undefined} file @param {number} line */
@@ -390,16 +429,28 @@ function tableAround(lines, n) {
  * that one does not solve it.
  * @param {ReturnType<typeof tooBig>[number]} big
  */
-export function howToFit({ lines, from, to, high, whole }) {
+export function howToFit({ lines, from, to, high, whole, printed }) {
   const here = lines.slice(from - 1, to).join('\n')
   const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
   const table = tableAround(lines, from)
+  const text = printedText(printed)
   if (high) return isTable ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
+  // TeX shows what is in the line that is too wide: only boxes, or text it could not break
+  if (table && !whole && printed && !text) return `The table itself is not the problem: in this row a box (an image, a rule or a parbox) is wider than its column. Make it at most \\linewidth wide. The columns are: ${table}`
+  if (table && !whole && text) return `The table itself is not the problem: TeX could not break "${text}" to fit its column. Make that column wider (never narrower), taking the space from a column with short words, or let that text break. The columns are: ${table}`
   if (table && !whole) return `The table itself is not the problem: something in this row is wider than its column, such as a word that cannot be broken. Make that column wider (never narrower), and take the space from a column with short words. The columns are: ${table}`
   if (isTable || table) return 'The table as a whole is too wide, because l, c and r columns never wrap. Let the long cells wrap (tabularx, or p columns that add up to the text width, each wide enough for its longest word), with a smaller font and less space between columns if they are many.'
   if (/\\(begin|end)\{(tikzpicture|circuitikz)\}/.test(here)) return 'The drawing as a whole is too wide. Put its parts closer together, or in more rows.'
+  if (text) return `TeX could not break "${text}" over lines: break it, or put it on lines of its own.`
   return 'Something there cannot be broken over lines, such as a long formula, a URL or code: break it, or put it on lines of its own.'
 }
+
+/**
+ * The text of a line TeX reports too wide, from what it shows of the box:
+ * "[]|\OT1/cmr/m/n/10 word|" is "word"; "[]|[]|", only boxes, is "".
+ * @param {string} [printed]
+ */
+export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
 /** Boxes too wide for the text, and slides too high, that the log places in the source. */
 export function tooBig(compiled, draft) {
@@ -417,7 +468,7 @@ export function tooBig(compiled, draft) {
     // a slide is reported at its end
     const frame = high ? listAnchors(contentOf(file)).find(a => a.id.startsWith('env:frame:') && a.fromLine <= range[1] && range[1] <= a.toLine) : null
     if (high && !frame) return []
-    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
+    return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), printed: t.content ?? '', from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
   })
 }
 

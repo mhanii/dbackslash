@@ -1,7 +1,7 @@
 // @ts-check
 import { expect } from 'chai'
-import { latexDomain, parseDomain, parseSexpr, writeProblem } from '../../../app/js/planner/hddl.js'
-import { decompose } from '../../../app/js/planner/htn.js'
+import { latexDomain, parseDomain, readProblem, writeProblem } from '../../../app/js/planner/hddl.js'
+import { decompose, solve } from '../../../app/js/planner/htn.js'
 import { outdated, regionFacts } from '../../../app/js/planner/checks.js'
 
 const facts = (...true_) => new Proxy({}, { get: (_, name) => (...args) => true_.includes([name, ...args].join(' ')) })
@@ -65,10 +65,28 @@ describe('planner/htn', function () {
 
   it('writes a network as an HDDL problem, with the facts that hold', function () {
     const tasks = [task('use-package', 'tikz', ''), task('edit', 'w1'), task('edit', 'w2')]
-    const problem = writeProblem(latexDomain(), tasks, [[0, 1], [0, 2], [1, 2]], facts('package-loaded tikz ', 'has-document'))
-    expect(problem).to.include('package1 - package ; "tikz"').and.include('(t2 (edit region3))').and.include(':ordering (and (< t1 t2) (< t1 t3) (< t2 t3))')
-    expect(problem).to.include('(package-loaded package1 option2)').and.include('(has-document)').and.not.include('(written')
-    expect(parseSexpr(problem)[0]).to.equal('define')
+    const { text, values } = writeProblem(latexDomain(), tasks, [[0, 1], [0, 2], [1, 2]], facts('package-loaded tikz ', 'has-document'))
+    expect(text).to.include('package1 - package ; "tikz"').and.include('(t2 (edit region3))').and.include(':ordering (and (< t1 t2) (< t1 t3) (< t2 t3))')
+    expect(text).to.include('(package-loaded package1 option2)').and.include('(has-document)').and.not.include('(written')
+    expect(values.get('region3')).to.equal('w1')
+    expect(readProblem(text)).to.deep.include({ tasks: [task('use-package', 'package1', 'option2'), task('edit', 'region3'), task('edit', 'region4')] })
+    expect(readProblem(text).init).to.include('(package-loaded package1 option2)').and.include('(has-document)')
+  })
+
+  it('reads no ordering that goes against the order of the subtasks', function () {
+    const { text } = writeProblem(latexDomain(), [task('edit', 'w1'), task('edit', 'w2')], [[1, 0]], facts())
+    expect(() => readProblem(text)).to.throw('does not follow the order of the subtasks')
+  })
+
+  it('solves the problem it writes, and names the actions as the project does', function () {
+    const tasks = [task('use-package', 'tikz', ''), task('use-package', 'xcolor', 'table'), task('add-entry', 'k', 'bibitem'), task('edit', 'w1')]
+    const now = facts('package-loaded tikz ', 'has-document')
+    const r = solve(tasks, [[0, 1], [1, 2], [2, 3]], now)
+    expect(actions(r)).to.deep.equal(actions(decompose(tasks, now)))
+    expect(actions(r)).to.deep.equal(['load-package xcolor table', 'set-up-bibliography bibitem', 'insert-entry k', 'write w1'])
+    expect(r.steps?.[0]).to.match(/^\(load-package package\d+ option\d+\)$/)
+    expect(r.problem).to.include('(:init')
+    expect(solve([task('rename-file', 'a', 'b')], [], facts('file-exists a', 'file-exists b')).error).to.include('(rename-file a b) cannot be done: m-rename needs not (file-exists b)')
   })
 
   it('rejects a domain that is not well formed', function () {
