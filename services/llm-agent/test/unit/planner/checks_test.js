@@ -165,16 +165,22 @@ describe('planner/checks', function () {
     expect(count({ max: 0 }, float)).to.equal(false)
     expect(count({ equals: 1 }, float)).to.equal(true)
     expect(count({ equals: 1 }, long)).to.equal(true)
+    expect(count({ equals: 1 }, `${long}\n${long}`)).to.equal(false)
     expect(count({ min: 1 }, 'no table')).to.equal(false)
   })
 
-  it('measures on how many pages a region is printed, from SyncTeX', function () {
-    // fixtures/page-breaks.json: line 13 is a paragraph broken over pages 2 and 3
-    const { pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
-    const spans = (region, params) => CHECKS.pdf_spans.run(params, /** @type {any} */ ({ pdf, region }))
-    expect(spans({ path: 'main.tex', from: 13, to: 13 }, { min: 2 })).to.deep.equal([true, 'it is printed on page(s) 2, 3'])
-    expect(spans({ path: 'main.tex', from: 4, to: 4 }, { min: 2 })).to.deep.equal([false, 'it is printed on page(s) 1'])
-    expect(spans(null, { min: 2 })[0]).to.equal(true)
+  it('measures on how many pages a region is printed, from SyncTeX', async function () {
+    // fixtures/page-breaks.json: the paragraph of line 12 runs over pages 2 and 3 (its glue is on
+    // line 12; its rows on blank line 13, where TeX broke it into lines, which the region takes too)
+    const { tex, pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
+    const lines = tex.split('\n')
+    const paragraph = lines[11]
+    const doc = [...lines.slice(0, 11), '@', ...lines.slice(12)].join('\n')
+    const failures = async check => (await judge(draftOf(doc, paragraph), plan(check), { ...build({}), pdf: async () => pdf })).failures.filter(f => f.fact === 'meets-checks')
+    expect(await failures({ kind: 'pdf_spans', params: { min: 2 } })).to.deep.equal([])
+    const [one] = await failures({ kind: 'pdf_spans', params: { max: 1 } })
+    expect(one.text).to.include('it is printed on page(s) 2, 3')
+    expect(CHECKS.pdf_spans.run({ min: 2 }, /** @type {any} */ ({ pdf, region: null }))[0]).to.equal(true)
   })
 
   it('says what in a row is too wide, as TeX shows it', function () {

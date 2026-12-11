@@ -134,11 +134,11 @@ export const CHECKS = {
       const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
       const exact = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
       if (!KINDS[p.name]) return [within(exact, p), `there are ${exact}`]
-      // a kind counts every way to build it (a longtable is a table) towards "at least", and only
-      // the environment named towards "at most": "no table" means no table float, not no longtable
+      // a kind counts every way to build it (a longtable is a table), outermost only; "at most"
+      // counts only the environment named: "no table" means no table float, not no longtable
       const n = countKind(e.text, KINDS[p.name])
-      const least = p.equals ?? p.min ?? (p.max == null ? 1 : 0)
-      return [within(n, { min: least }) && within(exact, { min: 0, max: p.equals ?? p.max }), (p.equals ?? p.max) == null || n === exact ? `there are ${n}` : `there are ${n}, ${exact} of them ${p.name} itself`]
+      if (p.equals != null || p.max == null) return [within(n, p), `there are ${n}`]
+      return [within(n, { min: p.min ?? 0 }) && within(exact, { min: 0, max: p.max }), n === exact ? `there are ${n}` : `there are ${n}, ${exact} of them ${p.name} itself`]
     },
   },
   paragraph_count: {
@@ -341,13 +341,23 @@ export async function whenAllowed(compile, signal) {
   }
 }
 
-/** The file and lines of a region, as the compiler numbers them. @param {import('./draft.js').Draft} draft @param {string} id @returns {Place|null} */
+/**
+ * The file and lines of a region, as the compiler numbers them, with the
+ * blank lines after it: TeX breaks a paragraph into lines when it reaches the
+ * blank line that ends it, so SyncTeX puts the paragraph's rows there.
+ * @param {import('./draft.js').Draft} draft @param {string} id @returns {Place|null}
+ */
 function placeOf(draft, id) {
   for (const file of draft.files) {
     let line = 1
     for (const s of file.segments) {
       const to = line + s.text.split('\n').length - 1
-      if (s.id === id) return { path: file.path, from: line, to }
+      if (s.id === id) {
+        const lines = contentOf(file).split('\n')
+        let end = to
+        while (end < lines.length && !lines[end].trim()) end++
+        return { path: file.path, from: line, to: end }
+      }
       line = to
     }
   }
