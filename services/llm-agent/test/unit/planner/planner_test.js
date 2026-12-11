@@ -554,6 +554,11 @@ describe('planner', function () {
     expect(docs['main.tex'].match(/\\begin\{document\}/g)).to.have.lengthOf(1)
   })
 
+  it('reads a region whose tag wraps the marker of the prompt, without the tag in the text', async function () {
+    const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')] }, '<region id="w1">\n%%>>> BEGIN w1\nOne.\n%%<<< END w1\n</region>'])
+    expect(docs['main.tex']).to.include('One.').and.not.include('<region').and.not.include('%%')
+  })
+
   it('reports a paragraph that was written twice', async function () {
     const long = 'A long paragraph that the document has once. '.repeat(6).trim()
     const doc = DOC.replace('Intro text.', long)

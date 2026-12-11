@@ -199,7 +199,8 @@ export function applyReply(reply, draft, may) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
     if (!file || !segment || !may(id)) continue
-    let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '')
+    // a reply may wrap the prompt's markers in a tag too: neither is text
+    let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '').replace(/^<\/?region\b[^>]*>\n?/gm, '')
     // lines a document has once, written again although they are around the region
     const around = file.segments.filter(s => s !== segment).map(s => s.text).join('')
     for (const once of ['\\documentclass', '\\begin{document}', '\\end{document}']) {
