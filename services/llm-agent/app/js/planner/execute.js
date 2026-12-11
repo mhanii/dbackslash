@@ -82,7 +82,10 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
       const preambles = draft.segments.map(s => s.id ?? '').filter(id => id.startsWith('preamble:') && isFor(writer, id))
       for (const note of await writer.write({ failures: mine, worse, preambles, evidence })) notes.add(note)
       const isWritten = id => writer.owns(id) && draft.segments.some(s => s.id === id && s.written)
-      await act(late.filter(a => a.name !== 'load-part' || isWritten(a.args[0])))
+      // a writer of a whole document rewrites its preamble too, and may leave out settings code made:
+      // they are made again here (act skips what still holds), not found missing after a compile
+      const settings = code.filter(a => !isLate(a) && ['load-package', 'set-class-option'].includes(a.name))
+      await act([...settings, ...late.filter(a => a.name !== 'load-part' || isWritten(a.args[0]))])
       return await draft.save()
     }
     /** @type {Map<Writer, Promise<string[]>>} */

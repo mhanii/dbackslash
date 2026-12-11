@@ -617,14 +617,14 @@ describe('planner', function () {
     expect(reply).to.include('must contain the exact text "better"')
   })
 
-  it('does again what the writers undid, by code', async function () {
+  it('does again what the writers undid, by code, before it compiles', async function () {
     const { docs, steps } = await run({ 'main.tex': DOC }, [
       { orders: [order('w1', 'preamble')], tasks: [['use-package', 'lipsum']] },
       region('w1', '\\documentclass[a4paper]{article}\n'),
     ])
     expect(docs['main.tex']).to.include('[a4paper]').and.include('\\usepackage{lipsum}')
     expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
-    expect(steps.filter(s => s === 'check')).to.have.lengthOf(2)
+    expect(steps.filter(s => s === 'check')).to.have.lengthOf(1)
   })
 
   it('lets a writer look things up, and read what another one is writing once it is there', async function () {
