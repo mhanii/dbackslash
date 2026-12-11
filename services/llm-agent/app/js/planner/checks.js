@@ -132,8 +132,13 @@ export const CHECKS = {
     says: p => `must contain ${range(p)} ${p.name} (${KINDS[p.name]?.says ?? 'environment, or sectioning command'})`,
     run: (p, e) => {
       const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
-      const n = KINDS[p.name] ? countKind(e.text, KINDS[p.name]) : (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
-      return [within(n, p), `there are ${n}`]
+      const exact = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
+      if (!KINDS[p.name]) return [within(exact, p), `there are ${exact}`]
+      // a kind counts every way to build it (a longtable is a table) towards "at least", and only
+      // the environment named towards "at most": "no table" means no table float, not no longtable
+      const n = countKind(e.text, KINDS[p.name])
+      const least = p.equals ?? p.min ?? (p.max == null ? 1 : 0)
+      return [within(n, { min: least }) && within(exact, { min: 0, max: p.equals ?? p.max }), (p.equals ?? p.max) == null || n === exact ? `there are ${n}` : `there are ${n}, ${exact} of them ${p.name} itself`]
     },
   },
   paragraph_count: {

@@ -156,6 +156,18 @@ describe('planner/checks', function () {
 
   // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
   // and a third was written over with another one
+  it('counts every way to build a table towards at least, and only the environment named towards at most', function () {
+    const long = '\\begin{longtable}{ll}\na & b \\\\\n\\end{longtable}'
+    const float = '\\begin{table}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{table}'
+    const count = (params, text) => CHECKS.env_count.run({ name: 'table', ...params }, /** @type {any} */ ({ text }))[0]
+    expect(count({ min: 1 }, long)).to.equal(true)
+    expect(count({ max: 0 }, long)).to.equal(true)
+    expect(count({ max: 0 }, float)).to.equal(false)
+    expect(count({ equals: 1 }, float)).to.equal(true)
+    expect(count({ equals: 1 }, long)).to.equal(true)
+    expect(count({ min: 1 }, 'no table')).to.equal(false)
+  })
+
   it('measures on how many pages a region is printed, from SyncTeX', function () {
     // fixtures/page-breaks.json: line 13 is a paragraph broken over pages 2 and 3
     const { pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
