@@ -3,14 +3,15 @@
 import { ACTIONS } from './actions.js'
 import { judge, outdated, regionFacts } from './checks.js'
 import { mayWritePreamble } from './context.js'
-import { decompose, show, unmetEffects } from './htn.js'
+import { decompose, show, solve, unmetEffects } from './htn.js'
 import { projectFacts } from './plan.js'
 import { Turns } from './turns.js'
 import { Writer } from './writer.js'
 
 /**
  * Carry out a plan. The task network is the controller (latex.hddl):
- *   1. it is decomposed into actions, on the facts as they are;
+ *   1. it is written as an HDDL problem, with the facts as they are, and the
+ *      problem is solved into actions (htn.js solve; each problem is recorded);
  *   2. code does its actions, and the writers theirs: at the same time, each as
  *      soon as the text it needs is there;
  *   3. the project is compiled once, for all of them, and the facts are tested
@@ -118,6 +119,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     return { ...verdict, failures, badness: 1000 * verdict.broken + failures.length }
   }
 
+  await record('hddl', {}, { problem: plan.problem, steps: plan.steps })
   let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
@@ -135,10 +137,14 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     }
     const facts = factsWith(best.failures)
     // a task that cannot be done any more is for the planner; the others go on
-    const { actions = [] } = decompose(plan.tasks.filter(t => decompose([t], facts).actions), facts)
+    const doable = new Map(plan.tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
+    const ordering = plan.ordering.flatMap(([a, b]) => (doable.has(a) && doable.has(b) ? [/** @type {[number, number]} */ ([doable.get(a).k, doable.get(b).k])] : []))
+    const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
+    const actions = solved.actions ?? []
     const last = stuck || unsaved.length > 0 || fixes === MAX_FIXES || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
     if (last) break
+    await record('hddl', {}, { problem: solved.problem, steps: solved.steps })
     fixes++
     unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })
   }

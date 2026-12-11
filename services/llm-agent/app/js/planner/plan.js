@@ -11,8 +11,7 @@ import { contentOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
-import { latexDomain, writeProblem } from './hddl.js'
-import { decompose } from './htn.js'
+import { solve } from './htn.js'
 import { groupWrites, sortWrites } from './schedule.js'
 import { View } from './view.js'
 
@@ -25,8 +24,9 @@ import { View } from './view.js'
  * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], keep: string[], delete: string[], change: boolean, goes: boolean, how: string[], deps: Dep[], solo: boolean, items: string[]}} Order
  *   keep, delete: text of the region; change: it may not stay as it was; goes: all of it is deleted, by code; items: what it covers of the request
  * @typedef {{read: string, why: string, order?: string, text?: string}} Dep  the order whose new text it needs, or text that does not change
- * @typedef {{orders: Order[], groups: import('./schedule.js').Group[], tasks: import('./htn.js').Call[], actions: import('./htn.js').Call[], failures: import('./checks.js').Failure[], problem: string, checks: import('./checks.js').Check[], bibEntries: Record<string, string>}} Plan
- *   groups: the orders as they are written, one writer each; tasks: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet; problem: the network in HDDL
+ * @typedef {{orders: Order[], groups: import('./schedule.js').Group[], tasks: import('./htn.js').Call[], ordering: Array<[number, number]>, actions: import('./htn.js').Call[], failures: import('./checks.js').Failure[], problem: string, steps: string[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>}} Plan
+ *   groups: the orders as they are written, one writer each; tasks, ordering: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet;
+ *   problem: the network and those facts in HDDL, which the actions were solved from; steps: the actions as the problem names them
  */
 
 const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
@@ -367,8 +367,14 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
     ...orders.filter(o => o.change).map(o => ({ fact: 'changed', id: o.id, text: `${o.id}: ${o.intent}` })),
     ...orders.filter(o => o.delete.length).map(o => ({ fact: 'deleted', id: o.id, text: `${o.id}: ${o.intent}` })),
   ]
+  const region = t => orders.find(o => o.id === t.args[0])
+  /** @type {Array<[number, number]>} */
+  const ordering = tasks.flatMap((t, j) => tasks.slice(0, j).flatMap((s, i) => {
+    const first = i < code.length ? j >= code.length || i === j - 1 : region(s) === region(t) || after(/** @type {Order} */ (region(t))).includes(s.args[0])
+    return first ? [/** @type {[number, number]} */ ([i, j])] : []
+  }))
   const facts = { ...projectFacts(draft, orders), ...regionFacts(failures, orders) }
-  const result = decompose(tasks, facts)
+  const result = solve(tasks, ordering, facts)
   if (!result.actions) return { error: result.error }
   if (!result.actions.length) return { error: 'it changes nothing: what it asks for is already there. If that is right, tell the user' }
 
@@ -387,14 +393,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   /** @param {Order} o */
   const size = o => (draft.segments.find(s => s.id === o.id)?.text.length ?? 0) + o.deps.reduce((n, d) => n + (d.text?.length ?? 0), 0)
   const groups = groupWrites(toWrite.map(o => ({ id: o.id, after: after(o), solo: o.solo, size: size(o) })))
-  const region = t => orders.find(o => o.id === t.args[0])
-  /** @type {Array<[number, number]>} */
-  const ordering = tasks.flatMap((t, j) => tasks.slice(0, j).flatMap((s, i) => {
-    const first = i < code.length ? j >= code.length || i === j - 1 : region(s) === region(t) || after(/** @type {Order} */ (region(t))).includes(s.args[0])
-    return first ? [/** @type {[number, number]} */ ([i, j])] : []
-  }))
-  const problem = writeProblem(latexDomain(), tasks, ordering, facts)
-  return { plan: { orders, groups, tasks, actions: result.actions, failures, problem, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries } }
+  return { plan: { orders, groups, tasks, ordering, actions: result.actions, failures, problem: result.problem, steps: result.steps, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries } }
 }
 
 /**

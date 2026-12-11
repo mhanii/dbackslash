@@ -103,7 +103,7 @@ describe('planner', function () {
       region('w1', '\\section{Methods}\nNew text. \\toprule'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('{article}\n', '{article}\n\\usepackage[table]{xcolor}\n\\usepackage{booktabs}\n').replace('We use a filter.', 'New text. \\toprule'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'check', 'summary', 'planner.plan'])
     expect(reply).to.include('every fact was tested')
     // the writer sees the package that code loaded, its region, and how to build the feature
     expect(prompts[1]).to.include('\\usepackage[table]{xcolor}').and.include('%%>>> BEGIN w1\n\\section{Methods}').and.include('\\rowcolors{').and.include('at least 1 text paragraph')
@@ -394,7 +394,7 @@ describe('planner', function () {
   it('calls no writer when code does it all', async function () {
     const { docs, steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }])
     expect(docs['main.tex']).to.include('\\usepackage{booktabs}')
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'check', 'summary', 'planner.plan'])
   })
 
   it('fixes errors: a missing package by code, the rest by a writer, and reads nothing for it', async function () {
@@ -407,7 +407,7 @@ describe('planner', function () {
     const { docs, prompts, steps, reply } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:3', '\\section{End}\nBye.')], { compile, readAll: false })
     expect(docs['main.tex']).to.equal(broken.replace('{article}\n', '{article}\n\\usepackage{booktabs}\n').replace('\\foo', 'Bye.'))
     expect(prompts[1]).to.include('at the line: \\foo').and.not.include('at the line: \\toprule')
-    expect(steps).to.deep.equal(['planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'hddl', 'planner.write', 'check', 'summary', 'planner.plan'])
     expect(reply).to.include('every fact was tested')
     restoreFetch()
     const clean = await run({ 'main.tex': DOC }, [{ tasks: [['fix-errors']] }, 'It compiles.'])
@@ -492,7 +492,7 @@ describe('planner', function () {
       region('w3', '\\section{End}\nThird.'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'First.').replace('We use a filter.', 'Second.').replace('Bye.', 'Third.'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
     // w2 started before w1 was there, w3 after it
     expect(prompts[2]).to.include('Intro text.').and.include('%% (w1 rewrites the following text)').and.include('- w1 (main.tex sec:1): write w1')
     expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { latexDomain } from './hddl.js'
+import { latexDomain, readProblem, writeProblem } from './hddl.js'
 
 /**
  * Total-order HTN decomposition (SHOP-style, with backtracking): tasks become
@@ -23,11 +23,8 @@ const bind = (x, params, call) => ({ name: x.name, args: x.args.map(a => call.ar
  * @returns {{actions: Call[], error?: undefined} | {actions?: undefined, error: string}}
  */
 export function decompose(tasks, facts, domain = latexDomain()) {
-  for (const t of tasks) {
-    const def = domain.tasks[t.name]
-    if (!def) return { error: `unknown task "${t.name}" (tasks: ${Object.keys(domain.tasks).join(', ')})` }
-    if (def.params.length !== t.args.length) return { error: `${show(t)}: ${t.name} takes ${def.params.length} argument(s)` }
-  }
+  const wrong = checkTasks(tasks, domain)
+  if (wrong) return { error: wrong }
   let error = ''
 
   /** @param {Call[]} agenda @param {State} state @returns {Call[]|null} */
@@ -60,6 +57,42 @@ export function decompose(tasks, facts, domain = latexDomain()) {
 
   const actions = expand(tasks, new Map())
   return actions ? { actions } : { error }
+}
+
+/** Why the tasks are not a network of the domain, if they are not. @param {Call[]} tasks @param {import('./hddl.js').Domain} domain */
+function checkTasks(tasks, domain) {
+  for (const t of tasks) {
+    const def = domain.tasks[t.name]
+    if (!def) return `unknown task "${t.name}" (tasks: ${Object.keys(domain.tasks).join(', ')})`
+    if (def.params.length !== t.args.length) return `${show(t)}: ${t.name} takes ${def.params.length} argument(s)`
+  }
+  return null
+}
+
+/**
+ * Solve a task network as an HDDL problem: write it with the facts as they
+ * are, read the problem back and decompose what it says. The problem is what
+ * the actions come from, so it is kept with the run, and another planner can
+ * solve it too (scripts/check-hddl.mjs).
+ *
+ * @param {Call[]} tasks
+ * @param {Array<[number, number]>} ordering  pairs of indices of tasks: the first comes before the second
+ * @param {Record<string, (...args: string[]) => boolean>} facts  a test per predicate, on the project
+ * @param {import('./hddl.js').Domain} [domain]
+ * @returns {{problem: string, steps?: string[], actions: Call[], error?: undefined} | {problem?: string, actions?: undefined, error: string}}
+ *   steps: the actions as the problem names them
+ */
+export function solve(tasks, ordering, facts, domain = latexDomain()) {
+  const wrong = checkTasks(tasks, domain)
+  if (wrong) return { error: wrong }
+  const { text, values } = writeProblem(domain, tasks, ordering, facts)
+  const read = readProblem(text)
+  const holds = new Set(read.init)
+  const state = Object.fromEntries(domain.predicates.map(name => [name, (...args) => holds.has(show({ name, args }))]))
+  const result = decompose(read.tasks, state, domain)
+  const named = (/** @type {string} */ name) => values.get(name) ?? name
+  if (!result.actions) return { problem: text, error: result.error.replace(/\b[a-z]+\d+\b/g, name => named(name)) }
+  return { problem: text, steps: result.actions.map(show), actions: result.actions.map(a => ({ name: a.name, args: a.args.map(named) })) }
 }
 
 /**

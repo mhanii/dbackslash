@@ -161,14 +161,16 @@ export function parseDomain(src) {
 }
 
 /**
- * A task network as an HDDL problem, to check a plan with another planner.
- * Names in HDDL have no spaces, dots or slashes: the objects are numbered, and
- * a comment says what each one is.
+ * A task network as an HDDL problem: what htn.js solve() decomposes, and what
+ * another planner (pandaPI) can check. Names in HDDL have no spaces, dots or
+ * slashes: the objects are numbered, a comment says what each one is, and
+ * `values` gives it back.
  *
  * @param {Domain} domain
  * @param {Call[]} tasks
  * @param {Array<[number, number]>} ordering  the first task of a pair comes before the second
  * @param {Record<string, (...args: string[]) => boolean>} facts  a test per predicate
+ * @returns {{text: string, values: Map<string, string>}}  values: the project's name for each object
  */
 export function writeProblem(domain, tasks, ordering, facts) {
   /** @type {Map<string, {name: string, type: string, value: string}>} */
@@ -192,7 +194,7 @@ export function writeProblem(domain, tasks, ordering, facts) {
     }
     each(0, [])
   }
-  return `(define (problem request)
+  const text = `(define (problem request)
   (:domain ${domain.name})
   (:objects
 ${[...objects.values()].map(o => `    ${o.name} - ${o.type} ; ${JSON.stringify(o.value)}`).join('\n')}
@@ -204,6 +206,28 @@ ${network.map(t => `      ${t}`).join('\n')})
   (:init
 ${init.map(f => `    ${f}`).join('\n')}))
 `
+  return { text, values: new Map([...objects.values()].map(o => [o.name, o.value])) }
+}
+
+/**
+ * The network and the initial state of an HDDL problem. htn.js decomposes the
+ * tasks in the order they are listed, so the ordering must agree with it.
+ * @param {string} text
+ * @returns {{tasks: Call[], init: string[]}}  init: the atoms that hold, as "(name arg ...)"
+ */
+export function readProblem(text) {
+  const root = parseSexpr(text)
+  if (!Array.isArray(root) || root[0] !== 'define') throw new Error('not an HDDL problem')
+  const section = name => /** @type {SExpr[]} */ (root.find(x => Array.isArray(x) && x[0] === name) ?? [])
+  const htn = keywords(section(':htn'))
+  const network = htn[':subtasks']
+  const labels = (Array.isArray(network) && network[0] === 'and' ? network.slice(1) : network ? [network] : []).map(it => String(it[0]))
+  for (const pair of literals(htn[':ordering'])) {
+    const [a, b] = pair.args.map(l => labels.indexOf(l))
+    if (pair.name !== '<' || a === -1 || b === -1 || a >= b) throw new Error(`the ordering (${pair.name} ${pair.args.join(' ')}) does not follow the order of the subtasks`)
+  }
+  const init = section(':init').slice(1).map(atom => `(${/** @type {string[]} */ (atom).join(' ')})`)
+  return { tasks: subtasks(network), init }
 }
 
 let cached = null
