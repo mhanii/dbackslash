@@ -33,10 +33,11 @@ import { Planner } from './plan.js'
  *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: {inputTokens?: number, outputTokens?: number, latencyMs?: number, trace?: object}, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
- * }} p  toolNames: what the planner may read with; writers: how its writers work; recordStep: for its calls; and those of the writers; record: what code finds after each compile
+ *   replyByCode?: boolean,
+ * }} p  toolNames: what the planner may read with; writers: how its writers work; replyByCode: code writes the reply when nothing is left for the planner; recordStep: for its calls; and those of the writers; record: what code finds after each compile
  * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
-export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build }) {
+export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode }) {
   const request = describeRequest(input, ctx)
   const planner = new Planner({ ctx, features, toolNames, image: writers.image, llm, recordStep, compile: build?.compile })
   let draft = await Draft.load(ctx)
@@ -48,6 +49,8 @@ export async function runPlanner({ input, ctx, features, toolNames, writers, llm
     const result = await executePlan({ request, plan, draft, writers, llm, recordStep, record, build })
     await record('summary', {}, { orders: plan.orders.length, actions: plan.actions.length, ...result })
     last = { plan, result }
+    // the planner is needed again only for what is open, and only while it may plan
+    if (replyByCode && ((!result.failures.length && !result.notes.length) || plans === MAX_PLANS)) return summarize(plan, result)
     draft = await Draft.load(ctx, draft)
     next = await planner.next(draft, view => describeResult(result, view, plans < MAX_PLANS), plans < MAX_PLANS)
   }

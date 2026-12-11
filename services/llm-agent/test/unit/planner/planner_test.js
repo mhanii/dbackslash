@@ -22,7 +22,7 @@ const toWire = p => ({
   bibEntries: Object.entries(p.bibEntries ?? {}).map(([key, entry]) => ({ key, entry })),
 })
 
-async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]) } = {}) {
+async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]), replyByCode = false } = {}) {
   const docs = { ...files }
   stubFetch(async (url, opts) => {
     const body = opts?.body ? JSON.parse(opts.body) : {}
@@ -87,6 +87,7 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
       },
     },
     record: async name => void steps.push(name),
+    replyByCode,
     build: { compile: async () => /** @type {any} */ ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 1, ...compile(docs) }), pdf: async () => null },
   })
   return { docs, reply, prompts, steps, ctx, results }
@@ -554,6 +555,16 @@ describe('planner', function () {
     const { reply, results } = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { compile, after: ['He cambiado la introducción.'] })
     expect(reply).to.equal('He cambiado la introducción.')
     expect(results[0]).to.include('Bad.').and.include('Project map, as it is now')
+  })
+
+  it('with replyByCode, writes the reply itself when nothing is open, and asks the planner only for what is', async function () {
+    const plan = { orders: [order('w1', 'par:1')] }
+    const done = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { replyByCode: true })
+    expect(done.steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'check', 'summary'])
+    expect(done.reply).to.include('Changed:').and.include('write w1')
+    const compile = () => ({ errors: [{ message: 'Bad.' }] })
+    const open = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { compile, after: ['He cambiado la introducción.'], replyByCode: true })
+    expect(open.reply).to.equal('He cambiado la introducción.')
   })
 
   it('plans again for what the first plan did not achieve, at most three times', async function () {

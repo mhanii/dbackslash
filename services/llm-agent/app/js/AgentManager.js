@@ -154,6 +154,7 @@ export async function run(runId, input, startedAt, opts = {}) {
           features: opts.features ?? agent.features,
           toolNames: agent.plannerTools ?? [],
           writers: { tools: agent.writerTools ?? [], image: agent.image },
+          replyByCode: agent.replyByCode,
           recordStep,
           llm: {
             model,
