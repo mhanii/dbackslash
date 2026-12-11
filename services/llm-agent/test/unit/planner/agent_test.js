@@ -16,4 +16,13 @@ describe('planner/agent', function () {
     const parts = sent[1].flatMap(m => (Array.isArray(m.content) ? m.content : [m.content]))
     expect(JSON.stringify(parts)).to.include('answer 1').and.not.include('thinking 1')
   })
+
+  it('caps the output of a call at the limit it is given', async function () {
+    const caps = []
+    const generate = async options => (caps.push(options.maxOutputTokens), { text: 'ok', toolCalls: [], toolResults: [], finishReason: 'stop', usage: {} })
+    const make = extra => new Agent({ name: 'write', system: 'S', ctx: /** @type {any} */ ({ runId: 'r', projectId: 'p' }), llm: { model: null, abortSignal: new AbortController().signal, generate }, recordStep: async () => {}, ...extra })
+    await make({ maxOutputTokens: 32_000 }).say('a', { tools: {}, maxSteps: 1 })
+    await make({}).say('b', { tools: {}, maxSteps: 1 })
+    expect(caps).to.deep.equal([32_000, 64_000])
+  })
 })

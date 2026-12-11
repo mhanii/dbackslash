@@ -13,10 +13,12 @@ import { extractJson } from '../llmJson.js'
  */
 export class Agent {
   /**
-   * @param {{name: string, system: string, ctx: import('../types.js').RunContext, llm: Llm, recordStep: import('../agentLoop.js').RecordStep}} p
+   * @param {{name: string, system: string, ctx: import('../types.js').RunContext, llm: Llm, recordStep: import('../agentLoop.js').RecordStep, maxOutputTokens?: number}} p
+   *   maxOutputTokens: reasoning and answer of one call; a reply cut off there is not taken
    */
-  constructor({ name, system, ctx, llm, recordStep }) {
+  constructor({ name, system, ctx, llm, recordStep, maxOutputTokens = 64_000 }) {
     this.name = name
+    this.maxOutputTokens = maxOutputTokens
     this.system = system
     this.llm = llm
     this.recordStep = recordStep
@@ -50,7 +52,7 @@ export class Agent {
       temperature,
       maxSteps,
       signal: abortSignal,
-      generate: options => generate({ ...options, maxOutputTokens: 64_000, experimental_repairToolCall: repairToolCall }),
+      generate: options => generate({ ...options, maxOutputTokens: this.maxOutputTokens, experimental_repairToolCall: repairToolCall }),
       recordStep: async step => {
         // text next to a tool call is a remark, not the answer
         answered = !(/** @type {any} */ (step.output).toolCalls.length)
