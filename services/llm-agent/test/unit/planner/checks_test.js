@@ -229,6 +229,8 @@ describe('planner/checks', function () {
     expect(whole('>{\\raggedright\\arraybackslash}p{3cm}*{2}{p{2cm}}')).to.include('6pt wider')
     expect(whole('lcc')).to.include('l, c and r columns never wrap')
     expect(whole('p{2cm}l')).to.include('l, c and r columns never wrap')
+    expect(whole('*{3}{l}')).to.include('l, c and r columns never wrap')
+    expect(whole('*{3}{>{\\centering}p{2cm}}')).to.include('6pt wider')
   })
 
   describe('the old text', function () {

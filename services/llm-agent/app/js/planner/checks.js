@@ -475,7 +475,10 @@ export function howToFit({ lines, from, to, high, whole, printed, pt }) {
  */
 function wraps(text) {
   const spec = /\\begin\{(?:tabular\*?|tabularx|longtable)\}(?:\[[^\]]*\])?(?:\{[^{}]*\})?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}/.exec(text)?.[1]
-  return spec != null && !/[lcr]/.test(spec.replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(/\*/g, ''))
+  if (spec == null) return false
+  // *{3}{l} is three l columns: keep what is repeated, then drop widths and other arguments
+  const columns = spec.replace(/\*\s*\{\d+\}\s*\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}/g, '$1')
+  return !/[lcr]/.test(columns.replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, ''))
 }
 
 /**
