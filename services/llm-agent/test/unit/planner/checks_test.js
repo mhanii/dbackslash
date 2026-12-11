@@ -223,6 +223,14 @@ describe('planner/checks', function () {
     expect(fit('')).to.include('such as a word that cannot be broken')
   })
 
+  it('says a whole table of wrapping columns is too wide by how much, and blames l, c, r only when it has them', function () {
+    const whole = spec => howToFit({ lines: [`\\begin{longtable}{${spec}}`, 'a & b \\\\', '\\end{longtable}'], from: 1, to: 1, high: false, whole: true, printed: '', pt: 6.4 })
+    expect(whole('|A|B|C|D|')).to.include('6pt wider than the text').and.not.include('l, c and r')
+    expect(whole('>{\\raggedright\\arraybackslash}p{3cm}*{2}{p{2cm}}')).to.include('6pt wider')
+    expect(whole('lcc')).to.include('l, c and r columns never wrap')
+    expect(whole('p{2cm}l')).to.include('l, c and r columns never wrap')
+  })
+
   describe('the old text', function () {
     const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
     const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })

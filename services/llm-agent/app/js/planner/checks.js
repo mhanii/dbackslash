@@ -451,7 +451,7 @@ function tableAround(lines, n) {
  * that one does not solve it.
  * @param {ReturnType<typeof tooBig>[number]} big
  */
-export function howToFit({ lines, from, to, high, whole, printed }) {
+export function howToFit({ lines, from, to, high, whole, printed, pt }) {
   const here = lines.slice(from - 1, to).join('\n')
   const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
   const table = tableAround(lines, from)
@@ -461,10 +461,21 @@ export function howToFit({ lines, from, to, high, whole, printed }) {
   if (table && !whole && printed && !text) return `The table itself is not the problem: in this row a box (an image, a rule or a parbox) is wider than its column. Make it at most \\linewidth wide. The columns are: ${table}`
   if (table && !whole && text) return `The table itself is not the problem: TeX could not break "${text}" to fit its column. Make that column wider (never narrower), taking the space from a column with short words, or let that text break. The columns are: ${table}`
   if (table && !whole) return `The table itself is not the problem: something in this row is wider than its column, such as a word that cannot be broken. Make that column wider (never narrower), and take the space from a column with short words. The columns are: ${table}`
+  if ((isTable || table) && wraps(table ?? here)) return `The table as a whole is ${Math.round(pt ?? 0)}pt wider than the text: its column widths and the space between them (2\\tabcolsep and the rules per column) add up to more than \\linewidth. Make the columns narrower by that much in total, or the space between them smaller.`
   if (isTable || table) return 'The table as a whole is too wide, because l, c and r columns never wrap. Let the long cells wrap (tabularx, or p columns that add up to the text width, each wide enough for its longest word), with a smaller font and less space between columns if they are many.'
   if (/\\(begin|end)\{(tikzpicture|circuitikz)\}/.test(here)) return 'The drawing as a whole is too wide. Put its parts closer together, or in more rows.'
   if (text) return `TeX could not break "${text}" over lines: break it, or put it on lines of its own.`
   return 'Something there cannot be broken over lines, such as a long formula, a URL or code: break it, or put it on lines of its own.'
+}
+
+/**
+ * Does the column spec of the table in `text` have no l, c or r column: do
+ * all its columns have a width (p, m, b, X, or types of the document's own)?
+ * @param {string} text
+ */
+function wraps(text) {
+  const spec = /\\begin\{(?:tabular\*?|tabularx|longtable)\}(?:\[[^\]]*\])?(?:\{[^{}]*\})?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}/.exec(text)?.[1]
+  return spec != null && !/[lcr]/.test(spec.replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(/\*/g, ''))
 }
 
 /**
