@@ -1,7 +1,7 @@
 // @ts-check
 
 import { maskComments } from './structure.js'
-import { AFTER_HYPERREF, CLASS_LOADS, PACKAGE_LOADS, REQUIREMENTS } from './packageData.js'
+import { AFTER_HYPERREF, CLASS_LOADS, OPTION_REQUIREMENTS, PACKAGE_LOADS, REQUIREMENTS } from './packageData.js'
 
 /**
  * What code does to LaTeX without an LLM. Every operation takes text and
@@ -85,6 +85,17 @@ export function addClassOption(root, option) {
   const m = CLASS.exec(maskComments(root))
   if (!m || classOptions(root).includes(option)) return root
   return splice(root, m.index, m[0].length, `\\documentclass[${[...classOptions(root), option].join(',')}]{${m[2]}}`)
+}
+
+/**
+ * Class options `text` needs that `root` does not pass (packageData.js).
+ * @param {string} text
+ * @param {string} root
+ */
+export function missingClassOptions(text, root) {
+  const masked = maskComments(text)
+  const given = classOptions(root)
+  return OPTION_REQUIREMENTS.filter(r => r.test.test(masked) && !given.includes(r.option) && !r.unless.some(o => given.includes(o))).map(r => r.option)
 }
 
 /**

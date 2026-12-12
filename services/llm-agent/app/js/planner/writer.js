@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addPackage, addTikzLibrary, missingPackages, missingTikzLibraries, takePackages } from '../latex/ops.js'
+import { addClassOption, addPackage, addTikzLibrary, missingClassOptions, missingPackages, missingTikzLibraries, takePackages } from '../latex/ops.js'
 import { analyzePdf, factsForPage } from '../pdf/facts.js'
 import { buildTools } from '../tools/index.js'
 import { apart, onRoot } from './actions.js'
@@ -226,6 +226,7 @@ export function applyReply(reply, draft, may) {
     if (/\.tex$/i.test(file.path)) {
       for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
       for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
+      for (const option of missingClassOptions(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addClassOption(t, option))
     }
   }
   return given
