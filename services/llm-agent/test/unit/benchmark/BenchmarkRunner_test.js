@@ -165,6 +165,21 @@ describe('BenchmarkRunner', function () {
     expect(row.compile.compileStatus).to.equal('pipeline-error')
   })
 
+  it('scores the files an agent left when it stopped on an error', async function () {
+    const evaluator = new FakeEvaluator({ results: [compileOk()] })
+    const runner = new BenchmarkRunner({
+      dataset: new FakeDataset([TASKS[0]]),
+      pipeline: new FakePipeline({ outputs: [{ ...pipelineOutput(), error: 'Agent stopped after 40 steps' }] }),
+      evaluator,
+      config: { model: 'm' },
+    })
+    await runner.run({ outputPath: path.join(outDir, 'r.jsonl') })
+    expect(evaluator.calls).to.equal(1)
+    const row = JSON.parse(fs.readFileSync(path.join(outDir, 'r.jsonl'), 'utf8').trim())
+    expect(row.error).to.equal('Agent stopped after 40 steps')
+    expect(row.compile.compileSuccess).to.equal(true)
+  })
+
   it('attaches judge result and aggregates judge means in summary', async function () {
     const evaluator = new FakeEvaluator({
       results: [compileOk(), compileFail(), compileOk()],

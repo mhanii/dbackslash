@@ -140,7 +140,8 @@ export class BenchmarkRunner {
     const { output, pipelineError, pipelineMs } = gen
 
     let compile
-    if (output && output.files.length > 0 && !output.error) {
+    // an agent that stopped on an error (out of steps) still leaves its project: what is in it is scored
+    if (output && output.files.length > 0) {
       compile = await this.evaluator.evaluate({
         files: output.files,
         entrypoint: output.entrypoint,
