@@ -15,5 +15,7 @@ describe('planner/wholeFilePlan', function () {
     expect(plan.orders[0]).to.include({ id: 'w1', path: 'main.tex', anchor: 'file' })
     expect(plan.orders[0].items).to.deep.equal(['A table of 3 rows.'])
     expect(plan.actions.map(a => a.name)).to.include('write')
+    // no planner names features, so the writer gets the advice of all of them
+    expect(plan.orders[0].how.join(' ')).to.include('longtable').and.include('twoside')
   })
 })
