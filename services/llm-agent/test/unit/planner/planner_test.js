@@ -661,20 +661,15 @@ describe('planner', function () {
     expect(text).to.include('User: ask 0\n').and.include('Assistant: reply 9').and.not.include('reply 5')
   })
 
-  it('writes a new document with one writer, who reads it against the request once, and plans its parts when one answer cannot hold it', async function () {
+  it('writes a new document with one writer, and plans its parts when one answer cannot hold it', async function () {
     const EMPTY = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
     const whole = region('w1', '\\documentclass{article}\n\\begin{document}\nAll of it.\n\\end{document}')
-    const one = await run({ 'main.tex': EMPTY }, [whole, 'It is all there.', 'Your document is written.'], { readAll: false, soloWhenEmpty: true })
+    const one = await run({ 'main.tex': EMPTY }, [whole, 'Your document is written.'], { readAll: false, soloWhenEmpty: true })
     expect(one.docs['main.tex']).to.include('All of it.')
-    // once code finds nothing wrong, the writer reads it against the request, once; the planner only answers the user
-    expect(one.prompts).to.have.lengthOf(3)
-    expect(one.prompts[1]).to.include('Read it now as the user will')
-    expect(one.prompts[2]).to.include('One writer wrote the document for it, without a plan')
+    // the planner only answers the user
+    expect(one.prompts).to.have.lengthOf(2)
+    expect(one.prompts[1]).to.include('One writer wrote the document for it, without a plan')
     expect(one.reply).to.equal('Your document is written.')
-    restoreFetch()
-    const fixed = await run({ 'main.tex': EMPTY }, [whole, whole.replace('All of it.', 'All of it, and the rest.')], { readAll: false, soloWhenEmpty: true, replyByCode: true })
-    expect(fixed.docs['main.tex']).to.include('All of it, and the rest.')
-    expect(fixed.prompts).to.have.lengthOf(2)
     restoreFetch()
     const cut = '<region id="w1">\n\\documentclass{article}\n\\begin{document}\nChapter 1 of 70'
     const parts = await run({ 'main.tex': EMPTY }, [cut, cut, { orders: [order('w1', 'body', { pages: 4 })] }, region('w1', 'A part.')], { readAll: false, soloWhenEmpty: true })

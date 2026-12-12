@@ -18,8 +18,6 @@ import { Writer } from './writer.js'
  *      on the result: did the actions have their effects?
  *   4. back to 1: a task whose facts hold needs no action, so what comes out is
  *      what is still missing. Nothing, or MAX_FIXES times: done.
- *   5. with review, once nothing is missing, the writers read the result
- *      against the request: what code cannot test. Then 3 and 4 once more.
  * The best draft is kept. What is then still not met is for the planner.
  */
 
@@ -33,10 +31,9 @@ const MAX_FIXES = 2
  *   recordStep: import('../agentLoop.js').RecordStep,
  *   record: (step: string, usage: any, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
- *   review?: boolean,
  * }} p
  */
-export async function executePlan({ request, plan, draft, writers, llm, recordStep, record, build, review }) {
+export async function executePlan({ request, plan, draft, writers, llm, recordStep, record, build }) {
   const turns = new Turns()
   /** @type {Writer[]} */
   const team = []
@@ -130,7 +127,6 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
   let fixes = 0
-  let reviewed = !review
   for (;;) {
     const result = await inspect()
     const texts = result.failures.map(f => f.text)
@@ -150,16 +146,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const actions = solved.actions ?? []
     const last = stuck || unsaved.length > 0 || fixes === MAX_FIXES || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
-    if (last) {
-      if (reviewed || best.failures.length || unsaved.length) break
-      reviewed = true
-      draft.restore(best.snapshot)
-      const evidence = best.evidence
-      const reviews = await Promise.allSettled(team.map(w => w.review(evidence)))
-      for (const r of reviews) if (r.status === 'fulfilled') r.value.forEach(note => notes.add(note))
-      unsaved = await draft.save()
-      continue
-    }
+    if (last) break
     await record('hddl', {}, { problem: solved.problem, steps: solved.steps })
     fixes++
     unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })

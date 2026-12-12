@@ -100,24 +100,6 @@ export class Writer {
     return [...answer.replace(REGION, '').matchAll(/^NOTE: *(.+)/gm)].map(m => m[1])
   }
 
-  /**
-   * Read the result against the request, once code finds nothing wrong with it:
-   * whether the text does and says what the request asks, only a reader can tell.
-   * @param {Omit<import('./checks.js').Evidence, 'text'>} evidence  the compile it read
-   * @returns {Promise<string[]>} its notes for the planner
-   */
-  async review(evidence) {
-    const changed = this.draft.segments.filter(s => this.owns(s.id) && this.submitted.get(s.id) !== s.text)
-    const message = [
-      'The document compiles, and code found nothing wrong with it.',
-      changed.length && `Code changed these regions since your answer:\n${changed.map(showRegion).join('')}`,
-      'Read it now as the user will, against their request. If something they asked for is missing or wrong, or the text says something that is not so, submit the complete text of each region you change. Otherwise answer without a region.',
-    ]
-    const answer = await this.agent.say(message.filter(Boolean).join('\n\n'), { tools: this.tools(evidence), maxSteps: MAX_STEPS })
-    for (const [id, text] of applyReply(answer, this.draft, id => this.owns(id))) this.submitted.set(id, text)
-    return [...answer.replace(REGION, '').matchAll(/^NOTE: *(.+)/gm)].map(m => m[1])
-  }
-
   /** @param {Omit<import('./checks.js').Evidence, 'text'>} [evidence] */
   tools(evidence) {
     const pdf = evidence?.pdf
