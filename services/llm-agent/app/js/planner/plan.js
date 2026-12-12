@@ -268,6 +268,16 @@ export function wholeFilePlan(request, draft) {
 }
 
 /**
+ * A project of one source file whose document has no text yet: a new document.
+ * @param {import('./draft.js').Draft} draft
+ */
+export function isEmptyDocument(draft) {
+  const tex = draft.files.filter(f => /\.tex$/i.test(f.path))
+  const body = tex.length === 1 && /\\begin\{document\}([\s\S]*)\\end\{document\}/.exec(maskComments(contentOf(tex[0])))
+  return !!body && !body[1].trim()
+}
+
+/**
  * Check a plan against the project, cut its regions into the draft, and
  * decompose its tasks.
  *

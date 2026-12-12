@@ -15,6 +15,7 @@ describe('agents/registry', function () {
         'bench-base',
         'bench-cot',
         'bench-htn',
+        'bench-htn-auto',
         'bench-htn-solo',
         'bench-multi',
         'bench-pdf',

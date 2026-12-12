@@ -2,7 +2,7 @@
 
 import { Draft } from './draft.js'
 import { executePlan } from './execute.js'
-import { Planner, wholeFilePlan } from './plan.js'
+import { Planner, isEmptyDocument, wholeFilePlan } from './plan.js'
 
 /**
  * The htn planner (doc/htn-llm-research.md), which replaces the agent loop for
@@ -35,21 +35,27 @@ import { Planner, wholeFilePlan } from './plan.js'
  *   build?: import('./checks.js').Build,
  *   replyByCode?: boolean,
  *   noPlanner?: boolean,
+ *   soloWhenEmpty?: boolean,
  * }} p  toolNames: what the planner may read with; writers: how its writers work; replyByCode: code writes the reply when nothing is left for the planner; recordStep: for its calls; and those of the writers; record: what code finds after each compile
  * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
-export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode, noPlanner }) {
+export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode, noPlanner, soloWhenEmpty }) {
   const request = describeRequest(input, ctx)
-  if (noPlanner) {
-    const draft = await Draft.load(ctx)
+  // one writer for the whole root file, and code: without a planner, or for a document with no text
+  // yet, where there is nothing outside the request to keep (planner/plan.js isEmptyDocument)
+  const first = await Draft.load(ctx)
+  if (noPlanner || (soloWhenEmpty && isEmptyDocument(first))) {
+    const draft = first
     const fitted = wholeFilePlan(request, draft)
-    if (!fitted.plan) return null
-    const result = await executePlan({ request, plan: fitted.plan, draft, writers, llm, recordStep, record, build })
-    await record('summary', {}, { orders: 1, actions: fitted.plan.actions.length, ...result })
-    return summarize(fitted.plan, result)
+    if (fitted.plan) {
+      const result = await executePlan({ request, plan: fitted.plan, draft, writers, llm, recordStep, record, build })
+      await record('summary', {}, { orders: 1, actions: fitted.plan.actions.length, ...result })
+      return summarize(fitted.plan, result)
+    }
+    if (noPlanner) return null
   }
   const planner = new Planner({ ctx, features, toolNames, image: writers.image, llm, recordStep, compile: build?.compile })
-  let draft = await Draft.load(ctx)
+  let draft = first
   let next = await planner.next(draft, view => describeStart(request, selectedLines(input, ctx), view))
   /** @type {{plan: import('./plan.js').Plan, result: Awaited<ReturnType<typeof executePlan>>}|undefined} */
   let last

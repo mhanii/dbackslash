@@ -275,6 +275,21 @@ export const AGENT_REGISTRY = {
     image: 'example-image',
     replyByCode: true,
   },
+  'bench-htn-auto': {
+    name: 'bench-htn-auto',
+    description: 'Benchmark htn: one writer for a new document, the planner for an existing one.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    features: 50,
+    plannerTools: BENCH_PLANNER_TOOLS,
+    writerTools: BENCH_WRITER_TOOLS,
+    // its projects have no image files
+    image: 'example-image',
+    replyByCode: true,
+    soloWhenEmpty: true,
+  },
   'bench-htn-solo': {
     name: 'bench-htn-solo',
     description: 'Benchmark htn without its planner: one writer for the whole file, with all of the htn code.',

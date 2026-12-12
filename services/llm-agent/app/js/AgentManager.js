@@ -156,6 +156,7 @@ export async function run(runId, input, startedAt, opts = {}) {
           writers: { tools: agent.writerTools ?? [], image: agent.image },
           replyByCode: agent.replyByCode,
           noPlanner: agent.noPlanner,
+          soloWhenEmpty: agent.soloWhenEmpty,
           recordStep,
           llm: {
             model,
