@@ -206,7 +206,7 @@ export const CHECKS = {
 }
 
 /** The issues of pdf/facts.js a plan may check; the others are always judged, with a tolerance. */
-const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page']
+const PDF_ISSUES = ['image_overflow', 'stranded_heading', 'lines_before_heading', 'missing_file', 'empty_page']
 
 /** Is it one of the checks the planner was told about? @param {Check} c */
 export const isKnown = c => !!CHECKS[c.kind] && (c.kind !== 'pdf_no_issue' || PDF_ISSUES.includes(c.params.issue))

@@ -86,7 +86,7 @@ const PROJECT_CHECKS = {
   pdf_text_on_page: { text: string, page: orNull(integer), parity: orNull(oneOf('odd', 'even')) },
   pdf_font: { family: string },
   pdf_text_position: { text: string, position: oneOf('top', 'middle', 'bottom'), page: orNull(integer) },
-  pdf_no_issue: { issue: oneOf('image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page'), page: orNull(integer) },
+  pdf_no_issue: { issue: oneOf('image_overflow', 'stranded_heading', 'lines_before_heading', 'missing_file', 'empty_page'), page: orNull(integer) },
 }
 const checks = kinds => list({ anyOf: Object.entries(kinds).map(([kind, params]) => object({ kind: oneOf(kind), params: object(params) })) })
 
@@ -165,7 +165,7 @@ Tasks ("tasks"), done by code:
 
 "bibEntries" [{"key": "...", "entry": "..."}]: entries code adds to the project's bibliography: BibTeX for a .bib file, \\bibitem for a thebibliography. When a document has none, code sets one up at its end: \\bibitem entries, or BibTeX if the request asks for that or a .bib file. Only when the request asks for a bibliography package or a citation or bibliography style, or the document is new, the bibliography is part of your orders instead: an order with anchor "new" for a .bib file, and its commands in the other orders.
 
-Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
+Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
