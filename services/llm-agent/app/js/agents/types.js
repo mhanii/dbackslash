@@ -19,6 +19,7 @@
  * @property {string[]} [plannerTools] - what the planner may read the project with
  * @property {string[]} [writerTools]  - what its writers may read with
  * @property {string} [image]          - the only image file its writers use (the benchmark has none)
+ * @property {boolean} [noPlanner]     - htn without its planner: one order for the whole root file (planner/plan.js wholeFilePlan), to measure what the planner adds
  * @property {boolean} [replyByCode]   - code writes the reply when nothing is left for the planner (the benchmark has no user to read it)
  */
 

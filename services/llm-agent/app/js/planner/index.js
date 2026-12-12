@@ -2,7 +2,7 @@
 
 import { Draft } from './draft.js'
 import { executePlan } from './execute.js'
-import { Planner } from './plan.js'
+import { Planner, wholeFilePlan } from './plan.js'
 
 /**
  * The htn planner (doc/htn-llm-research.md), which replaces the agent loop for
@@ -34,11 +34,20 @@ import { Planner } from './plan.js'
  *   record: (step: string, usage: {inputTokens?: number, outputTokens?: number, latencyMs?: number, trace?: object}, output: object) => Promise<void>,
  *   build?: import('./checks.js').Build,
  *   replyByCode?: boolean,
+ *   noPlanner?: boolean,
  * }} p  toolNames: what the planner may read with; writers: how its writers work; replyByCode: code writes the reply when nothing is left for the planner; recordStep: for its calls; and those of the writers; record: what code finds after each compile
  * @returns {Promise<string|null>} the reply to the user; null when there is no plan and no answer: the agent loop takes over
  */
-export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode }) {
+export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode, noPlanner }) {
   const request = describeRequest(input, ctx)
+  if (noPlanner) {
+    const draft = await Draft.load(ctx)
+    const fitted = wholeFilePlan(request, draft)
+    if (!fitted.plan) return null
+    const result = await executePlan({ request, plan: fitted.plan, draft, writers, llm, recordStep, record, build })
+    await record('summary', {}, { orders: 1, actions: fitted.plan.actions.length, ...result })
+    return summarize(fitted.plan, result)
+  }
   const planner = new Planner({ ctx, features, toolNames, image: writers.image, llm, recordStep, compile: build?.compile })
   let draft = await Draft.load(ctx)
   let next = await planner.next(draft, view => describeStart(request, selectedLines(input, ctx), view))

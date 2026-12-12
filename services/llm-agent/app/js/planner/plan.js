@@ -254,6 +254,20 @@ export class Planner {
 }
 
 /**
+ * The plan of an agent without a planner (`planner: false`): one order for the
+ * whole root file, whose only item is the request. The rest is the same: the
+ * decomposition, the writer, code's actions and the checks.
+ * @param {string} request
+ * @param {import('./draft.js').Draft} draft
+ */
+export function wholeFilePlan(request, draft) {
+  const view = new View(draft)
+  const path = draft.files.find(f => /^[^%\n]*\\documentclass/m.test(contentOf(f)))?.path
+  if (!path || view.show(path) == null) return { error: 'the project has no root file to write' }
+  return fitPlan(PlanSchema.parse({ items: [{ item: request, by: ['w1'] }], orders: [{ id: 'w1', path, anchor: 'file', intent: 'Write the document the request asks for.' }] }), draft, view)
+}
+
+/**
  * Check a plan against the project, cut its regions into the draft, and
  * decompose its tasks.
  *
