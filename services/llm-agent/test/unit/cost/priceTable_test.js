@@ -17,11 +17,16 @@ describe('calcCostUsd', function () {
   })
 
   it('prices DeepSeek v4 flash with the published slug', function () {
-    // @deepseek/deepseek-v4-flash, peak: cache miss $0.30/1M, output $1.20/1M
-    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 1_000_000)).to.be.closeTo(0.3 + 1.2, 1e-12)
+    // @deepseek/deepseek-v4-flash, peak (a Monday, 02:00 UTC): cache miss $0.30/1M, output $1.20/1M
+    const peak = new Date('2026-12-14T02:00:00Z')
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 1_000_000, 0, peak)).to.be.closeTo(0.3 + 1.2, 1e-12)
     // input read from the provider's cache costs $0.006/1M
-    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 1_000_000)).to.be.closeTo(0.006, 1e-12)
-    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 250_000)).to.be.closeTo(0.75 * 0.3 + 0.25 * 0.006, 1e-12)
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 1_000_000, peak)).to.be.closeTo(0.006, 1e-12)
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 250_000, peak)).to.be.closeTo(0.75 * 0.3 + 0.25 * 0.006, 1e-12)
+    // off-peak (the same Monday, 12:00 UTC) everything costs half
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 1_000_000, 0, new Date('2026-12-14T12:00:00Z'))).to.be.closeTo((0.3 + 1.2) / 2, 1e-12)
+    // a provider without off-peak prices costs the same at any hour
+    expect(calcCostUsd('gpt-4o', 1_000_000, 0, 0, new Date('2026-12-14T12:00:00Z'))).to.equal(2.5)
   })
 
   it('returns 0 for a model with no price entry', function () {

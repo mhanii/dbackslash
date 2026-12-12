@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { isPeak, nextOffPeak } from '../../../app/js/benchmark/offPeak.js'
+import { isPeak, nextOffPeak } from '../../../app/js/cost/offPeak.js'
 
 describe('benchmark/offPeak', function () {
   it("knows DeepSeek's peak hours: 01-04 and 06-10 UTC on weekdays", function () {

@@ -28,7 +28,8 @@ import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
 import { JudgeEvaluator } from './evaluator/JudgeEvaluator.js'
 import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
 import { summarise } from './runner/ResultWriter.js'
-import { isPeak, nextOffPeak } from './offPeak.js'
+import { isPeak, nextOffPeak } from '../cost/offPeak.js'
+import { isDeepSeek } from '../providers/vercelPortkey.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
@@ -52,11 +53,6 @@ async function main() {
 async function cmdRun() {
   const model = argv.model || Settings.llm?.defaultModel
   if (!model) throw new Error('--model is required (or set LLM_MODEL)')
-  // the same tokens cost twice as much in DeepSeek's peak hours; answers from the LLM cache cost nothing
-  if (isPeak() && !isCacheOn() && !argv['allow-peak']) {
-    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
-  }
-
   const output = argv.output || defaultOutputPath()
 
   const provider = providerFromEnv()
@@ -86,6 +82,10 @@ async function cmdRun() {
   // minimist turns `--no-judge` into `{ judge: false }`, not `{ 'no-judge': true }`,
   // so checking only the latter silently kept the judge (and its cost) enabled.
   const noJudge = argv['no-judge'] === true || argv.judge === false
+  // DeepSeek charges twice as much in its peak hours; an LLM cache does not make a run free, since a miss calls the API
+  if (isPeak() && [model, noJudge ? null : judgeModel].some(isDeepSeek) && !argv['allow-peak']) {
+    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
+  }
   const judge = noJudge
     ? null
     : new JudgeEvaluator({ provider, model: judgeModel, maxTokens: judgeMaxTokens })
