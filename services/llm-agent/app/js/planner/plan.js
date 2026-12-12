@@ -21,7 +21,7 @@ import { View } from './view.js'
  * decomposes the tasks into actions. A plan that does not fit goes back with
  * the reason.
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], keep: string[], delete: string[], change: boolean, goes: boolean, how: string[], deps: Dep[], solo: boolean, items: string[]}} Order
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], keep: string[], delete: string[], change: boolean, goes: boolean, how: string[], deps: Dep[], pages: number, items: string[]}} Order
  *   keep, delete: text of the region; change: it may not stay as it was; goes: all of it is deleted, by code; items: what it covers of the request
  * @typedef {{read: string, why: string, order?: string, text?: string}} Dep  the order whose new text it needs, or text that does not change
  * @typedef {{orders: Order[], groups: import('./schedule.js').Group[], tasks: import('./htn.js').Call[], ordering: Array<[number, number]>, actions: import('./htn.js').Call[], failures: import('./checks.js').Failure[], problem: string, steps: string[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>}} Plan
@@ -45,7 +45,7 @@ const PlanSchema = z.object({
       keep: z.array(z.string()).default([]),
       delete: z.array(z.string()).default([]),
       deps: z.array(z.object({ read: z.string(), why: z.string().default('') })).default([]),
-      solo: z.boolean().default(false),
+      pages: z.number().default(0),
     })
   ).default([]),
   tasks: z.array(z.array(z.string()).min(1)).default([]),
@@ -107,7 +107,7 @@ export const planWire = features => {
         keep: list(string),
         delete: list(string),
         deps: list(object({ read: string, why: string })),
-        solo: boolean,
+        pages: { type: 'number' },
       })
     ),
     tasks: list(list(string)),
@@ -149,7 +149,7 @@ Orders ("orders"), one per region whose text must be written:
 - "keep": ids (inside this region, or the region itself) whose text must stay word for word; code tests it. Name them whenever the region has text that the request does not change.
 - "delete": ids (the same) whose text must be gone; code tests that too. When a whole region goes and nothing replaces it, delete its own anchor and leave the intent empty (""): code then removes it, without a writer.
 - "deps": what the writer must have read to write this region and does not see: [{"read": "main.tex sec:2", "why": "the results it summarises"}], a region (file and anchor), or the id of another order whose NEW text it needs; then it is written after that one. Ask this for every order: does its text discuss, summarise, compare, count or name something that another order writes? Then that order is a dep (a discussion of a table needs the order with the table; an abstract or conclusion needs the sections it sums up). An order that needs nothing has no deps and is written at once. What \\ref in the region points to is added by code. A label needs no dep: put its key in the intent of both the order that creates it and the one that refers to it. Orders cannot need each other.
-- "solo": true for a long piece of text, such as a chapter or several pages, which then gets a writer of its own. A new .tex file always does.
+- "pages": about how many pages the region's text will have when it is written, for its new text and what it keeps. Code gives one writer as many orders as one answer holds, about 10 pages, starting with those that need each other.
 
 Features:
 ${describeFeatures(features)}
@@ -310,7 +310,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
     const goes = !!text.trim() && o.delete.includes(o.anchor) && !o.intent.trim() && !o.features.length
     // where nothing is replaced, there is nothing to keep
     const unknown = [...o.delete, ...(text.trim() ? o.keep : [])].filter(id => textOf(id) == null)
-    return { unknown, order: { ...o, keep: o.keep.flatMap(id => textOf(id) ?? []), delete: o.delete.flatMap(id => textOf(id) ?? []), change: !isFound, goes, how: [], items, solo: o.solo || (isNew && /\.tex$/i.test(o.path)) }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
+    return { unknown, order: { ...o, keep: o.keep.flatMap(id => textOf(id) ?? []), delete: o.delete.flatMap(id => textOf(id) ?? []), change: !isFound, goes, how: [], items }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
   if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
@@ -357,7 +357,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
       outer.order.features.push(...p.order.features)
       outer.order.checks.push(...p.order.checks)
       outer.order.deps.push(...p.order.deps)
-      outer.order.solo ||= p.order.solo
+      outer.order.pages += p.order.pages
       outer.order.items = [...new Set([...outer.order.items, ...p.order.items])]
       homes.set(p.order.id, outer.order.id)
     } else regions.push(p)
@@ -420,7 +420,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   const toWrite = orders.filter(o => written.has(o.id))
   /** @param {Order} o */
   const size = o => (draft.segments.find(s => s.id === o.id)?.text.length ?? 0) + o.deps.reduce((n, d) => n + (d.text?.length ?? 0), 0)
-  const groups = groupWrites(toWrite.map(o => ({ id: o.id, after: after(o), solo: o.solo, size: size(o) })))
+  const groups = groupWrites(toWrite.map(o => ({ id: o.id, after: after(o), pages: o.pages, size: size(o) })))
   return { plan: { orders, groups, tasks, ordering, actions: result.actions, failures, problem: result.problem, steps: result.steps, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries } }
 }
 
@@ -455,10 +455,6 @@ function linkDeps(regions, homes, draft) {
   }
   // the text uses what the preamble defines: both are written together, or the preamble first
   const preambles = regions.filter(r => r.order.anchor === 'preamble')
-  for (const p of preambles) {
-    p.order.solo = false
-    for (const r of regions) if (r.order.anchor === 'body' && r.order.path === p.order.path) r.order.solo = false
-  }
   const after = o => [...new Set([...o.deps.flatMap(d => d.order ?? []), ...preambles.filter(p => p.order !== o && !p.order.deps.some(d => d.order)).map(p => p.order.id)])]
   const { sorted, circle } = sortWrites(regions.map(r => ({ id: r.order.id, after: after(r.order), order: r.order })))
   if (!sorted) return { error: `these orders need each other: ${circle.join(' needs ')}. Leave out one of the deps, and put what they share in both intents` }

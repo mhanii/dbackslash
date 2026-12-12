@@ -42,17 +42,17 @@ import { Planner, isEmptyDocument, wholeFilePlan } from './plan.js'
 export async function runPlanner({ input, ctx, features, toolNames, writers, llm, recordStep, record, build, replyByCode, noPlanner, soloWhenEmpty }) {
   const request = describeRequest(input, ctx)
   // one writer for the whole root file, and code: without a planner, or for a document with no text
-  // yet, where there is nothing outside the request to keep (planner/plan.js isEmptyDocument)
-  const first = await Draft.load(ctx)
+  // yet, where there is nothing outside the request to keep (planner/plan.js isEmptyDocument). A
+  // document too long for one answer is not written so: then the planner divides it into parts
+  let first = await Draft.load(ctx)
   if (noPlanner || (soloWhenEmpty && isEmptyDocument(first))) {
-    const draft = first
-    const fitted = wholeFilePlan(request, draft)
+    const fitted = wholeFilePlan(request, first)
     if (fitted.plan) {
-      const result = await executePlan({ request, plan: fitted.plan, draft, writers, llm, recordStep, record, build })
+      const result = await executePlan({ request, plan: fitted.plan, draft: first, writers, llm, recordStep, record, build })
       await record('summary', {}, { orders: 1, actions: fitted.plan.actions.length, ...result })
-      return summarize(fitted.plan, result)
-    }
-    if (noPlanner) return null
+      if (noPlanner || first.segments.some(s => s.id === 'w1' && s.written)) return summarize(fitted.plan, result)
+      first = await Draft.load(ctx)
+    } else if (noPlanner) return null
   }
   const planner = new Planner({ ctx, features, toolNames, image: writers.image, llm, recordStep, compile: build?.compile })
   let draft = first

@@ -243,13 +243,14 @@ export const AGENT_REGISTRY = {
   htn: {
     name: 'htn',
     description:
-      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, writers do the text at the same time, and the plan is tested on the compiled result and decomposed again until it holds.',
+      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, writers do the text at the same time, and the plan is tested on the compiled result and decomposed again until it holds. A new document is written by one writer, unless one answer cannot hold it.',
     systemPrompt: withAllowedTools(loadPrompt('default'), DEFAULT_ALLOWED_TOOLS),
     allowedTools: DEFAULT_ALLOWED_TOOLS,
     maxSteps: 25,
     features: 50,
     plannerTools: PLANNER_TOOLS,
     writerTools: WRITER_TOOLS,
+    soloWhenEmpty: true,
   },
 
   'bench-pdf': {
@@ -277,7 +278,7 @@ export const AGENT_REGISTRY = {
   },
   'bench-htn-auto': {
     name: 'bench-htn-auto',
-    description: 'Benchmark htn: one writer for a new document, the planner for an existing one.',
+    description: 'Benchmark htn: one writer for a new document (the planner when one answer cannot hold it), the planner for an existing one.',
     systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
     allowedTools: BENCH_COMPILE_TOOLS,
     temperature: 0,
