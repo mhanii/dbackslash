@@ -25,4 +25,14 @@ describe('planner/agent', function () {
     await make({}).say('b', { tools: {}, maxSteps: 1 })
     expect(caps).to.deep.equal([32_000, 64_000])
   })
+
+  it('knows when its last answer was cut off at the limit', async function () {
+    const reasons = ['length', 'stop']
+    const generate = async () => ({ text: '', toolCalls: [], toolResults: [], finishReason: reasons.shift(), usage: {} })
+    const agent = new Agent({ name: 'write', system: 'S', ctx: /** @type {any} */ ({ runId: 'r', projectId: 'p' }), llm: { model: null, abortSignal: new AbortController().signal, generate }, recordStep: async () => {} })
+    await agent.say('a', { tools: {}, maxSteps: 1 })
+    expect(agent.cutOff).to.equal(true)
+    await agent.say('b', { tools: {}, maxSteps: 1 })
+    expect(agent.cutOff).to.equal(false)
+  })
 })

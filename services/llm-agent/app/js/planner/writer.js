@@ -88,7 +88,7 @@ export class Writer {
    * @returns {Promise<string[]>} its notes for the planner
    */
   async write({ failures, worse, preambles, evidence }) {
-    const message = this.started ? fixPrompt(this, failures, worse, preambles) : writePrompt(this, failures.map(f => f.text), preambles)
+    const message = this.started ? fixPrompt(this, failures, worse, preambles, this.agent.cutOff && this.agent.maxOutputTokens) : writePrompt(this, failures.map(f => f.text), preambles)
     this.started = true
     const answer = await this.agent.say(message, { tools: this.tools(evidence), maxSteps: MAX_STEPS })
     // the next turn shows a region again only if code changed it since
@@ -170,10 +170,11 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
 }
 
 /** @param {Writer} writer @param {import('./checks.js').Failure[]} failures @param {string[]} worse @param {string[]} preambles */
-function fixPrompt({ draft, submitted }, failures, worse, preambles) {
+function fixPrompt({ draft, submitted }, failures, worse, preambles, cutAt) {
   const regions = draft.segments.filter(s => (failures.some(f => f.id === s.id) || preambles.includes(s.id ?? '')) && submitted.get(s.id) !== s.text)
   return [
-    `The document was compiled and checked with your text in it. This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
+    cutAt && `Your last answer was cut off after ${cutAt} tokens, before you wrote it, so none of it was taken. Code compiles your text and reports each error with its line: decide what to write, and write it.`,
+    `${cutAt ? 'The document was compiled and checked as it is.' : 'The document was compiled and checked with your text in it.'} This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
     worse.length && `Your last attempt was undone, because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
     regions.length && `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
     'Fix only what is not right, keep the rest as it is, and submit the complete text of each region you change.',

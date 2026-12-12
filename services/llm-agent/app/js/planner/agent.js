@@ -19,6 +19,8 @@ export class Agent {
   constructor({ name, system, ctx, llm, recordStep, maxOutputTokens = 64_000 }) {
     this.name = name
     this.maxOutputTokens = maxOutputTokens
+    /** the last answer reached maxOutputTokens */
+    this.cutOff = false
     this.system = system
     this.llm = llm
     this.recordStep = recordStep
@@ -56,6 +58,7 @@ export class Agent {
       recordStep: async step => {
         // text next to a tool call is a remark, not the answer
         answered = !(/** @type {any} */ (step.output).toolCalls.length)
+        this.cutOff = /** @type {any} */ (step.output).finishReason === 'length'
         await this.recordStep({ ...step, name: `planner.${this.name}` })
       },
       shouldStop,
