@@ -48,7 +48,7 @@ export async function runPlanner({ input, ctx, features, toolNames, writers, llm
   if (noPlanner || (soloWhenEmpty && isEmptyDocument(first))) {
     const fitted = wholeFilePlan(request, first)
     if (fitted.plan) {
-      const result = await executePlan({ request, plan: fitted.plan, draft: first, writers, llm, recordStep, record, build })
+      const result = await executePlan({ request, plan: fitted.plan, draft: first, writers, llm, recordStep, record, build, review: true })
       await record('summary', {}, { orders: 1, actions: fitted.plan.actions.length, ...result })
       if (noPlanner || first.segments.some(s => s.id === 'w1' && s.written)) return summarize(fitted.plan, result)
       first = await Draft.load(ctx)
