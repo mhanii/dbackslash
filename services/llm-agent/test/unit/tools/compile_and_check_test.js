@@ -43,6 +43,13 @@ describe('compileAndCheck', function () {
     expect(result).to.deep.equal(failure)
   })
 
+  it("adds TeX's own reason to a fatal stop", async function () {
+    const stop = { level: 'error', file: 'main.tex', line: null, message: 'Emergency stop.', content: '<*> main.tex\n\n*** (job aborted, no legal \\end found)\n' }
+    stubFetch(async () => fakeResponse(200, { success: false, status: 'failure', errors: [stop], warnings: [], typesetting: [], pageCount: null }))
+    const out = await compileAndCheck({}, makeCtx())
+    expect(out.errors[0].message).to.equal('Emergency stop. (job aborted, no legal \\end found)')
+  })
+
   it('explains a failure without errors (no pages of output)', async function () {
     stubFetch(async () => fakeResponse(200, { success: false, status: 'failure', errors: [], warnings: [], typesetting: [], pageCount: null }))
     const result = await compileAndCheck({}, makeCtx())
