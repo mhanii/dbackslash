@@ -41,8 +41,9 @@ export class Agent {
   async say(message, { tools, maxSteps, shouldStop }) {
     const add = (kind, role, content) => this.cm.add({ kind, role, source: { kind: 'agent', ref: this.name }, content, addedBy: 'planner' })
     if (!this.cm.items.length) await add('system_prompt', 'system', this.system)
-    // the reasoning of earlier answers is not sent again: only their result counts
-    for (const item of this.cm.list({ kind: 'reasoning' })) item.replacedBy = 'answered'
+    // the reasoning of earlier answers is not sent again: only their result counts. One cut off at the
+    // limit has no result: its reasoning holds the draft, which the next answer can write instead of redoing
+    if (!this.cutOff) for (const item of this.cm.list({ kind: 'reasoning' })) item.replacedBy = 'answered'
     await add('user_message', 'user', message)
     const { model, temperature, abortSignal, generate = generateText } = this.llm
     let answered = false
