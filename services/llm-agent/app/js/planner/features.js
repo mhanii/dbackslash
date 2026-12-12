@@ -381,6 +381,3 @@ export function expandFeatures(features) {
     ],
   }
 }
-
-/** How to build every feature and slot: for a writer that no planner gives features. */
-export const allAdvice = () => [...new Set(FEATURES.flatMap(f => [f.how, ...Object.values(f.slots ?? {}).map(s => knowledge(s).how)]).filter(Boolean))]

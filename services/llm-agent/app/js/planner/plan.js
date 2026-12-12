@@ -10,7 +10,7 @@ import { Agent, searchEverywhere } from './agent.js'
 import { contentOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
-import { FEATURES, allAdvice, describeFeatures, expandFeatures } from './features.js'
+import { FEATURES, describeFeatures, expandFeatures } from './features.js'
 import { solve } from './htn.js'
 import { groupWrites, sortWrites } from './schedule.js'
 import { View } from './view.js'
@@ -254,9 +254,8 @@ export class Planner {
 }
 
 /**
- * The plan of an agent without a planner (`noPlanner`): one order for the
- * whole root file, whose only item is the request, and the advice of every
- * feature, since no planner picks some. The rest is the same: the
+ * The plan of an agent without a planner (`planner: false`): one order for the
+ * whole root file, whose only item is the request. The rest is the same: the
  * decomposition, the writer, code's actions and the checks.
  * @param {string} request
  * @param {import('./draft.js').Draft} draft
@@ -265,9 +264,7 @@ export function wholeFilePlan(request, draft) {
   const view = new View(draft)
   const path = draft.files.find(f => /^[^%\n]*\\documentclass/m.test(contentOf(f)))?.path
   if (!path || view.show(path) == null) return { error: 'the project has no root file to write' }
-  const fitted = fitPlan(PlanSchema.parse({ items: [{ item: request, by: ['w1'] }], orders: [{ id: 'w1', path, anchor: 'file', intent: 'Write the document the request asks for.' }] }), draft, view)
-  if (fitted.plan) fitted.plan.orders[0].how = allAdvice()
-  return fitted
+  return fitPlan(PlanSchema.parse({ items: [{ item: request, by: ['w1'] }], orders: [{ id: 'w1', path, anchor: 'file', intent: 'Write the document the request asks for.' }] }), draft, view)
 }
 
 /**
