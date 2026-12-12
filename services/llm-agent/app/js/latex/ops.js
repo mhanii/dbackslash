@@ -94,7 +94,8 @@ export function addClassOption(root, option) {
  */
 export function missingClassOptions(text, root) {
   const masked = maskComments(text)
-  const given = classOptions(root)
+  // also the ones the preamble passes to the class itself
+  const given = [...classOptions(root), ...[...maskComments(root).matchAll(/\\PassOptionsToClass\s*\{([^}]*)\}/g)].flatMap(m => list(m[1]))]
   return OPTION_REQUIREMENTS.filter(r => r.test.test(masked) && !given.includes(r.option) && !r.unless.some(o => given.includes(o))).map(r => r.option)
 }
 

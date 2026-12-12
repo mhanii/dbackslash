@@ -106,6 +106,7 @@ describe('latex/ops', function () {
       expect(missingClassOptions(text, '\\documentclass{article}')).to.deep.equal(['twoside'])
       expect(missingClassOptions(text, '\\documentclass[twoside]{article}')).to.deep.equal([])
       expect(missingClassOptions(text, '\\documentclass[oneside]{book}')).to.deep.equal([])
+      expect(missingClassOptions(text, '\\PassOptionsToClass{oneside}{article}\n\\documentclass{article}')).to.deep.equal([])
       expect(missingClassOptions('\\fancyhead[L]{x}', '\\documentclass{article}')).to.deep.equal([])
     })
   })
