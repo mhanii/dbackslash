@@ -40,8 +40,7 @@ describe('tools/index buildTools', function () {
       'read_skill',
       'pdf_facts',
       'ask_question',
-      'search_docs',
-      'latex_features'
+      'search_docs'
     )
   })
 
