@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 import { TOOL_REGISTRY } from '../tools/registry.js'
+import { FIT_WIDTH, LATEX_WAY } from '../latex/guidance.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -85,6 +86,9 @@ const BENCH_COMPILE_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'compile_and_check']
 
 // OP2b: retrieval over the LaTeX2e manual, layered on the no-compiler
 // baseline and on the best OP2a arm so its effect can be isolated in both.
+// what the htn arm's planner and writers get, as tools: feature advice and PDF facts
+const BENCH_HTN_KNOWLEDGE_TOOLS = [...BENCH_COMPILE_TOOLS, 'latex_features', 'pdf_facts']
+
 const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
 
 const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
@@ -247,6 +251,16 @@ export const AGENT_REGISTRY = {
     features: 50,
     plannerTools: PLANNER_TOOLS,
     writerTools: WRITER_TOOLS,
+  },
+
+  // an agent that knows what bench-htn knows: it isolates what the plan itself does
+  'bench-tools': {
+    name: 'bench-tools',
+    description: 'Benchmark agent with the knowledge of bench-htn as tools and prompt: feature advice, PDF facts, the same LaTeX guidance.',
+    systemPrompt: withAllowedTools(`${loadPrompt('bench-tools')}\n\n${LATEX_WAY}\n\n${FIT_WIDTH}`, BENCH_HTN_KNOWLEDGE_TOOLS),
+    allowedTools: BENCH_HTN_KNOWLEDGE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
   },
 
   'bench-htn': {

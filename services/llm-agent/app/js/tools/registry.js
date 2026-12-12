@@ -21,6 +21,7 @@ import { askQuestion } from './ask_question.js'
 import { searchDocs } from './search_docs.js'
 import { autoAcceptTrackChangesBeforeEdit } from './auto_accept_track_changes.js'
 import { pdfFacts } from './pdf_facts.js'
+import { latexFeatures } from './latex_features.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -296,6 +297,27 @@ export const TOOL_REGISTRY = {
         .describe('1-indexed page; omit for the whole document'),
     }),
     execute: pdfFacts,
+  },
+
+  latex_features: {
+    description: loadPrompt('latex_features'),
+    usagePrompt:
+      'How to build the features of a document in LaTeX, and the packages they need: the catalog without arguments, advice for the features you name.',
+    inputSchema: z.object({
+      features: z
+        .array(
+          z.object({
+            kind: z.string().describe('A feature of the catalog'),
+            slots: z
+              .array(z.object({ name: z.string(), value: z.union([z.string(), z.number(), z.boolean()]) }))
+              .optional()
+              .describe('The slots the request fixes'),
+          })
+        )
+        .optional()
+        .describe('Omit for the catalog'),
+    }),
+    execute: latexFeatures,
   },
 }
 

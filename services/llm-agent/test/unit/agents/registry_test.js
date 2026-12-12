@@ -21,6 +21,7 @@ describe('agents/registry', function () {
         'bench-react',
         'bench-refine',
         'bench-selfcritique',
+        'bench-tools',
         'default',
         'htn',
         'readonly',

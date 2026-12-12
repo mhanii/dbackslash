@@ -23,6 +23,7 @@ const EXPECTED_TOOLS = [
   'ask_question',
   'search_docs',
   'pdf_facts',
+  'latex_features',
 ]
 
 describe('tools/registry', function () {
