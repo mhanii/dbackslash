@@ -88,11 +88,15 @@ export class Writer {
    * @returns {Promise<string[]>} its notes for the planner
    */
   async write({ failures, worse, preambles, evidence }) {
-    const message = this.started ? fixPrompt(this, failures, worse, preambles, this.agent.cutOff && this.agent.maxOutputTokens) : writePrompt(this, failures.map(f => f.text), preambles)
+    const cut = this.agent.cutOff ? { at: this.agent.maxOutputTokens, taken: this.taken } : null
+    const message = this.started ? fixPrompt(this, failures, worse, preambles, cut) : writePrompt(this, failures.map(f => f.text), preambles)
     this.started = true
     const answer = await this.agent.say(message, { tools: this.tools(evidence), maxSteps: MAX_STEPS })
     // the next turn shows a region again only if code changed it since
-    for (const [id, text] of applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))) this.submitted.set(id, text)
+    const applied = applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))
+    for (const [id, text] of applied) this.submitted.set(id, text)
+    /** how many regions of its last answer were taken */
+    this.taken = applied.size
     return [...answer.replace(REGION, '').matchAll(/^NOTE: *(.+)/gm)].map(m => m[1])
   }
 
@@ -170,11 +174,11 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
 }
 
 /** @param {Writer} writer @param {import('./checks.js').Failure[]} failures @param {string[]} worse @param {string[]} preambles */
-function fixPrompt({ draft, submitted }, failures, worse, preambles, cutAt) {
+function fixPrompt({ draft, submitted }, failures, worse, preambles, cut) {
   const regions = draft.segments.filter(s => (failures.some(f => f.id === s.id) || preambles.includes(s.id ?? '')) && submitted.get(s.id) !== s.text)
   return [
-    cutAt && `Your last answer was cut off after ${cutAt} tokens, before you wrote it, so none of it was taken. Code compiles your text and reports each error with its line: decide what to write, and write it.`,
-    `${cutAt ? 'The document was compiled and checked as it is.' : 'The document was compiled and checked with your text in it.'} This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
+    cut && `Your last answer was cut off after ${cut.at} tokens: ${cut.taken ? 'only the regions you had finished were taken' : 'you had written no region, so none of it was taken'}. Code compiles your text and reports each error with its line: decide what to write, and write it.`,
+    `${cut && !cut.taken ? 'The document was compiled and checked as it is.' : 'The document was compiled and checked with your text in it.'} This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
     worse.length && `Your last attempt was undone, because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
     regions.length && `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
     'Fix only what is not right, keep the rest as it is, and submit the complete text of each region you change.',
