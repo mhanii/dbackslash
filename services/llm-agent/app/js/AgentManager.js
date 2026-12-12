@@ -127,7 +127,7 @@ export async function run(runId, input, startedAt, opts = {}) {
     /** @type {import('./agentLoop.js').RecordStep} every LLM call is a step of the run, and is billed */
     const recordStep = async ({ usage, startedAt: stepStart, finishedAt, ...step }) => {
       const { inputTokens, outputTokens, cachedInputTokens = 0 } = usage
-      const costUsd = calcCostUsd(modelName, inputTokens, outputTokens)
+      const costUsd = calcCostUsd(modelName, inputTokens, outputTokens, cachedInputTokens)
       totalOutputTokens += outputTokens
       totalCostUsd += costUsd
       await appendStep(runId, {

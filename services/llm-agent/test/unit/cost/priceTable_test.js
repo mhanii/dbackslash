@@ -17,11 +17,11 @@ describe('calcCostUsd', function () {
   })
 
   it('prices DeepSeek v4 flash with the published slug', function () {
-    // @deepseek/deepseek-v4-flash: input $0.07/1M, output $1.10/1M
-    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 1_000_000)).to.be.closeTo(
-      0.07 + 1.1,
-      1e-12
-    )
+    // @deepseek/deepseek-v4-flash, peak: cache miss $0.30/1M, output $1.20/1M
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 1_000_000)).to.be.closeTo(0.3 + 1.2, 1e-12)
+    // input read from the provider's cache costs $0.006/1M
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 1_000_000)).to.be.closeTo(0.006, 1e-12)
+    expect(calcCostUsd('@deepseek/deepseek-v4-flash', 1_000_000, 0, 250_000)).to.be.closeTo(0.75 * 0.3 + 0.25 * 0.006, 1e-12)
   })
 
   it('returns 0 for a model with no price entry', function () {

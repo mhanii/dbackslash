@@ -28,10 +28,11 @@ import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
 import { JudgeEvaluator } from './evaluator/JudgeEvaluator.js'
 import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
 import { summarise } from './runner/ResultWriter.js'
+import { isPeak, nextOffPeak } from './offPeak.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
-  boolean: ['no-judge'],
+  boolean: ['no-judge', 'allow-peak'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
 })
@@ -51,6 +52,10 @@ async function main() {
 async function cmdRun() {
   const model = argv.model || Settings.llm?.defaultModel
   if (!model) throw new Error('--model is required (or set LLM_MODEL)')
+  // the same tokens cost twice as much in DeepSeek's peak hours; answers from the LLM cache cost nothing
+  if (isPeak() && !isCacheOn() && !argv['allow-peak']) {
+    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
+  }
 
   const output = argv.output || defaultOutputPath()
 
@@ -153,7 +158,7 @@ function printUsage() {
   cli.mjs run --pipeline <name> --dataset <name> --model <id> [--output <path.jsonl>]
               [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
-              [--temperature N] [--maxTokens N] [--timeout sec]
+              [--temperature N] [--maxTokens N] [--timeout sec] [--allow-peak]
               [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
               [--features N]   (bench-htn: how many features the planner knows, default 50)
               [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)
