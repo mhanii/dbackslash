@@ -488,7 +488,7 @@ export const projectFacts = (draft, orders) => ({
   'file-exists': path => (draft.ctx.context?.files ?? []).some(f => f.path === path),
   'package-loaded': (name, options) => hasPackage(draft.root?.text ?? '', name, options),
   'class-option': option => classOptions(draft.root?.text ?? '').includes(option),
-  'bib-has': key => draft.segments.some(s => hasEntry(s.text, key)),
+  'bib-has': key => [...textsOf(draft).filter(f => !f.path.endsWith('.bib')), ...loadedBibFiles(textsOf(draft))].some(f => hasEntry(f.text, key)),
   'bib-takes': kind => (kind === 'bibtex' ? loadedBibFiles(textsOf(draft)).length > 0 : draft.files.some(f => takesItem(contentOf(f)))),
   'has-bibliography': () => orders.some(o => o.path.endsWith('.bib')) || draft.segments.some(s => hasBibliography(s.text)),
   'has-document': () => draft.segments.some(s => maskComments(s.text).includes('\\end{document}')),

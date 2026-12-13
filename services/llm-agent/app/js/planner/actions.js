@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
@@ -66,11 +66,10 @@ export const ACTIONS = {
   },
   'insert-entry': ({ draft, plan }, key) => {
     const entry = plan.bibEntries[key]
-    const target =
-      entryKind(entry) === 'bibtex'
-        ? loadedBibFiles(textsOf(draft)).at(-1)?.file.segments.at(-1)
-        : draft.segments.findLast(s => takesItem(s.text))
-    if (target) target.text = addEntry(target.text, key, entry)
+    const bibs = loadedBibFiles(textsOf(draft))
+    const target = entryKind(entry) === 'bibtex' ? bibs.at(-1)?.file.segments.at(-1) : draft.segments.findLast(s => takesItem(s.text))
+    // a file that was only just loaded may have it
+    if (target && !bibs.some(f => hasEntry(f.text, key))) target.text = addEntry(target.text, key, entry)
   },
   'update-references': ({ draft }, from, to) => {
     for (const s of draft.segments) s.text = renameReferences(s.text, from, to)

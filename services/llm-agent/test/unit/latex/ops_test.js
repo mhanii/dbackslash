@@ -67,6 +67,7 @@ describe('latex/ops', function () {
     expect(loaded('\\bibliography{refs}')).to.deep.equal(['refs.bib'])
     expect(loaded('\\addbibresource{refs.bib}\\addbibresource{old.bib}')).to.deep.equal(['refs.bib', 'old.bib'])
     expect(loaded('% \\bibliography{refs}')).to.deep.equal([])
+    expect(loaded('\\bibliography{./refs}\\lstinputlisting{old.bib}')).to.deep.equal(['refs.bib'])
     // a name that cannot be followed: any of them may be it
     expect(loaded('\\bibliography{\\mybib}')).to.deep.equal(['refs.bib', 'old.bib'])
     const natbib = options => `\\documentclass{article}\n\\usepackage${options}{natbib}\n`

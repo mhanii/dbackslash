@@ -284,8 +284,9 @@ export const loadsFile = (text, path) => [...maskComments(text).matchAll(FILE_RE
  */
 export function loadedBibFiles(files) {
   const bibs = files.filter(f => f.path.endsWith('.bib'))
-  const loaded = bibs.filter(b => files.some(f => loadsFile(f.text, b.path)))
-  return loaded.length || !files.some(f => /\\(bibliography|addbibresource)(?![a-zA-Z])/.test(maskComments(f.text))) ? loaded : bibs
+  const names = files.flatMap(f => [...maskComments(f.text).matchAll(/\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)].flatMap(m => list(m[1]).map(n => n.replace(/^\.\//, ''))))
+  const loaded = bibs.filter(b => names.includes(b.path) || names.includes(stem(b.path)))
+  return loaded.length || !names.length ? loaded : bibs
 }
 
 /**

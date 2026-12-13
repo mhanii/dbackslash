@@ -79,7 +79,8 @@ export class Draft {
       file.segments.push(segment(r.id, r.from, r.to))
       at = r.to
     }
-    if (at < content.length) file.segments.push(segment(null, at, content.length))
+    // an empty file has a segment too, for code to write in
+    if (at < content.length || !file.segments.length) file.segments.push(segment(null, at, content.length))
   }
 
   /** @param {string} path @param {string|null} id  null: code writes it */

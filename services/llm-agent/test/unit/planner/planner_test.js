@@ -438,6 +438,14 @@ describe('planner', function () {
     expect(unloaded.docs['main.tex']).to.include('\\bibliography{mine}')
     expect(unloaded.docs['mine.bib']).to.equal('@book{z,}\n\n@book{k,}\n')
     expect(unloaded.docs).to.not.have.property('references.bib')
+    restoreFetch()
+    const there = await run({ 'main.tex': DOC, 'mine.bib': '@book{k,}' }, [plan, cite])
+    expect(there.docs['main.tex']).to.include('\\bibliography{mine}')
+    expect(there.docs['mine.bib']).to.equal('@book{k,}')
+    restoreFetch()
+    // the last one loaded is empty, and the key is only in one that is not
+    const empty = await run({ 'main.tex': DOC.replace('Bye.', 'Bye.\\bibliography{refs,extra}'), 'refs.bib': '@book{a,}', 'extra.bib': '', 'unused.bib': '@book{k,}' }, [plan, cite])
+    expect(empty.docs['extra.bib']).to.equal('@book{k,}\n')
   })
 
   it('sends back an entry that would break an author-year bibliography', async function () {
