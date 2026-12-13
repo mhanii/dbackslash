@@ -30,6 +30,8 @@ export class Draft {
    */
   constructor(ctx, files) {
     this.ctx = ctx
+    /** @type {Set<string>} the repairs that were tried (latex/repairs.js) */
+    this.tried = new Set()
     /** @type {Promise<any>} the last save */
     this.saving = Promise.resolve()
     /** @type {DraftFile[]} */

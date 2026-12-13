@@ -17,11 +17,19 @@ import { Writer } from './writer.js'
  *   3. the project is compiled once, for all of them, and the facts are tested
  *      on the result: did the actions have their effects?
  *   4. back to 1: a task whose facts hold needs no action, so what comes out is
- *      what is still missing. Nothing, or MAX_FIXES times: done.
+ *      what is still missing. Nothing, or MAX_FIXES times a writer: done.
+ * A compile error is a search: code tries a repair, the compile tells whether it
+ * helped, and if not the draft goes back and the next one is tried. A writer
+ * gets the error when no repair is left.
  * The best draft is kept. What is then still not met is for the planner.
  */
 
 const MAX_FIXES = 2
+
+/** Repairs code tries for one plan, each with a compile of a few seconds. */
+const MAX_REPAIRS = 12
+
+const isRepair = a => a.name === 'repair'
 
 /**
  * @param {{
@@ -127,31 +135,45 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
   let fixes = 0
+  let repairs = 0
+  /** was the last round only code's repairs? */
+  let repaired = false
   for (;;) {
     const result = await inspect()
     const texts = result.failures.map(f => f.text)
-    const stuck = best && String(best.failures.map(f => f.text)) === String(texts)
+    const stuck = best && !repaired && String(best.failures.map(f => f.text)) === String(texts)
     /** @type {string[]} */
     let worse = []
-    if (!best || result.badness <= best.badness) best = { ...result, snapshot: draft.snapshot() }
+    if (!best || (repaired ? helped(best, result) : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
     else {
       draft.restore(best.snapshot)
-      worse = texts
+      // a repair that did not help is nobody's attempt: there are others to try
+      if (!repaired) worse = texts
     }
+    for (const f of best.failures) f.repairs = repairs < MAX_REPAIRS ? f.repairs?.filter(r => !draft.tried.has(r.setup ?? r.text)) : []
     const facts = factsWith(best.failures)
     // a task that cannot be done any more is for the planner; the others go on
     const doable = new Map(plan.tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
     const ordering = plan.ordering.flatMap(([a, b]) => (doable.has(a) && doable.has(b) ? [/** @type {[number, number]} */ ([doable.get(a).k, doable.get(b).k])] : []))
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
     const actions = solved.actions ?? []
-    const last = stuck || unsaved.length > 0 || fixes === MAX_FIXES || !actions.length
+    repaired = actions.length > 0 && actions.every(isRepair)
+    const last = stuck || unsaved.length > 0 || (fixes === MAX_FIXES && !repaired) || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
     if (last) break
     await record('hddl', {}, { problem: solved.problem, steps: solved.steps })
-    fixes++
+    if (repaired) repairs++
+    else fixes++
     unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })
   }
   // the last fix may have been undone
   unsaved.push(...(await draft.save()))
   return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], notes: [...notes], checked: best.checked, fixes, writers: team.length, pages: best.evidence.compiled.pageCount }
+}
+
+/** Did a repair help: are there fewer errors, or is the one it was for gone and TeX stops further on? */
+function helped(before, after) {
+  if (after.broken !== before.broken) return after.broken < before.broken
+  const [was, is] = [before, after].map(r => r.evidence.compiled.errors ?? [])
+  return is.length < was.length || (is.length > 0 && is[0].message !== was[0]?.message && Number(is[0].line) > Number(was[0]?.line))
 }
