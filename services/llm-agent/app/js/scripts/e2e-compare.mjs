@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import minimist from 'minimist'
-import { AgentPipeline } from '../benchmark/pipelines/AgentPipeline.js'
+import { AgentPipeline, benchmarkOwner } from '../benchmark/pipelines/AgentPipeline.js'
 import { pdfFacts } from '../tools/pdf_facts.js'
 import { mongoClient } from '../mongodb.js'
 
@@ -114,12 +114,6 @@ const TASKS = [
   },
 ]
 
-async function ownerId() {
-  if (process.env.BENCHMARK_USER_ID) return process.env.BENCHMARK_USER_ID
-  const user = await mongoClient.db().collection('users').findOne({}, { projection: { _id: 1 }, sort: { _id: 1 } })
-  if (!user) throw new Error('no users; create an admin at /launchpad first')
-  return user._id.toString()
-}
 
 /** Share of seed lines that no longer appear in the output (rough change size). */
 function changedShare(seed, final) {
@@ -129,7 +123,7 @@ function changedShare(seed, final) {
 }
 
 async function main() {
-  const userId = await ownerId()
+  const userId = await benchmarkOwner()
   const agents = String(argv.agents).split(',')
   const tasks = TASKS.filter(t => !argv.only || t.id === argv.only)
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)

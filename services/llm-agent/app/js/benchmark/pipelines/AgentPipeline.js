@@ -2,7 +2,8 @@
 
 import Settings from '@overleaf/settings'
 import { Pipeline } from './Pipeline.js'
-import { ObjectId } from '../../mongodb.js'
+import { ObjectId, mongoClient } from '../../mongodb.js'
+import { callWeb } from '../../tools/utils.js'
 import { createRun, getStepsForRunInProject } from '../../AgentStore.js'
 import { run as runAgent } from '../../AgentManager.js'
 import { getAgent } from '../../agents/registry.js'
@@ -67,14 +68,14 @@ export class AgentPipeline extends Pipeline {
     const taskId = input.metadata?.taskId ?? 'unknown'
     const projectName = `bench-${this.agentName}-${taskId}-${Date.now().toString(36)}`
 
-    const { projectId } = await webPost('/internal/agent/create-project', {
+    const { projectId } = await callWeb('POST', '/internal/agent/create-project', {
       userId: this.userId,
       projectName,
       // Edit scenarios (scripts/e2e-scoped-edits.mjs) seed a real document.
       docLines: input.metadata?.seedDocLines ?? SEED_DOC_LINES,
     })
 
-    const context = await webGet(
+    const context = await callWeb('GET', 
       `/internal/project/${projectId}/agent/context`
     )
     const mainDoc = context.files.find(f => f.path === 'main.tex')
@@ -190,7 +191,7 @@ function sumMeta(steps, key) {
  * @returns {Promise<Array<{path: string, content: string}>>}
  */
 async function extractProjectFiles(projectId) {
-  const context = await webGet(`/internal/project/${projectId}/agent/context`)
+  const context = await callWeb('GET', `/internal/project/${projectId}/agent/context`)
   const files = []
   for (const f of context.files) {
     if (!('docId' in f)) continue // binary — nothing the agent can have written
@@ -216,38 +217,15 @@ function pickEntrypoint(files) {
   return root?.path ?? files[0]?.path ?? 'main.tex'
 }
 
-function basicAuth() {
-  return (
-    'Basic ' +
-    Buffer.from(`${Settings.httpAuthUser}:${Settings.httpAuthPass}`).toString(
-      'base64'
-    )
-  )
-}
-
-async function webPost(path, body) {
-  const res = await fetch(`${Settings.apis.web.url}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: basicAuth(),
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (!res.ok) {
-    throw new Error(`POST ${path} failed with HTTP ${res.status}`)
-  }
-  return await res.json()
-}
-
-async function webGet(path) {
-  const res = await fetch(`${Settings.apis.web.url}${path}`, {
-    headers: { Authorization: basicAuth() },
-    signal: AbortSignal.timeout(10_000),
-  })
-  if (!res.ok) {
-    throw new Error(`GET ${path} failed with HTTP ${res.status}`)
-  }
-  return await res.json()
+/**
+ * Owner of the throwaway projects: `explicit` (a --user-id flag, or
+ * BENCHMARK_USER_ID), else the first user (in dev there is usually one).
+ * @param {string} [explicit]
+ */
+export async function benchmarkOwner(explicit = process.env.BENCHMARK_USER_ID) {
+  if (explicit) return explicit
+  const user = await mongoClient.db().collection('users').findOne({}, { projection: { _id: 1, email: 1 }, sort: { _id: 1 } })
+  if (!user) throw new Error('no users: pass --user-id or set BENCHMARK_USER_ID (create an admin at /launchpad first)')
+  process.stderr.write(`benchmark projects owner: ${user.email} (${user._id})\n`)
+  return user._id.toString()
 }

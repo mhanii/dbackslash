@@ -220,7 +220,7 @@ Decisions that keep it small:
 - Features are ordered by their use on TeXpert, and part of their advice was written after TeXpert failures, so part of the score may be specific to it.
 - Edits of an existing document were measured again on this version (`e2e-scoped-edits.mjs`, 4 scenarios × 3): 12/12 clean, all checks, 4.5k input tokens, 4.3 s. They caught a lost `\bibitem` key that TeXpert cannot show.
 
-**The planner says what, the features say how (2026-12-06).** In F094789B (7) the planner dictated grey boxes and plain text as captions, against the figure feature's `how`, which it does not read. Now a feature's `is` carries the facts the planner decides with (TeX Live ships example images), the intent names no construct the request does not name, and the executor follows `how` when the two disagree.
+**The planner says what, the features say how (2026-12-06).** In F094789B (7) the planner dictated grey boxes and plain text as captions, against the figure feature's `how`, which it does not read. Now a feature's `is` carries the facts the planner decides with, the intent names no construct the request does not name, and the executor follows `how` when the two disagree. (The fact used here, that TeX Live ships example images, left the features on 2026-12-10: writers invented names such as `example-image-d`. Only `bench-htn` now tells its planner and writers of one image, `example-image`; the app's models are told of none.)
 
 | tasks | before | after |
 |---|---|---|
@@ -233,10 +233,115 @@ The six were picked because they scored low, so part of their gain is regression
 - `view.js` remembers what it was shown. Code rejects an order for a region whose text it has not read completely.
 - Reads come from the draft, so ids and line numbers hold when a collaborator edits meanwhile.
 - The plan is a `submit_plan` call and a rejection is its result. Plain text is an answer to the user, so questions need no plan.
+- Since 2026-12-10 `submit_plan` is a strict tool: its JSON Schema (`planWire`) has every field required and no object with free keys, and DeepSeek's beta endpoint makes the call fit it. Checks have one exact schema per kind; features are a known kind with {name, value} slots; `fromWire` turns it into the plan the code reads. Before, a plan could be rejected for its shape (an empty `bibEntries` list) or lose a check's params silently (a check written flat). The 12 edit scenarios: no plan rejected, 33.7k input tokens on average (35.0k before); the schema adds about 1k tokens to each planner call. The LLM writes JSON, never HDDL: L2HP found generated HDDL valid in 1.3% of cases.
 
 Scoped edits, 4 scenarios × 3, deepseek-v4-flash: 12/12 clean, all checks, 16.4k input tokens, $0.0021, 6.7 s (before: 4.6k, $0.0015, 6.4 s in one repetition; `default`: 31.4k, $0.0029, 7.6 s). The increase is fixed, not per page: each planner call carries about 7k tokens of prompt, features and tool descriptions, and there is at least one more call. The first version was clean in 21 of 24 runs: it named the `links` feature for a plain citation, which loaded hyperref. The planner is now told to name no feature for an effect the user did not ask for. TeXpert was not run on this version.
 
-## 7. Removed modes
+**More tasks in the domain (2026-12-07).** Work the LLM did with a full rewrite, or could not place, is now a task:
+- `after:<id>` is an empty place to insert at, so adding text no longer means retyping the paragraph next to it.
+- `add-part` writes a new file and loads it in the document. `add-entry` sets up a bibliography when there is none.
+- `fix-errors` and `fit` name no region: `diagnose.js` compiles the project and finds them in the log. A method of `latex.hddl` then decides who acts: code for a missing package or what it can scale, a writer for the rest.
+- A compile that web refuses because it came too soon after another one is repeated; it says nothing about the document.
+
+TeXpert Hard, the first 10 tasks, one run each: 9.2, against 9.4 without these tasks and 9.3 before the planner had tools. Ten tasks cannot separate differences of that size. They are new documents, so they do not use the new tasks; `e2e-scoped-edits.mjs` has scenarios that do.
+
+**Writers at the same time, and the HTN as the controller (2026-12-07).** One call that writes every region does not scale, and the HTN was decomposed once, before the writing: its effects were assumed. A simulated student (21 requests, a thesis of 67 pages) showed what that misses: two paragraphs that had to stay were swapped and a third was overwritten, and every check passed.
+
+The loop (`execute.js`):
+1. The network is decomposed into actions, on the facts as they are.
+2. Code does its actions. Each writer writes its regions as soon as the text it needs is there. An order's `deps` are the ordering constraints of the network.
+3. One compile, for all writers. Then every effect is tested on the project and the PDF.
+4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, scale an image, a table or a drawing) come before a writer. At most two fixes; the best draft is kept.
+5. What no method solves, or belongs to no region (a page count, an error elsewhere), goes to the planner. It may make three plans, and answers the user last, from the result.
+
+**What does not fit is code's work first.** In a recorded run a table was 19pt too wide. Two rewrites by the LLM left it at 15pt: it narrowed the columns until one word no longer fitted its own. The log tells the two cases apart, because a box that is too wide as a whole is reported at its first or last line, and a cell at its row. Up to 100pt, code scales the box to the text width (`adjustbox`); beyond that it would be too small to read. The rest goes to a writer with the cause and what helps (`howToFit`), and the planner gets the same text if the writer fails. A table, a drawing or a cell may stick out 3pt, other text 10pt.
+
+| fact of a region | true when |
+|---|---|
+| `changed` | it is not as it was, spaces aside |
+| `kept` | the text the order names in `keep` is in it word for word, and no long paragraph was copied over another one |
+| `deleted` | the text the order names in `delete` is nowhere: not moved either |
+| `meets-checks` | the checks of the order hold, and its references exist |
+| `current` | no order whose new text it builds on (`deps`) is rewritten for what that text says (`changed`, `kept`, `deleted`, `meets-checks`); a fix for an error or a width leaves it as it is |
+| `compiles`, `fits` | the log has no error in it, and nothing too big for the page |
+
+Effects of code actions are tested too (a package that a rewritten preamble lost is loaded again). Facts are only what code can test: whether prose is good stays with the planner.
+
+Writers (`writer.js`) are agents with the registry's `writerTools` (`read_file`, `grep`, `get_outline`; in the app also skills and `search_docs`) and, after the first compile, `pdf_facts` on that shared compile.
+- A new file is loaded by code at the place the plan chose, once it is written, and writers are told so in their system prompt (unless their order says to load it). An action of code is done only if its effects do not hold yet: a writer that loads a new part anyway is not doubled (FC3CAD6C).
+- What no region explains (the PDF, a preamble no order has) goes to the order that wrote the most lines, and does not make the orders that build on it out of date. A box too wide outside every region (text code wrote) goes to the planner: no writer can reach it.
+- A writer that comes back gets a region again only if code changed it since its answer.
+- They see their regions whole, 3,000 characters on each side, the preamble, and what the region needs or refers to. The rest they look up.
+- They change only their own regions. A region that comes back goes to the same writer, in the same conversation.
+- Reading a region that someone else is writing waits for it. In a circle of reads, the writer whose region comes first goes on with the old text, marked as such (`turns.js`).
+- A writer's next turn has its earlier answers, not the reasoning that led to them. Sending the reasoning again took one writer's second turn from 3k to 57k input tokens.
+- The user's words come first. In one task the plan turned "a caption in bold" into a bold label with upright text, and the writer followed it. The planner may add nothing and narrow no item, and a writer follows the request where the intent says less.
+
+**The HDDL checked with another planner (2026-12-09).** The network of every plan is also written as an HDDL problem (`writeProblem`). The problems of the 12 edit scenarios (the recorded plans of a live run, on fresh projects) were solved with pandaPI (parser, grounder and engine, built from GitHub in a Docker image of Ubuntu 24.04). The parser and grounder accept `latex.hddl` and all 12 problems. All 12 plans have the same actions, in the same order, as `htn.js`. In a fix round in which w1 fails a check and w3 builds on it, both write w1 and w3 and leave w2 alone. Without a fix, pandaPI may put independent writes in another order than `htn.js`, which is total-order: both are allowed by the network.
+
+```dockerfile
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y g++ make cmake bison flex git ca-certificates zlib1g-dev gengetopt python3 unzip wget patch
+WORKDIR /panda
+RUN git clone --depth 1 https://github.com/panda-planner-dev/pandaPIparser.git && make -C pandaPIparser -j8 && cp pandaPIparser/pandaPIparser /usr/local/bin/
+RUN git clone --depth 1 --recursive https://github.com/panda-planner-dev/pandaPIgrounder.git && cd pandaPIgrounder/cpddl && make boruvka opts bliss lpsolve && make -j8 && cd ../src && make -j8 && cp ../pandaPIgrounder /usr/local/bin/
+RUN git clone --depth 1 https://github.com/panda-planner-dev/pandaPIengine.git && mkdir pandaPIengine/build && cd pandaPIengine/build && cmake ../src && make -j8 && cp pandaPIengine /usr/local/bin/
+```
+
+Per problem: `pandaPIparser latex.hddl problem.hddl p.htn && pandaPIgrounder -q p.htn p.sas && pandaPIengine p.sas`.
+
+**TeXpert Hard on the loop (2026-12-07 and 2026-12-09)**, n=40, deepseek-v4-flash, t=0, one run each:
+
+| run | mean | compiled | input tokens per task | output | time | agent cost, 40 tasks |
+|---|---|---|---|---|---|---|
+| planner before the loop | 9.325 | 40 | 5.7k | 25.8k | 102 s | |
+| the loop, 2026-12-07 | 9.225 | 40 | 89.5k | 30.5k | 140 s | $1.59 |
+| the loop, earlier reasoning not sent again, the user's words first, `current` | 9.25 | 40 | 56.1k | 24.5k | 129 s | $1.17 (38 tasks) |
+| fd175dead3: the file list in every prompt, column widths, labels drawn on lines, the cache | 9.275 | 40 | 42.8k | 23.4k | 109 s | $1.15 |
+| 5198cb5319: actions only for unmet effects, failures with no region to a writer, tools from the registry, one benchmark image | 9.25 | 40 | 50.4k | 31.6k | 154 s | $1.53 |
+
+- In the last run, two tasks stopped at an API error ("Failed to process successful response"), in the planner's second call and in a writer's first turn, which the change does not touch. Run again, they scored 9 and 8; the mean counts these runs.
+- On the 38 others: 9.18 before, 9.29 after (paired difference +0.1, standard error 0.2). 14 tasks needed a fix, against 20.
+- 7981DE93 went from 6 to 10 and A6F96BAB from 7 to 9 (the caption in bold). Single runs, so these are examples, not proof.
+- One verdict of 2026-12-07 had no score, and the parser read "2" from "2x1 grid". It now asks the judge again; that document scored 10.
+- 5198cb5319 against fd175dead3, paired over the 40 tasks: −0.025 (standard error 0.21), so no change in score. FC3CAD6C went from 6 to 10 (the double load). The input rose by 18%, almost all of it in four tasks, whose causes are fixed after that commit: a check the planner wrote flat lost its params and could never pass (71DF7898, 151k), a writer's note about a package opened the door to two more plans (6BC0E705, 215k), a check counted only `table` environments (5670A521, 108k), and a request to fit an empty document was rejected (1D3ECE2D).
+
+**Measured before:**
+- Parallel writers without this loop (commit `4bec84b592`), TeXpert Hard: the LLM account ran out of balance during the run. The 20 tasks that were judged average 9.45, against 9.55 for the planner before it on the same 20. It is not a full score.
+- The 12 edit scenarios of `e2e-scoped-edits.mjs` on the loop: 12/12 clean with every check on 2026-12-09 (41k input tokens on average) and since (35.6k on e966796573, 36.6k on 5198cb5319, which gives the app's writers skills and `search_docs`).
+- On fd175dead3, FC3CAD6C fell from 10 to 6: the body writer loaded the new files itself, and code loaded them again. Since 5198cb5319 code skips an action whose effects already hold, and writers are told that code loads new files; FC3CAD6C scored 10 again.
+
+## 7. What the HTN and the HDDL do, and what is publishable (2026-12-10)
+
+**What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 27 methods, 12 actions and 19 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
+
+**Who writes what.** The planner LLM never writes HDDL, which L2HP found valid in 1.3% of cases. It submits a typed plan: orders (a region, an intent, checks), features and tasks. Code turns it into a task network (`fitPlan`): code tasks first, then per order `edit`, `fix-error`, `fit-region`, ordered by the orders' `deps`. `htn.js` decomposes it, SHOP-style, on the facts as they are. One action, `write`, is done by an LLM writer; the other eleven by code.
+
+**The loop is the point.** After the actions, the project is compiled once and every fact is tested again. Each task has a method without subtasks for when its facts hold, so decomposing the same network again yields exactly what is still missing: code first (load a package, scale a box), a writer for the rest, the planner for what no method solves. The effects of an LLM's action are tested, never assumed, and a failure is repaired by the method that fits it. Since 2026-12-10 an action whose effects already hold is not done, so a writer that did code's work is not undone or doubled.
+
+**Checked from outside.** The networks of 12 recorded plans, written as HDDL problems (`writeProblem`), are accepted and solved by pandaPI with the same actions as `htn.js` (section 6).
+
+**What is new, against the work in section 1.**
+- The roadmap (arXiv 2501.08068) lists plan monitoring and exception handling as future work; this is a working case of it, in a real editor, with the LLM as the executor of primitive actions and the planner's predicates grounded in a compiler and a PDF.
+- L2HP generates domains and fails on validity; here the domain is fixed and the LLM fills a typed plan that code compiles into a network, so every plan is valid by construction, and invalid ones are rejected with the reason.
+- ChatHTN asks the LLM for a decomposition when no method applies; here the LLM never decomposes, and what no method solves goes back to the planner LLM as a new plan.
+
+**What a reviewer will object to.**
+- The domain is small and hand-written, and its methods are close to exclusive: there is almost no search. It can be read as a rule system written in HDDL.
+- On TeXpert Hard the loop is not better than the planner before it (9.25–9.28 against 9.325, single runs, judge noise SD 3.65), and TeXpert is near its ceiling.
+- One model (deepseek-v4-flash), one run per configuration, an LLM judge.
+- The edit scenarios that show scope safety are 12, written by us.
+
+**Publishable as it is:** a workshop paper (ICAPS HPlan, LM4Plan or KEPS) on the HTN as execution monitor for LLM actions, grounded by a compiler, with the real-usage numbers of Phase A (95% of real edit requests have a checkable requirement) and the edit results.
+
+**What a main-track or applications paper needs:**
+1. Ablations on the same tasks: no re-decomposition (one write, no loop), no code methods (writers do everything), the free agent loop; several runs each.
+2. Metrics that are not the judge: requirement checks passed, edits outside the regions, tokens, calls.
+3. A larger edit benchmark of long documents (the simulated student of 2026-12-07, 67 pages), released.
+4. A second model at least.
+5. Work only a planner does: methods that compete, with costs (code, writer or new plan), or methods learnt from traces (as Xu and Muñoz-Avila), checked with pandaPI.
+
+## 8. Removed modes
 
 All of them run at commit `5941581340`.
 
@@ -246,6 +351,6 @@ All of them run at commit `5941581340`.
 | `req` | the agent loop, with symbolic checks fed back when it stops | 2 TeXpert tasks only: mean 9.0, 661k tokens per task | Phase C: 3–4× the calls for the same output |
 | `orders` | `htn` without the decomposition: the planner names preamble and bibliography regions itself | TeXpert Hard: 8.1 (3 failed), second version 8.9 (0 failed, 21.6k tokens) | a second strategy to maintain next to `htn` |
 | `hybrid` | `htn` with the planner writing the preamble itself | TeXpert Hard: 9.225 (33.9k tokens) | one more variant of the same pipeline, within noise of it |
-| `htn-agent` | the `htn` plan as a to-do list for the agent loop, `mark_done` checking each objective | 16 TeXpert Hard tasks: mean 8.438, 1 failed, 297k tokens per task | about 10× the tokens; archived in `services/llm-agent/archive/htn-agent/` |
+| `htn-agent` | the `htn` plan as a to-do list for the agent loop, `mark_done` checking each objective | 16 TeXpert Hard tasks: mean 8.438, 1 failed, 297k tokens per task | about 10× the tokens |
 
 Also removed: the placement rules (`latex/placement.js`, which constructs compile inside which containers) and the script that rendered pairs of feature slots. They existed because features enforced constructs. What they taught that is still needed is in the `how` texts of `features.js`.

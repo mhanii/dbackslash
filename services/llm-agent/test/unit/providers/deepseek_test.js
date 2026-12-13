@@ -20,8 +20,10 @@ describe('providers/deepseek', function () {
   describe('createModel', function () {
     let saved
     beforeEach(function () {
-      saved = { deepseek: Settings.llm.deepseek, portkey: Settings.llm.portkey }
+      saved = { deepseek: Settings.llm.deepseek, portkey: Settings.llm.portkey, cacheStore: Settings.llm.cacheStore }
       Settings.llm.portkey = { apiKey: 'p' }
+      // the provider's own model, not the cache around it
+      Settings.llm.cacheStore = false
     })
     afterEach(function () {
       Object.assign(Settings.llm, saved)

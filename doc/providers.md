@@ -51,7 +51,7 @@ Reasoning models (DeepSeek-R1 family, some Anthropic/OpenAI variants) expose cha
 
 ## DeepSeek directly (no Portkey)
 
-With `DEEPSEEK_API_KEY` set (in `develop/.env`), DeepSeek is called directly at `https://api.deepseek.com` (`DEEPSEEK_BASE_URL` overrides it):
+With `DEEPSEEK_API_KEY` set (in `develop/.env`), DeepSeek is called directly at its beta endpoint, `https://api.deepseek.com/beta` (`DEEPSEEK_BASE_URL` overrides it), the only one that enforces strict tools such as the planner's `submit_plan`:
 
 - `createModel()`: `@deepseek/...` slugs go to `@ai-sdk/deepseek` with the bare id (`@deepseek/deepseek-v4-flash` becomes `deepseek-v4-flash`); other slugs still go through Portkey.
 - `providerFromEnv()` (the benchmark judge, rejudge, qualitative scripts) returns a `DeepSeekProvider` for every model.

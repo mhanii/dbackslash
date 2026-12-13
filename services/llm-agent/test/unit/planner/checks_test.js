@@ -1,4 +1,5 @@
 // @ts-check
+import fs from 'node:fs'
 import { expect } from 'chai'
 import { CHECKS, judge } from '../../../app/js/planner/checks.js'
 import { Draft } from '../../../app/js/planner/draft.js'
@@ -18,7 +19,7 @@ function draftOf(doc, written) {
 }
 const DOC = '\\documentclass{article}\n\\begin{document}\nwide old line\n@\n\\end{document}'
 const build = compiled => ({ compile: async () => /** @type {any} */ ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 2, ...compiled }), pdf: async () => /** @type {any} */ (PDF) })
-const plan = (...checks) => ({ orders: [{ id: 'w1', checks }], checks: [] })
+const plan = (...checks) => /** @type {any} */ ({ orders: [{ id: 'w1', checks, keep: [], delete: [], change: true }], checks: [] })
 
 describe('planner/checks', function () {
   it('checks the source', function () {
@@ -28,6 +29,13 @@ describe('planner/checks', function () {
     expect(passes('env_count', { name: 'figure', equals: 2 }, '\\begin{figure}\\end{figure}\\begin{figure}[h]\\end{figure}%\\begin{figure}')).to.equal(true)
     expect(passes('env_count', { name: 'section', min: 2 }, '\\section{A}\\section*{B}\\subsection{C}')).to.equal(true)
     expect(passes('env_count', { name: 'table', max: 0 }, 'none')).to.equal(true)
+    // a table and a figure as a reader counts them, however they are built
+    const count = (name, text) => CHECKS.env_count.run({ name, min: 0 }, /** @type {any} */ ({ text }))[1]
+    expect(count('table', '\\begin{longtable}{l}\na\n\\end{longtable}')).to.equal('there are 1')
+    expect(count('table', '\\begin{table}\n\\begin{tabular}{l}\na\n\\end{tabular}\n\\end{table}\n\\begin{tabular}{l}\nb\n\\end{tabular}')).to.equal('there are 2')
+    const cell = '\\includegraphics{x}\\refstepcounter{figure}\\label{f}'
+    expect(count('figure', `\\begin{longtable}{ll}\n${cell} & ${cell} \\\\\n\\end{longtable}`)).to.equal('there are 2')
+    expect(count('figure', '\\begin{figure}\n\\begin{subfigure}{a}\\end{subfigure}\\captionof{figure}{c}\n\\end{figure}')).to.equal('there are 1')
     expect(passes('paragraph_count', { equals: 2 }, 'One.\n\nTwo.')).to.equal(true)
     expect(passes('package_loaded', { name: 'graphicx' })).to.equal(true)
     expect(passes('package_loaded', { name: 'minted' })).to.equal(false)
@@ -37,6 +45,16 @@ describe('planner/checks', function () {
     const table = '\\begin{tabular}{cc}h&h\\\\a&b\\\\c&d\\\\\\end{tabular}'
     for (const rows of [2, 3]) expect(passes('table_dims', { rows, cols: 2 }, table)).to.equal(true)
     expect(passes('table_dims', { rows: 4, cols: 2 }, table)).to.equal(false)
+  })
+
+  it('checks the relative widths of the columns', function () {
+    const w = [1, 1.5, 1]
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{p{2cm}p{3cm}p{2cm}}a\\end{tabular}')).to.equal(true)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabularx}{\\linewidth}{X>{\\hsize=1.5\\hsize}XX}a\\end{tabularx}')).to.equal(true)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tblr}{colspec={X[1]X[1.5]X[1]}}a\\end{tblr}')).to.equal(true)
+    // equal columns, and columns as wide as their text
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabularx}{\\linewidth}{XXX}a\\end{tabularx}')).to.equal(false)
+    expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{lcc}a\\end{tabular}')).to.equal(false)
   })
 
   it('checks the PDF', function () {
@@ -49,26 +67,129 @@ describe('planner/checks', function () {
   })
 
   it('always reports compile errors with their line, and then no PDF check', async function () {
-    const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [{ message: 'Undefined control sequence.', file: './main.tex', line: 4 }] }))
-    expect(v.failures).to.deep.equal(['compile error: Undefined control sequence. at main.tex:4: \\oops'])
-    expect(v.badness).to.be.above(100)
+    // the log reports it twice: it is one failure
+    const error = { message: 'Undefined control sequence.', file: './main.tex', line: 4 }
+    const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [error, { ...error }] }))
+    expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
+    expect(v.broken).to.equal(1)
   })
 
   it('reports content that is too wide only where the text is new', async function () {
     const wide = line => ({ message: `Overfull \\hbox (25.0pt too wide) in paragraph at lines ${line}--${line}`, file: './main.tex' })
     expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(3)] }))).failures).to.deep.equal([])
-    expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures.join()).to.include('fit the text width')
+    expect((await judge(draftOf(DOC, 'new'), plan(), build({ typesetting: [wide(4)] }))).failures[0].text).to.include('fit the text width')
+  })
+
+  it('takes no report on the caption of a longtable for a box too wide', async function () {
+    // B3AD614A: with \LTleft and \LTright fixed, TeX reports the caption row as the text width too wide; it wraps and fits
+    const table = '\\begin{longtable}{l}\n\\caption{C}\\\\\na \\\\\n\\end{longtable}'
+    const at = line => [{ message: `Overfull \\hbox (345.0pt too wide) detected at line ${line}`, file: './main.tex' }]
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(5) }))).failures).to.deep.equal([])
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: at(6) }))).failures).to.have.lengthOf(1)
+    // a word in the caption that cannot wrap is too wide for real
+    const inCaption = [{ message: 'Overfull \\hbox (357.6pt too wide) in paragraph at lines 5--5', file: './main.tex' }]
+    expect((await judge(draftOf(DOC, table), plan(), build({ typesetting: inCaption }))).failures).to.have.lengthOf(1)
+  })
+
+  it('allows a table or a drawing less than text', async function () {
+    const typesetting = [{ message: 'Overfull \\hbox (7.8pt too wide) in paragraph at lines 4--6', file: './main.tex' }]
+    expect((await judge(draftOf(DOC, 'a\nb\nc'), plan(), build({ typesetting }))).failures).to.deep.equal([])
+    const box = '\\begin{tabular}{l}\na\n\\end{tabular}'
+    expect((await judge(draftOf(DOC, box), plan(), build({ typesetting }))).failures[0]).to.include({ fact: 'fits', id: 'w1', box })
+  })
+
+  it('reports the labels of a written drawing that sit on a line', async function () {
+    const drawing = '\\begin{tikzpicture}\\draw (0,0) -- (2,0); \\node at (1,0) {Sensor}; \\node at (3,0) {Clear};\\end{tikzpicture}'
+    const pdf = { ...PDF, pages: [{ number: 1, height: 100, spans: [{ text: 'Sensor', top: 50, drawnUnder: true }, { text: 'Clear', top: 50 }, { text: 'wide old line', top: 20, drawnUnder: true }] }] }
+    const failures = (await judge(draftOf(DOC, drawing), plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf) })).failures
+    expect(failures).to.have.lengthOf(1)
+    expect(failures[0]).to.include({ fact: 'fits', id: 'w1' })
+    expect(failures[0].text).to.include('"Sensor" (page 1)').and.not.include('Clear')
+  })
+
+  it('gives a label on a line to its own drawing, when two have it', async function () {
+    const two = DOC.replace('wide old line', '\\begin{tikzpicture}\\node {Sensor};\\end{tikzpicture}')
+    const drawing = '\\begin{tikzpicture}\\draw (0,0) -- (2,0); \\node at (1,0) {Sensor};\\end{tikzpicture}'
+    const spans = drawn => [{ text: 'Sensor', top: 10 }, { text: 'Sensor', top: 60, drawnUnder: drawn }]
+    const pdf = drawn => ({ ...PDF, pages: [{ number: 1, height: 100, spans: spans(drawn) }] })
+    const run = async drawn => (await judge(draftOf(two, drawing), plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf(drawn)) })).failures
+    // without SyncTeX it cannot tell which one it is, and says nothing
+    expect(await run(true)).to.deep.equal([])
+    expect(await run(false)).to.deep.equal([])
+  })
+
+  it('gives a label on a line to the drawing on its page', async function () {
+    // real pdflatex SyncTeX: "Sensor" in a drawing on page 1, and in the one written on page 2
+    const { tex, synctex } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/two-drawings.json', import.meta.url), 'utf8'))
+    const written = tex.split('\n')[5]
+    const draft = draftOf(tex.replace(written, '@'), written)
+    const pdf = page => ({ ...PDF, synctex, pages: [1, 2].map(number => ({ number, height: 100, spans: [{ text: 'Sensor', top: 50, drawnUnder: number === page }] })) })
+    const run = async page => (await judge(draft, plan(), { ...build({}), pdf: async () => /** @type {any} */ (pdf(page)) })).failures
+    expect((await run(2))[0]?.text).to.include('"Sensor" (page 2)')
+    // on page 1 it is a drawing nobody wrote
+    expect(await run(1)).to.deep.equal([])
   })
 
   it('reports undefined references only of the text that was written', async function () {
     const warnings = ["Reference `fig:a' on page 1 undefined on input line 4.", "Reference `fig:old' on page 1 undefined on input line 3.", 'There were undefined references.'].map(message => ({ message }))
     const v = await judge(draftOf(DOC, '\\ref{fig:a}'), plan(), build({ warnings }))
     expect(v.failures).to.have.lengthOf(1)
-    expect(v.failures[0]).to.include('fig:a')
+    expect(v.failures[0].text).to.include('fig:a')
+  })
+
+  it('finds an undefined reference by its line, and quotes it, not by a key found anywhere', async function () {
+    // EA386585: "use \cref or \eqref" in prose is a reference to `o', which every region's text contains
+    const draft = draftOf(DOC, 'They use \\cref or \\eqref.')
+    const warnings = [{ message: "Reference `o' on page 1 undefined on input line 4.", file: './main.tex' }]
+    const v = await judge(draft, plan(), build({ warnings }))
+    expect(v.failures).to.have.lengthOf(1)
+    expect(v.failures[0]).to.include({ id: 'w1' })
+    expect(v.failures[0].text).to.include('at main.tex:4: They use \\cref or \\eqref.')
+    // on a line no region wrote, a key that is no argument belongs to nobody
+    expect((await judge(draft, plan(), build({ warnings: [{ ...warnings[0], message: "Reference `o' on page 1 undefined on input line 3." }] }))).failures).to.deep.equal([])
   })
 
   it('a check that cannot be evaluated is not a failure', async function () {
     const v = await judge(draftOf(DOC, 'x'), plan({ kind: 'source_regex', params: { pattern: '(' } }, { kind: 'invented', params: {} }), build({}))
     expect(v.failures).to.deep.equal([])
+  })
+
+  // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
+  // and a third was written over with another one
+  describe('the old text', function () {
+    const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
+    const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })
+    /** @param {Record<string, string>} texts  what is in a, b and c now */
+    const facts = async (texts, ...orders) => {
+      const content = `${A}\n\n${B}\n\n${C}\n`
+      const draft = new Draft(/** @type {any} */ (makeCtx()), [{ path: 'main.tex', docId: 'd', content }])
+      const cut = (id, text) => ({ id, from: content.indexOf(text), to: content.indexOf(text) + text.length })
+      draft.cut(draft.files[0], [cut('a', A), cut('b', B), cut('c', C)])
+      for (const s of draft.segments) if (s.id && s.id in texts) Object.assign(s, { text: texts[s.id], written: true })
+      const { failures } = await judge(draft, /** @type {any} */ ({ orders, checks: [] }), build({}))
+      return failures.map(f => `${f.fact} ${f.id}`)
+    }
+
+    it('must be kept where it was: not swapped, nor written over', async function () {
+      const orders = [order('a', { keep: [A] }), order('b', { keep: [B] }), order('c', { keep: [C] })]
+      expect(await facts({ a: `${A}\n\nNew.`, b: `New.\n\n${B.replaceAll(' ', '\n')}`, c: `${C} New.` }, ...orders)).to.deep.equal([])
+      expect(await facts({ a: `${B}\n\nNew.`, b: `${A}\n\nNew.`, c: `${C} New.` }, ...orders)).to.deep.equal(['kept a', 'kept b'])
+      expect(await facts({ c: `${A}\n\nNew.` }, orders[2])).to.deep.equal(['kept c', 'kept c'])
+      // also when the plan names no text to keep
+      expect(await facts({ c: `${A}\n\nNew.` }, order('c'))).to.deep.equal(['kept c'])
+    })
+
+    it('must have changed, more than its spaces', async function () {
+      expect(await facts({ a: A.replace(' ', '\n') }, order('a'))).to.deep.equal(['changed a'])
+      expect(await facts({}, order('a'), order('b', { change: false }))).to.deep.equal(['changed a'])
+      expect(await facts({ a: `${A}!` }, order('a'))).to.deep.equal([])
+    })
+
+    it('must be gone, and not only moved', async function () {
+      const orders = [order('a', { delete: [A] }), order('b')]
+      expect(await facts({ a: '', b: 'New.' }, ...orders)).to.deep.equal([])
+      expect(await facts({ a: `New. ${A}`, b: 'New.' }, ...orders)).to.deep.equal(['deleted a'])
+      expect(await facts({ a: '', b: `${B} ${A}` }, ...orders)).to.deep.equal(['deleted a'])
+    })
   })
 })

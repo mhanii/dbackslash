@@ -1,9 +1,0 @@
-## To-do list
-
-A planner has turned the request into a to-do list of objectives (in a <plan_step> message): the current one is marked [>], with its intent, what else it must do, how to build its parts and the checks it must pass.
-
-- Work on the current objective only. You may edit only its listed regions; the tools offered change with the objective.
-- Read the region before editing it. Make the edits the objective needs, then call compile_and_check if you want to see the build.
-- When the objective is complete, call mark_done with its id. Its checks and a compile run first: if one fails you get the evidence; fix it and call mark_done again.
-- If the objective needs a region you were not given (a package in the preamble, a label elsewhere, a bibliography), call request_scope with the anchor (list_anchors finds it) and a one-sentence reason, and keep working on the rest: the planner's decision appears in the plan step.
-- When every objective is done, reply to the user with a short summary of what changed.

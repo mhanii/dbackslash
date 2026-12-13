@@ -100,6 +100,9 @@ function toolResultPart(item) {
   }
 }
 
+/** The items one step of the loop adds for the model's own message. */
+const STEP_KINDS = new Set(['reasoning', 'assistant_message', 'tool_call'])
+
 /**
  * Render active ContextItems into the message array consumed by Vercel AI
  * SDK's generateText.
@@ -121,26 +124,21 @@ export async function renderContextItems(items, ctx) {
   const out = []
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
-    if (item.kind === 'reasoning' || item.kind === 'tool_call') {
-      // Merge consecutive reasoning + tool_call items at the same stepIndex
-      // into one assistant message: { content: [reasoning..., tool-call...] }.
-      // Reasoning parts must precede tool-call parts within the message.
-      const stepIdx = item.meta?.stepIndex
+    if (STEP_KINDS.has(item.kind) && item.meta?.stepIndex != null) {
+      // Merge the reasoning, text and tool_call items of one step into one
+      // assistant message, in that order: { content: [reasoning..., text, tool-call...] }.
+      const stepIdx = item.meta.stepIndex
       const parts = []
-      while (
-        i < items.length &&
-        (items[i].kind === 'reasoning' || items[i].kind === 'tool_call') &&
-        items[i].meta?.stepIndex === stepIdx
-      ) {
-        if (items[i].kind === 'reasoning') {
-          parts.push({ type: 'reasoning', text: String(items[i].content ?? '') })
-        } else {
-          parts.push(toolCallPart(items[i]))
-        }
+      while (i < items.length && STEP_KINDS.has(items[i].kind) && items[i].meta?.stepIndex === stepIdx) {
+        const it = items[i]
+        if (it.kind === 'tool_call') parts.push(toolCallPart(it))
+        else parts.push({ type: it.kind === 'reasoning' ? 'reasoning' : 'text', text: String(it.content ?? '') })
         i++
       }
       i--
-      if (parts.length > 0) out.push({ role: 'assistant', content: parts })
+      // a step of text alone is the plain answer it always was
+      const onlyText = parts.length === 1 && parts[0].type === 'text'
+      out.push({ role: 'assistant', content: onlyText ? parts[0].text : parts })
     } else if (item.kind === 'tool_output') {
       const parts = [toolResultPart(item)]
       while (

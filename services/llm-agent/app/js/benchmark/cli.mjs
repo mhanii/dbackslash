@@ -20,8 +20,10 @@ import minimist from 'minimist'
 import Settings from '@overleaf/settings'
 
 import { providerFromEnv } from '../providers/index.js'
+import { cacheStats, isCacheOn } from '../providers/cache.js'
 import { datasetFromName, listDatasets } from './datasets/index.js'
 import { pipelineFromName, listPipelines } from './pipelines/index.js'
+import { benchmarkOwner } from './pipelines/AgentPipeline.js'
 import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
 import { JudgeEvaluator } from './evaluator/JudgeEvaluator.js'
 import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
@@ -62,7 +64,7 @@ async function cmdRun() {
     agentName: argv.agent,
     features: argv.features != null ? Number(argv.features) : undefined,
     userId:
-      argv.pipeline === 'agent' ? await resolveBenchmarkUserId() : undefined,
+      argv.pipeline === 'agent' ? await benchmarkOwner(argv['user-id'] || undefined) : undefined,
   })
   const evaluator = new CompileEvaluator({
     clsiUrl: Settings.apis?.clsi?.url,
@@ -119,6 +121,7 @@ async function cmdRun() {
   process.stderr.write(`\nDone in ${elapsed}s\n`)
   process.stderr.write(`  rows:    ${outputPath}\n`)
   process.stderr.write(`  summary: ${summaryPath}\n`)
+  if (isCacheOn()) process.stderr.write(`  llm cache: ${cacheStats.hits} answers from the cache, ${cacheStats.misses} paid\n`)
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 
@@ -138,29 +141,6 @@ function cmdList() {
   process.stdout.write('Pipelines: ' + listPipelines().join(', ') + '\n')
 }
 
-/**
- * Owner of the throwaway benchmark projects (agent pipeline only).
- * Precedence: --user-id flag, BENCHMARK_USER_ID env, else the first user in
- * the users collection (fine in dev where there is usually exactly one).
- */
-async function resolveBenchmarkUserId() {
-  const explicit = argv['user-id'] || process.env.BENCHMARK_USER_ID
-  if (explicit) return explicit
-  const { mongoClient } = await import('../mongodb.js')
-  const user = await mongoClient
-    .db()
-    .collection('users')
-    .findOne({}, { projection: { _id: 1, email: 1 }, sort: { _id: 1 } })
-  if (!user) {
-    throw new Error(
-      'no users found — pass --user-id or set BENCHMARK_USER_ID (create an admin at /launchpad first)'
-    )
-  }
-  process.stderr.write(
-    `benchmark projects owner: ${user.email} (${user._id})\n`
-  )
-  return user._id.toString()
-}
 
 function defaultOutputPath() {
   const now = new Date()

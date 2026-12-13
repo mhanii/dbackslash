@@ -35,6 +35,8 @@ export const REQUIREMENTS = [
   },
   { pkg: 'url', commands: ['url'], providers: ['hyperref'] },
   { pkg: 'biblatex', commands: ['addbibresource', 'printbibliography', 'parencite', 'textcite'] },
+  // not next to biblatex, which clashes with it (and has \citet only with its natbib option)
+  { pkg: 'natbib', commands: ['citet', 'citep', 'citealt', 'citealp', 'citeauthor', 'citeyear'], providers: ['biblatex'] },
   { pkg: 'multirow', commands: ['multirow'] },
   { pkg: 'makecell', commands: ['makecell', 'thead'] },
   { pkg: 'siunitx', commands: ['SI', 'si', 'num', 'qty', 'unit', 'sisetup'] },

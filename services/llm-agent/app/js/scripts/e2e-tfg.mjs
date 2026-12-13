@@ -27,7 +27,9 @@ import Settings from '@overleaf/settings'
 import { ObjectId, mongoClient } from '../mongodb.js'
 import { createRun, getStepsForRunInProject } from '../AgentStore.js'
 import { run as runAgent } from '../AgentManager.js'
+import { benchmarkOwner } from '../benchmark/pipelines/AgentPipeline.js'
 import { pdfFacts } from '../tools/pdf_facts.js'
+import { callWeb } from '../tools/utils.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 
 const argv = minimist(process.argv.slice(2), {
@@ -195,19 +197,6 @@ const SCRIPTS = { detailed: DETAILED, ambiguous: AMBIGUOUS }
 
 // ── web / document-updater helpers ──
 
-const auth = () => 'Basic ' + Buffer.from(`${Settings.httpAuthUser}:${Settings.httpAuthPass}`).toString('base64')
-
-async function web(method, p, body) {
-  const res = await fetch(`${Settings.apis.web.url}${p}`, {
-    method,
-    headers: { Authorization: auth(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (!res.ok) throw new Error(`${method} ${p} failed with HTTP ${res.status}`)
-  return await res.json().catch(() => null)
-}
-
 async function getDoc(projectId, docId) {
   const res = await fetch(`${Settings.apis.documentUpdater.url}/project/${projectId}/doc/${docId}`, { signal: AbortSignal.timeout(10_000) })
   if (!res.ok) throw new Error(`getDoc ${docId}: HTTP ${res.status}`)
@@ -222,7 +211,7 @@ async function acceptAll(projectId, userId, context) {
     const doc = await getDoc(projectId, f.docId)
     const changeIds = (doc.ranges?.changes ?? []).map(c => c.id).filter(Boolean)
     if (!changeIds.length) continue
-    await web('POST', `/internal/project/${projectId}/agent/accept-changes`, { docId: f.docId, changeIds, userId })
+    await callWeb('POST', `/internal/project/${projectId}/agent/accept-changes`, { docId: f.docId, changeIds, userId })
     n += changeIds.length
   }
   return n
@@ -255,7 +244,7 @@ const count = (s, re) => (s.match(re) ?? []).length
 
 async function sequence({ agentName, scriptName, userId, outDir, turns }) {
   const tag = `${scriptName}/${agentName}`
-  const { projectId } = await web('POST', '/internal/agent/create-project', {
+  const { projectId } = await callWeb('POST', '/internal/agent/create-project', {
     userId,
     projectName: `tfg-${scriptName}-${agentName}-${Date.now().toString(36)}`,
     docLines: SEED.split('\n'),
@@ -267,7 +256,7 @@ async function sequence({ agentName, scriptName, userId, outDir, turns }) {
   const script = SCRIPTS[scriptName].slice(0, turns)
 
   for (const [i, turn] of script.entries()) {
-    const context = await web('GET', `/internal/project/${projectId}/agent/context`)
+    const context = await callWeb('GET', `/internal/project/${projectId}/agent/context`)
     const mainDoc = context.files.find(f => f.path === 'main.tex')
     /** @type {import('../types.js').AgentInput} */
     const input = {
@@ -289,7 +278,7 @@ async function sequence({ agentName, scriptName, userId, outDir, turns }) {
     const reply = String(runDoc?.output?.text ?? runDoc?.output?.content ?? '')
 
     // the student reads the reply, accepts everything, continues
-    const after = await web('GET', `/internal/project/${projectId}/agent/context`)
+    const after = await callWeb('GET', `/internal/project/${projectId}/agent/context`)
     const accepted = await acceptAll(projectId, userId, after)
     const files = await readFiles(projectId, after)
     const all = Object.values(files).join('\n')
@@ -351,7 +340,7 @@ async function sequence({ agentName, scriptName, userId, outDir, turns }) {
   }
 
   const dir = path.join(outDir, `${scriptName}-${agentName}`)
-  const final = await readFiles(projectId, await web('GET', `/internal/project/${projectId}/agent/context`))
+  const final = await readFiles(projectId, await callWeb('GET', `/internal/project/${projectId}/agent/context`))
   for (const [p, c] of Object.entries(final)) {
     fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true })
     fs.writeFileSync(path.join(dir, p), c)
@@ -359,15 +348,9 @@ async function sequence({ agentName, scriptName, userId, outDir, turns }) {
   return rows
 }
 
-async function ownerId() {
-  if (process.env.BENCHMARK_USER_ID) return process.env.BENCHMARK_USER_ID
-  const user = await mongoClient.db().collection('users').findOne({}, { projection: { _id: 1 }, sort: { _id: 1 } })
-  if (!user) throw new Error('no users; create an admin at /launchpad first')
-  return user._id.toString()
-}
 
 async function main() {
-  const userId = await ownerId()
+  const userId = await benchmarkOwner()
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../benchmark/runs', `tfg-${ts}`)
   fs.mkdirSync(outDir, { recursive: true })

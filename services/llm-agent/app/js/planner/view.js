@@ -1,6 +1,8 @@
 // @ts-check
 
 import { listAnchors } from '../latex/structure.js'
+import { tableSizes } from '../latex/tables.js'
+import { describeFile } from './context.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -11,7 +13,12 @@ import { contentOf } from './draft.js'
 
 const IN_MAP = new Set(['file', 'preamble', 'body', 'section'])
 
-const showAnchor = (/** @type {import('../latex/structure.js').Anchor} */ a) => `  ${a.id.padEnd(16)} lines ${a.fromLine}-${a.toLine}  ${a.title}`
+/** @param {import('../latex/structure.js').Anchor} a @param {string} [text] the region's text, to say how big its tables are */
+const showAnchor = (a, text = '') => {
+  const tables = a.kind === 'env' ? tableSizes(text) : []
+  const size = tables.length ? `  (${tables.map(t => `${t.rows} rows, the header included, × ${t.cols} columns`).join('; ')})` : ''
+  return `  ${a.id.padEnd(16)} lines ${a.fromLine}-${a.toLine}  ${a.title}${size}`
+}
 
 export class View {
   /** @param {import('./draft.js').Draft} draft */
@@ -21,13 +28,13 @@ export class View {
     this.shown = new Map()
   }
 
-  /** Every file, with its parts and sections. */
+  /** Every file, with its size, parts and sections. */
   map() {
     const files = (this.draft.ctx.context?.files ?? []).map(f => {
       const file = this.draft.file(f.path)
-      if (!file) return 'binary' in f ? `${f.path} (binary)` : f.path
+      if (!file) return describeFile(this.draft, f)
       const anchors = listAnchors(contentOf(file)).filter(a => IN_MAP.has(a.kind) || a.id.startsWith('env:thebibliography'))
-      return [f.path, ...anchors.map(showAnchor)].join('\n')
+      return [describeFile(this.draft, f), ...anchors.map(a => showAnchor(a))].join('\n')
     })
     return files.join('\n') || '(no files)'
   }
@@ -53,7 +60,7 @@ export class View {
       return `${fromLine + i}: ${line}`
     })
     const anchors = listAnchors(content).filter(a => !IN_MAP.has(a.kind) && a.fromLine <= toLine && a.toLine >= fromLine)
-    return [text.join('\n'), anchors.length && `Regions in these lines:\n${anchors.map(showAnchor).join('\n')}`].filter(Boolean).join('\n\n')
+    return [text.join('\n'), anchors.length && `Regions in these lines:\n${anchors.map(a => showAnchor(a, content.slice(a.from, a.to))).join('\n')}`].filter(Boolean).join('\n\n')
   }
 
   /**

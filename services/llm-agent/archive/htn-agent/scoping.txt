@@ -1,8 +1,0 @@
-## Plan-scoped editing
-
-A planner has already decided which regions of the project this request may change. The current plan step (in a <plan_step> message) lists them by anchor id with their line ranges, and the tools available in this step.
-
-- Change only the listed regions. Edits that touch any other text are rejected by the editor.
-- Make one edit per region; never rewrite the text between two regions to reach both.
-- Read the region (read_file with its line range) before editing it. Line ranges are kept up to date as you edit.
-- If the request genuinely needs a region you were not given (a package in the preamble, a label or reference elsewhere, a new file), call request_scope with the anchor (use list_anchors to find it) and a one-sentence reason, then continue once it is approved.

@@ -50,10 +50,15 @@ module.exports = {
 
   llm: {
     defaultModel: process.env.LLM_MODEL || '@deepseek/deepseek-v4-flash',
+    // every LLM answer is stored in the llm_cache collection (providers/cache.js);
+    // tests and benchmarks (LLM_CACHE=1) also take a prompt sent before from it
+    cache: process.env.LLM_CACHE === '1',
+    cacheStore: process.env.LLM_CACHE_STORE !== '0',
     // with a key, @deepseek/... models go straight to the DeepSeek API, not Portkey
     deepseek: {
       apiKey: process.env.DEEPSEEK_API_KEY || '',
-      baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+      // the beta endpoint: the planner's submit_plan is a strict tool, which only it enforces
+      baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/beta',
     },
     portkey: {
       apiKey: process.env.PORTKEY_API_KEY || '',

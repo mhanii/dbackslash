@@ -38,7 +38,7 @@ describe('agents/registry', function () {
 
     it('every allowedTool exists in TOOL_REGISTRY', function () {
       for (const [name, agent] of Object.entries(AGENT_REGISTRY)) {
-        for (const toolName of [...agent.allowedTools, ...(agent.plannerTools ?? [])]) {
+        for (const toolName of [...agent.allowedTools, ...(agent.plannerTools ?? []), ...(agent.writerTools ?? [])]) {
           expect(TOOL_REGISTRY, `${name} references unknown tool ${toolName}`)
             .to.have.property(toolName)
         }
@@ -61,6 +61,16 @@ describe('agents/registry', function () {
         expect(AGENT_REGISTRY[name].plannerTools).to.include('read_file').and.not.include('edit_file')
       }
       expect(AGENT_REGISTRY['bench-htn'].plannerTools).to.not.include('ask_question')
+    })
+
+    it('htn writers, not the planner, learn how to write LaTeX; the benchmark has neither', function () {
+      const learn = ['list_skills', 'read_skill', 'search_docs']
+      expect(AGENT_REGISTRY.htn.writerTools).to.include.members(learn)
+      // the one placeholder image is the benchmark's: the app's writers are never told of one
+      expect([AGENT_REGISTRY.htn.image, AGENT_REGISTRY['bench-htn'].image]).to.deep.equal([undefined, 'example-image'])
+      for (const t of learn) {
+        for (const tools of [AGENT_REGISTRY.htn.plannerTools, AGENT_REGISTRY['bench-htn'].plannerTools, AGENT_REGISTRY['bench-htn'].writerTools]) expect(tools).to.not.include(t)
+      }
     })
 
     it('readonly agent retains read/inspection, skills, search, and interaction tools', function () {

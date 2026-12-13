@@ -44,8 +44,19 @@ describe('runAgentLoop', function () {
       { role: 'assistant', content: [{ type: 'reasoning', text: 'think' }, { type: 'tool-call', toolCallId: 'a', toolName: 'grep', input: { pattern: 'x' } }] },
       { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'a', toolName: 'grep', output: { type: 'text', value: 'out a' } }] },
     ])
-    expect(steps.map(s => s.usage)).to.deep.equal([{ inputTokens: 10, outputTokens: 2 }, { inputTokens: 20, outputTokens: 3 }])
+    expect(steps.map(s => s.usage)).to.deep.equal([{ inputTokens: 10, outputTokens: 2, cachedInputTokens: 0 }, { inputTokens: 20, outputTokens: 3, cachedInputTokens: 0 }])
     expect(steps[0].output.toolCalls).to.have.lengthOf(1)
+  })
+
+  it('sends back what the model wrote next to its calls before them, in one message', async function () {
+    const { requests } = await loop([
+      { reasoning: [{ text: 'think' }], text: 'Let me look.', toolCalls: [call('a')], toolResults: [result('a')] },
+      { text: 'done' },
+    ])
+    expect(requests[1].messages.slice(1).map(m => [m.role, typeof m.content === 'string' ? m.content : m.content.map(p => p.type)])).to.deep.equal([
+      ['assistant', ['reasoning', 'text', 'tool-call']],
+      ['tool', ['tool-result']],
+    ])
   })
 
   it('gives a tool call without a result a placeholder, or the next request is rejected', async function () {

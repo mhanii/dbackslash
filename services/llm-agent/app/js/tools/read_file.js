@@ -27,7 +27,7 @@ export async function readFile({ path, fromLine, toLine }, ctx) {
     res = await fetch(base, { signal: AbortSignal.timeout(30_000) })
   }
   if (res.status === 404) {
-    return `"${path}" not found in project storage. Call list_files to confirm the path.`
+    return `"${path}" not found in project storage: check the path.`
   }
   if (!res.ok) {
     return `Failed to read "${path}": HTTP ${res.status}`

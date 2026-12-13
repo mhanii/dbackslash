@@ -1231,13 +1231,15 @@ async function agentPdfPage(req, res) {
 // names) for the agent's symbolic requirement checks. Proxies CLSI pdf-text.
 async function agentPdfText(req, res) {
   const { project_id: projectId } = req.params
-  const { userId } = req.query
+  const { userId, ink } = req.query
   if (!userId) {
     return res.status(400).json({ error: 'userId query param required' })
   }
+  // the pages on which CLSI looks for drawings under the text
+  const query = /^[\d,]+$/.test(ink ?? '') ? `?ink=${ink}` : ''
   let clsiRes
   try {
-    clsiRes = await fetch(clsiUrl(projectId, userId, 'pdf-text'), {
+    clsiRes = await fetch(`${clsiUrl(projectId, userId, 'pdf-text')}${query}`, {
       signal: AbortSignal.timeout(30_000),
     })
   } catch {
