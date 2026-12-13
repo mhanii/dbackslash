@@ -134,7 +134,7 @@ export async function grep(
   const perFile = await Promise.all(
     files.map(async f => {
       try {
-        return { path: f.path, lines: (await fetchDocLines(ctx.projectId, f.docId)) ?? [] }
+        return { path: f.path, lines: ctx.draftText?.(f.path)?.split('\n') ?? (await fetchDocLines(ctx.projectId, f.docId)) ?? [] }
       } catch (err) {
         logger.warn({ err, docId: f.docId, projectId: ctx.projectId }, 'grep: failed to fetch doc')
         return { path: f.path, lines: [] }

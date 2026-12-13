@@ -1,7 +1,9 @@
 // @ts-check
 import { expect } from 'chai'
 import { describeRequest, runPlanner } from '../../../app/js/planner/index.js'
+import { Draft } from '../../../app/js/planner/draft.js'
 import { planSystem, planWire } from '../../../app/js/planner/plan.js'
+import { Turns } from '../../../app/js/planner/turns.js'
 import { Writer } from '../../../app/js/planner/writer.js'
 import { fakeResponse, makeCtx, restoreFetch, stubFetch } from '../tools/helpers.js'
 
@@ -459,7 +461,7 @@ describe('planner', function () {
   })
 
   it('tells a writer that the PDF facts are of the compile its text was checked on', function () {
-    const writer = new Writer(/** @type {any} */ ({ orders: [], after: [], plan: {}, draft: { ctx: makeCtx(), segments: [] }, team: [], writers: { tools: [] }, llm: {} }))
+    const writer = new Writer(/** @type {any} */ ({ orders: [], after: [], plan: {}, draft: { ctx: makeCtx(), files: [], segments: [] }, team: [], writers: { tools: [] }, llm: {} }))
     expect(writer.tools({ pdf: {} }).pdf_facts.description).to.match(/^Return, for the compile your text was checked on, exact facts/)
   })
 
@@ -569,6 +571,29 @@ describe('planner', function () {
     restoreFetch()
     const none = await run({ 'main.tex': wide }, [{ tasks: [['fit', 'main.tex', 'sec:2']] }, 'ok'], { compile })
     expect(none.prompts[1]).to.include('reports nothing there')
+  })
+
+  it('lets a writer search the text it is shown, and says what is still being written', async function () {
+    // the fix was undone: the project still has its text, the draft does not
+    const search = { calls: [['grep', { pattern: 'alpha|beta' }], ['get_outline', { path: 'main.tex' }]] }
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', 'alpha'), region('w1', '\\section{beta}'), search, region('w1', 'gamma')], {
+      compile: d => ({ success: false, errors: [...Array(d['main.tex'].includes('beta') ? 2 : d['main.tex'].includes('alpha') ? 1 : 0)].map((_, i) => ({ message: `Error ${i}.`, file: 'main.tex', line: 7 })), ...(d['main.tex'].includes('gamma') ? { success: true } : {}) }),
+    })
+    const found = prompts[4].slice(prompts[3].length)
+    expect(found).to.match(/main\.tex:\d+:alpha/).and.not.include('beta')
+
+    // two writers at once: one searches while the other has not submitted
+    const draft = new Draft(/** @type {any} */ ({ context: { files: [] } }), [{ path: 'main.tex', docId: 'd', content: 'old\nOld.' }])
+    draft.addFile('b.tex', 'w2')
+    const turns = new Turns()
+    const team = []
+    for (const [id, path] of [['w1', 'main.tex'], ['w2', 'b.tex']]) team.push(new Writer(/** @type {any} */ ({ orders: [{ id, path }], after: [], plan: {}, draft, turns, team, writers: { tools: ['grep'] }, llm: {} })))
+    const grep = async pattern => await team[0].tools().grep.execute({ pattern, pathGlob: '*.tex' }, {})
+    team.forEach(w => turns.begin(w))
+    expect(await grep('appendix')).to.equal('No matches found\n(Still being written, so this is the old text: w2, b.tex lines 1-1)')
+    draft.segments.find(s => s.id === 'w2').text = '\\appendix'
+    turns.end(team[1])
+    expect(await grep('appendix')).to.equal('b.tex:1:\\appendix')
   })
 
   it('goes back to the table as it was when its first change breaks the project', async function () {
