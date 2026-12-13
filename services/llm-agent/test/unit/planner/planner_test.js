@@ -363,7 +363,8 @@ describe('planner', function () {
     const { docs } = await run({ 'main.tex': empty }, [{ orders: [order('w1', 'body')], tasks: [['use-package', 'geometry', 'margin=3cm']] }, region('w1', '\\begin{document}\nHi.\n\\end{document}')])
     expect(docs['main.tex']).to.include('[margin=3cm]{geometry}').and.not.include('1in')
     restoreFetch()
-    for (const own of [DOC, empty.replace('\n', '\n\\usepackage{lmodern}\n')]) expect(await write(own, ''), own).to.not.include('geometry')
+    const template = line => empty.replace('\n', `\n${line}\n`)
+    for (const own of [DOC, template('\\usepackage{lmodern}'), template('\\RequirePackage{lmodern}'), template('\\pagestyle{empty}')]) expect(await write(own, ''), own).to.not.include('geometry')
   })
 
   it('fills an empty body once, whatever document lines and packages come with it', async function () {

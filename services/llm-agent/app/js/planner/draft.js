@@ -1,7 +1,6 @@
 // @ts-check
 
 import { graphicsFolders } from '../latex/ops.js'
-import { maskComments } from '../latex/structure.js'
 import { createFile } from '../tools/create_file.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { fetchDocContent, fetchDocs } from '../tools/utils.js'
@@ -24,9 +23,6 @@ const SOURCE = /\.(tex|bib|sty|cls|bst)$/i
 
 /** @param {DraftFile} f */
 export const contentOf = f => f.segments.map(s => s.text).join('')
-
-/** A document with nothing between \begin{document} and \end{document}. @param {string} text */
-export const hasNoText = text => /\\begin\{document\}\s*\\end\{document\}/.test(maskComments(text))
 
 /** @param {Draft} draft */
 export const textsOf = draft => draft.files.map(f => ({ file: f, path: f.path, text: contentOf(f) }))
