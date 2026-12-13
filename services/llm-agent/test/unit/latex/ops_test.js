@@ -106,6 +106,8 @@ describe('latex/ops', function () {
     const [line] = missingSetup(table, root)
     expect(addSetup(root, line)).to.include('\\let\\caption\\floatcaption').and.include('}}\n\\begin{document}')
     expect(missingSetup(table, addSetup(root, line))).to.deep.equal([])
+    // the preamble alone, as a region of its own
+    expect(addSetup('\\documentclass{article}\n\n', line)).to.equal(`\\documentclass{article}\n${line}\n`)
     expect(missingSetup('\\captionof{figure}{x}\n\\begin{longtable}{l}\na\n\\end{longtable}', root)).to.deep.equal([])
   })
 

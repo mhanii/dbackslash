@@ -1,5 +1,7 @@
 // @ts-check
 
+const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
+
 /**
  * Repairs of compile errors, without an LLM. Each keeps what the document says.
  * TeX names where it stopped, not what is wrong, so an error allows several:
@@ -34,10 +36,10 @@ const REPAIRS = [
   {
     // "the table is \linewidth wide": a length named in a sentence is read as one
     on: /Missing number|Illegal unit|after \\the|in (vertical|horizontal) mode/,
-    fix: text => {
-      const typed = text.replace(/\\texttt\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, t) => `\\texttt{${t.replace(/\\([a-zA-Z]+)/g, '\\textbackslash{}$1')}}`)
-      return typed.replace(/(?<=[a-z,;:(]\s)\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b(?!\s*[}=+*/-])/g, '\\texttt{\\textbackslash{}$1}')
-    },
+    fix: text =>
+      text
+        .replace(/\\texttt\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, t) => `\\texttt{${t.replace(LENGTH, '\\textbackslash{}$1')}}`)
+        .replace(new RegExp(`(?<=[a-z,;:(]\\s)${LENGTH.source}(?!\\s*[}=+*/-])`, 'g'), '\\texttt{\\textbackslash{}$1}'),
   },
   {
     // \ref is no number yet when the mark needs one

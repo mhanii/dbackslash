@@ -18,6 +18,7 @@ describe('latex/repairs', function () {
 
   it('repairs what TeX reports under another name', function () {
     expect(fixed('Missing number, treated as zero.', 'a \\texttt{\\linewidth} and \\parbox{.5\\linewidth}{x}')).to.equal('a \\texttt{\\textbackslash{}linewidth} and \\parbox{.5\\linewidth}{x}')
+    expect(fixed('Missing number, treated as zero.', 'the table is \\textwidth wide, \\texttt{\\textbf{word}}')).to.equal('the table is \\texttt{\\textbackslash{}textwidth} wide, \\texttt{\\textbf{word}}')
     expect(fixed('Argument of \\@caption has an extra }.', '\\caption{a\\footnotemark[1]}\\footnotemark[2]')).to.equal('\\caption{a\\protect\\footnotemark[1]}\\footnotemark[2]')
     expect(fixed('LaTeX Error: Missing \\begin{document}.', '\\titleformat{\\section}{}{}{0em}{}[\\titlerule[1pt]]')).to.equal('\\titleformat{\\section}{}{}{0em}{}[{\\titlerule[1pt]}]')
     expect(fixed("Package xcolor Error: Undefined color model `blue!7'.", '\\definecolor{x}{blue!7}\\definecolor{y}{rgb}{0,0,1}')).to.equal('\\colorlet{x}{blue!7}\\definecolor{y}{rgb}{0,0,1}')

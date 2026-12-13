@@ -111,8 +111,8 @@ export function missingSetup(text, root) {
   return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []
 }
 
-/** @param {string} root @param {string} line */
-export const addSetup = (root, line) => root.replace('\\begin{document}', () => `${line}\n\\begin{document}`)
+/** At the end of the preamble; `root` may be the preamble alone. @param {string} root @param {string} line */
+export const addSetup = (root, line) => (root.includes('\\begin{document}') ? root.replace('\\begin{document}', () => `${line}\n\\begin{document}`) : `${root.trimEnd()}\n${line}\n`)
 
 /**
  * Packages `text` needs that `root` does not load (packageData.js).
