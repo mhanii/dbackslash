@@ -2,7 +2,7 @@
 
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
+import { fitFloat, fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { columnWidths, tableSizes } from '../latex/tables.js'
 import { matching } from '../regexLimit.js'
@@ -45,6 +45,9 @@ const MAX_BOX_OVERFLOW_PT = 3
 
 /** A table or drawing wider than this is too small to read when it is scaled to the text width. */
 const MAX_SCALED_PT = 100
+
+/** The same for the height of a page, of 550pt or more: scaled to three quarters, the text of a figure can be read. */
+const MAX_SCALED_HIGH_PT = 180
 
 const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -434,12 +437,16 @@ function compileError(e, draft) {
 
 /**
  * The source of what code can scale to make it fit: the only image of the
- * region, or the table or drawing that the log measured.
+ * region, the table or drawing that the log measured, or a figure or table that
+ * is too high.
  * @param {ReturnType<typeof tooBig>[number]} big
  * @param {string} region  its text
  */
 export function scalable(big, region) {
-  if (big.high) return null
+  if (big.high) {
+    const float = big.lines.slice(big.from - 1, big.to).join('\n').trim()
+    return big.pt <= MAX_SCALED_HIGH_PT && region.includes(float) && fitFloat(float) !== float ? float : null
+  }
   const images = region.match(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/g) ?? []
   if (images.length === 1 && !/\\begin\{(tabular|tikzpicture|minipage|subfigure)/.test(region) && fitImages(images[0]) !== images[0]) return images[0]
   const box = big.pt <= MAX_SCALED_PT ? wideBox(contentOf(big.file), big.from, big.to) : null

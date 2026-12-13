@@ -148,7 +148,11 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
       draft.restore(best.snapshot)
       // a repair that did not help is nobody's attempt
       if (repaired) undone = true
-      else worse = texts
+      else {
+        worse = texts
+        // what code scaled may be why: the next one is the writer's
+        for (const f of best.failures) f.box = null
+      }
     }
     if (undone) for (const f of best.failures) f.canRepair = false
     const facts = factsWith(best.failures)
@@ -158,12 +162,14 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
     const actions = solved.actions ?? []
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
-    const ends = same > (best.broken ? 1 : 0) || (!repaired && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
+    // what code does alone costs no call
+    const free = actions.length > 0 && actions.every(a => a.name === 'repair' || a.name === 'scale')
+    const ends = same > (best.broken ? 1 : 0) || (!free && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
     const last = ends || unsaved.length > 0 || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
     if (last) break
     await record('hddl', {}, { problem: solved.problem, steps: solved.steps })
-    if (!repaired) fixes++
+    if (!free) fixes++
     unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })
   }
   // the last fix may have been undone

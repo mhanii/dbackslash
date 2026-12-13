@@ -208,6 +208,12 @@ export function wideBox(text, fromLine, toLine) {
 /** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
 export const fitBox = box => `\\begin{adjustbox}{max width=\\linewidth}\n${box}\n\\end{adjustbox}`
 
+const FLOAT = /^(\\begin\{(figure|table)\*?\}(?:\[[^\]]*\])?)([\s\S]*)(\\end\{\2\*?\})$/
+
+/** Scale a figure or table, with its caption, to the height of the page. One with an adjustbox stays: they cannot be nested. @param {string} float */
+export const fitFloat = float =>
+  float.includes('\\begin{adjustbox}') ? float : float.replace(FLOAT, (_, begin, _name, body, end) => `${begin}\n\\begin{adjustbox}{minipage=\\linewidth,max totalheight=.98\\textheight,center}${body.trimEnd()}\n\\end{adjustbox}\n${end}`)
+
 // ── bibliography ──
 
 /** @param {string} text @param {string} key */

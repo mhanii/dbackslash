@@ -28,6 +28,11 @@ describe('planner/checks', function () {
     const { failures } = await judge(draftOf(DOC, figure), plan(), build(tall(7)))
     expect(failures).to.have.lengthOf(1)
     expect(failures[0]).to.include({ fact: 'fits', id: 'w1', box: null })
+    // not by much: code can scale it, unless it has an adjustbox already
+    const low = { warnings: [{ message: 'Float too large for page by 120.5pt on input line 7.', file: './main.tex', line: 7 }] }
+    expect((await judge(draftOf(DOC, figure), plan(), build(low))).failures[0].box).to.equal(figure)
+    const boxed = figure.replace('\\begin{tabular}{l}a\\end{tabular}', '\\begin{adjustbox}{}a\\end{adjustbox}')
+    expect((await judge(draftOf(DOC, boxed), plan(), build(low))).failures[0].box).to.equal(null)
     expect(failures[0].text).to.include('must fit the page. Found: 204pt too high at main.tex:4').and.include('Split it in two')
     // only the table inside it was ordered: it is for that writer
     const inside = await judge(draftOf(DOC.replace('@', '\\begin{figure}\n@\n\\end{figure}'), 'a tall table'), plan(), build(tall(6)))
