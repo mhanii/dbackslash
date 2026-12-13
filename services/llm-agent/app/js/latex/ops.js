@@ -1,6 +1,6 @@
 // @ts-check
 
-import { maskComments } from './structure.js'
+import { maskComments, matchBrace } from './structure.js'
 import { AFTER_HYPERREF, CLASS_LOADS, OPTION_REQUIREMENTS, PACKAGE_LOADS, REQUIREMENTS } from './packageData.js'
 
 /**
@@ -101,8 +101,8 @@ export function missingClassOptions(text, root) {
 
 const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}'
 
-/** A command's definition: its name, and what follows up to an empty line or the next one. */
-const DEFINITION = /\\(?:(?:new|renew|provide)command\*?|NewDocumentCommand|def)\s*\{?\s*\\([a-zA-Z]+)((?:(?!\n\s*\n|\\(?:(?:new|renew|provide)command|NewDocumentCommand)(?![a-zA-Z]))[\s\S])*)/g
+/** The start of a command's definition, up to the brace of its body. */
+const DEFINITION = /\\(?:(?:new|renew|provide)command\*?\s*\{?\s*\\([a-zA-Z]+)\s*\}?\s*(?:\[[^\]]*\]\s*)*|NewDocumentCommand\s*\{?\s*\\([a-zA-Z]+)\s*\}?\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*|def\s*\\([a-zA-Z]+)[^{}]*)\{/g
 
 /**
  * The line `root` needs for \captionof in the cells of a longtable: longtable
@@ -112,7 +112,8 @@ const DEFINITION = /\\(?:(?:new|renew|provide)command\*?|NewDocumentCommand|def)
 export function missingSetup(text, root) {
   const all = maskComments(`${root}\n${text}`)
   // written there, or by a command of the document's own
-  const commands = ['captionof', ...[...all.matchAll(DEFINITION)].filter(m => m[2].includes('\\captionof')).map(m => m[1])]
+  const bodyOf = m => all.slice(m.index + m[0].length, matchBrace(all, m.index + m[0].length - 1))
+  const commands = ['captionof', ...[...all.matchAll(DEFINITION)].filter(m => bodyOf(m).includes('\\captionof')).map(m => m[1] ?? m[2] ?? m[3])]
   const used = new RegExp(`\\\\(?:${commands.join('|')})(?![a-zA-Z])`)
   const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => used.test(m[2]))
   return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []

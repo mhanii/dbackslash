@@ -17,6 +17,9 @@ describe('latex/repairs', function () {
     // which is the end of the row there, also after a paragraph
     expect(fixed(message, row('\\centering b\\par'))).to.equal(row('\\centering\\arraybackslash b\\par'))
     expect(fixed(message, `${row('b\\par')}\nText.\\par \\\\[2pt]`)).to.equal(`${row('b\\par')}\nText.\\par \\vspace{2pt}`)
+    // also after a table in a cell; the end of a table itself is no row
+    const nested = `\\begin{tabular}{ll}\n\\begin{tabular}{l}x\\end{tabular} & b\\par \\\\\nc & d\n\\end{tabular}`
+    expect(fixed(message, `${nested} \\\\\nText.`)).to.equal(`${nested}\nText.`)
     expect(fixed(message, 'a \\\\ \\hline')).to.equal('a \\tabularnewline \\hline')
     expect(repair([message], '\\centering\na & \\centering\\arraybackslash b', '')).to.equal(null)
   })

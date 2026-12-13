@@ -1,6 +1,5 @@
 // @ts-check
 
-const TABLE = String.raw`\\begin\{(tabularx|tabular|longtable|xltabular)\}[\s\S]*?\\end\{\1\}`
 const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
 
 /**
@@ -33,7 +32,7 @@ const REPAIRS = [
   {
     // nothing is left to end after a paragraph; in a table it ends the row
     on: /no line here to end/,
-    fix: text => text.replace(new RegExp(`${TABLE}|(\\\\par\\s*\\}?|\\\\end\\{(?:center|itemize|enumerate|tabular|minipage)\\})\\s*\\\\\\\\(?:\\[([^\\]]*)\\])?`, 'g'), (all, _, before, space) => (before ? before + (space ? `\\vspace{${space}}` : '') : all)),
+    fix: text => outsideTables(text, t => t.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : ''))),
   },
   {
     // "the table is \linewidth wide": a length named in a sentence is read as one
@@ -93,6 +92,21 @@ const REPAIRS = [
 ]
 
 const CAPTION_FONTS = new Map([['itshape', 'it'], ['italic', 'it'], ['bfseries', 'bf'], ['bold', 'bf'], ['scshape', 'sc'], ['sffamily', 'sf'], ['ttfamily', 'tt']])
+
+/** Change what is in no table; the \end of one goes with what follows it. @param {string} text @param {(text: string) => string} change */
+function outsideTables(text, change) {
+  let out = ''
+  let at = 0
+  let depth = 0
+  for (const m of text.matchAll(/\\(begin|end)\{(?:tabularx|tabular|longtable|xltabular)\}/g)) {
+    if (m[1] === 'begin' ? depth++ === 0 : --depth === 0) {
+      const part = text.slice(at, m.index)
+      out += m[1] === 'begin' ? change(part) : part
+      at = m.index
+    }
+  }
+  return out + (depth ? text.slice(at) : change(text.slice(at)))
+}
 
 /** Change the argument that begins where each match ends. @param {string} text @param {RegExp} opening @param {(argument: string) => string} change */
 function inArguments(text, opening, change) {
