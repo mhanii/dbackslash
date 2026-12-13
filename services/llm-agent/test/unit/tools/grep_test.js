@@ -39,6 +39,12 @@ function parseHits(result) {
 describe('grep', function () {
   afterEach(restoreFetch)
 
+  it('gives up a pattern that takes too long', async function () {
+    stubFetchWithDocs({ doc111: [`${'a'.repeat(40)}b`] })
+    const result = await grep({ pattern: '(a+)+$' }, makeCtx())
+    expect(result).to.include('takes too long')
+  })
+
   it('returns matching lines with path and 1-indexed line number', async function () {
     stubFetchWithDocs({
       doc111: ['\\documentclass{article}', 'hello world', '\\end{document}'],

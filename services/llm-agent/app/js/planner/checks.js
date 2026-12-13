@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { columnWidths, tableSizes } from '../latex/tables.js'
+import { matching } from '../regexLimit.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
 import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.js'
@@ -100,7 +101,7 @@ export const CHECKS = {
   source_regex: {
     says: p => `${p.absent ? 'must NOT match' : 'must match'} the JavaScript regular expression /${p.pattern}/${p.flags ?? ''}`,
     run: (p, e) => {
-      const found = regex(p).test(e.text)
+      const found = matching(regex(p), [e.text]).length > 0
       return [found === !p.absent, found ? 'it matches' : 'it does not match']
     },
   },
@@ -375,7 +376,7 @@ function regionOf(file, line) {
   return null
 }
 
-/** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
+/** A check the planner wrote wrong (a pattern that is invalid, or too slow) is not the document's fault. */
 function verdict(kind, params, evidence) {
   try {
     return CHECKS[kind].run(params, evidence)
