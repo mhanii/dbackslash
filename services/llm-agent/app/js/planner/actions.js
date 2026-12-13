@@ -1,11 +1,11 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, renameReferences, stem, takesEntry } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
-import { contentOf } from './draft.js'
+import { contentOf, textsOf } from './draft.js'
 
 /**
  * @typedef {{draft: import('./draft.js').Draft, plan: import('./plan.js').Plan, failures: import('./checks.js').Failure[]}} Project  failures: what the actions are for
@@ -56,14 +56,20 @@ export const ACTIONS = {
   'set-up-bibliography': ({ draft }, kind) => {
     const end = draft.segments.filter(s => maskComments(s.text).includes('\\end{document}')).at(0)
     if (!end) return
-    end.text = addBibliography(end.text, draft.root?.text ?? '', kind, BIB_FILE)
+    // a .bib file that nothing loads yet is the one to load
+    const bibs = draft.files.filter(f => f.path.endsWith('.bib'))
+    const path = bibs.length === 1 ? bibs[0].path : BIB_FILE
+    end.text = addBibliography(end.text, draft.root?.text ?? '', kind, path)
     if (kind !== 'bibtex') return
-    draft.addFile(BIB_FILE, null)
-    onRoot(draft, text => addBibResource(text, BIB_FILE))
+    if (!draft.file(path)) draft.addFile(path, null)
+    onRoot(draft, text => addBibResource(text, path))
   },
   'insert-entry': ({ draft, plan }, key) => {
     const entry = plan.bibEntries[key]
-    const target = draft.files.flatMap(f => f.segments.filter(s => takesEntry(f.path, s.text, entryKind(entry)))).at(-1)
+    const target =
+      entryKind(entry) === 'bibtex'
+        ? loadedBibFiles(textsOf(draft)).at(-1)?.file.segments.at(-1)
+        : draft.segments.findLast(s => takesItem(s.text))
     if (target) target.text = addEntry(target.text, key, entry)
   },
   'update-references': ({ draft }, from, to) => {

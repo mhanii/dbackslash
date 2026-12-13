@@ -218,14 +218,8 @@ export const hasEntry = (text, key) => new RegExp(`\\\\bibitem\\s*(\\[[^\\]]*\\]
 /** @param {string} entry @returns {EntryKind} */
 export const entryKind = entry => (/^\s*@/.test(entry) ? 'bibtex' : 'bibitem')
 
-/**
- * Can this text of `path` take such entries: a .bib file for BibTeX, a
- * thebibliography environment for a \bibitem?
- * @param {string} path
- * @param {string} text
- * @param {string} kind
- */
-export const takesEntry = (path, text, kind) => (kind === 'bibtex' ? path.endsWith('.bib') : maskComments(text).includes('\\end{thebibliography}'))
+/** Can this text take a \bibitem? @param {string} text */
+export const takesItem = text => maskComments(text).includes('\\end{thebibliography}')
 
 /** Does the text print a bibliography, or name its files? @param {string} text */
 export const hasBibliography = text => /\\(begin\s*\{thebibliography\}|(bibliography|addbibresource|printbibliography)(?![a-zA-Z]))/.test(maskComments(text))
@@ -255,6 +249,17 @@ const beforeDocument = root => {
   return at === -1 ? root.length : at
 }
 
+/**
+ * natbib drops the author and year of every citation when one \bibitem has no
+ * [Author(Year)] label. Does this one need it, and not have it?
+ * @param {string} root @param {string} entry
+ */
+export const lacksLabel = (root, entry) =>
+  entryKind(entry) === 'bibitem' &&
+  hasPackage(root, 'natbib') &&
+  !['numbers', 'super'].some(o => hasPackage(root, 'natbib', o) || new RegExp(`\\\\setcitestyle\\s*\\{[^}]*\\b${o}\\b`).test(maskComments(root))) &&
+  !/\\bibitem\s*\[[^\]]*\([^)]*\)/.test(entry)
+
 /** @param {string} text @param {string} key @param {string} entry  BibTeX, or a \bibitem, which may be only its text */
 export function addEntry(text, key, entry) {
   if (entryKind(entry) === 'bibtex') return `${text.trimEnd()}\n\n${entry.trim()}\n`.trimStart()
@@ -268,6 +273,20 @@ export const stem = path => path.replace(/\.(tex|bib|png|jpe?g|pdf|eps|svg)$/i, 
 
 /** Does the text load the file, with or without its extension? @param {string} text @param {string} path */
 export const loadsFile = (text, path) => [...maskComments(text).matchAll(FILE_REF)].some(m => list(m[2]).some(n => [path, stem(path)].includes(n.replace(/^\.\//, ''))))
+
+/**
+ * The .bib files the project loads: an entry in another one is never printed.
+ * All of them, when it loads one by a name that is none of theirs (a macro, a
+ * path from another folder).
+ * @template {{path: string, text: string}} F
+ * @param {F[]} files
+ * @returns {F[]}
+ */
+export function loadedBibFiles(files) {
+  const bibs = files.filter(f => f.path.endsWith('.bib'))
+  const loaded = bibs.filter(b => files.some(f => loadsFile(f.text, b.path)))
+  return loaded.length || !files.some(f => /\\(bibliography|addbibresource)(?![a-zA-Z])/.test(maskComments(f.text))) ? loaded : bibs
+}
 
 /**
  * Point every reference to the file `from` at `to`, with or without extension

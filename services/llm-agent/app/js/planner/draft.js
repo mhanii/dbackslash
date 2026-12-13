@@ -23,6 +23,9 @@ const SOURCE = /\.(tex|bib|sty|cls|bst)$/i
 /** @param {DraftFile} f */
 export const contentOf = f => f.segments.map(s => s.text).join('')
 
+/** @param {Draft} draft */
+export const textsOf = draft => draft.files.map(f => ({ file: f, path: f.path, text: contentOf(f) }))
+
 export class Draft {
   /**
    * @param {import('../types.js').RunContext} ctx
