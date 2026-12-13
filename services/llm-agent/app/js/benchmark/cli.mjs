@@ -35,7 +35,7 @@ import { isPeak, nextOffPeak } from '../cost/offPeak.js'
 import { isDeepSeek } from '../providers/vercelPortkey.js'
 
 const argv = minimist(process.argv.slice(2), {
-  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
+  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id', 'commit'],
   boolean: ['no-judge', 'allow-peak'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
@@ -101,6 +101,7 @@ async function cmdRun() {
       judgeModel: judge?.model ?? null,
       ...(argv.agent ? { agentName: argv.agent } : {}),
       ...(argv.features != null ? { features: Number(argv.features) } : {}),
+      args: process.argv.slice(3),
     },
     log: msg => process.stderr.write(msg + '\n'),
     batchSize: batchSizeFromArgs(),
@@ -139,7 +140,7 @@ async function cmdJudge() {
       writer.write({ ...row, config: { ...row.config, judgeModel: judge.model }, judge: verdict })
     })
   }
-  const { summary } = await writer.finalize({ judgedFrom: path.resolve(argv.input), judgeModel: judge.model })
+  const { summary } = await writer.finalize({ judgedFrom: path.resolve(argv.input), judgeModel: judge.model, args: process.argv.slice(3) })
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 
@@ -205,6 +206,7 @@ function printUsage() {
               [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
               [--features N]   (bench-htn: how many features the planner knows, default 50)
               [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)
+              [--commit <sha>]   (only recorded: the summary keeps all the arguments)
 
   cli.mjs judge --input <path.jsonl> [--output <path.jsonl>] [--judge-model <id>] [--ids id1,id2] [--batch-size N]
               (only the judge, on the documents of a saved run)

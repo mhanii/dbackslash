@@ -5,7 +5,8 @@ import path from 'node:path'
 
 /**
  * Streams benchmark rows to a JSONL file as they complete and writes a
- * sibling summary.json with aggregates when finalize() is called.
+ * sibling summary.json with aggregates when finalize() is called. A run that is
+ * already saved is never written over: its path throws, before anything is paid.
  */
 export class ResultWriter {
   /**
@@ -16,7 +17,7 @@ export class ResultWriter {
     this.outputPath = path.resolve(outputPath)
     this.summaryPath = this.outputPath.replace(/\.jsonl$/, '') + '.summary.json'
     fs.mkdirSync(path.dirname(this.outputPath), { recursive: true })
-    this.stream = fs.createWriteStream(this.outputPath, { flags: 'w' })
+    this.stream = fs.createWriteStream(this.outputPath, { fd: fs.openSync(this.outputPath, 'wx') })
     /** @type {Array<Object>} */
     this.rows = []
   }

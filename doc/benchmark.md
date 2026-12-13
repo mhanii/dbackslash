@@ -136,7 +136,7 @@ Each row in the JSONL:
 }
 ```
 
-A sibling `<output>.summary.json` aggregates compile pass-rate, mean errors, mean tokens, mean latency, and (when judge is enabled) `judgeMeanScore` (over all rows including `-1` for compile fails) and `judgeMeanScoreOnPass` (mean over compile-passes only) per difficulty bucket.
+A saved run is never written over: an `--output` that exists is an error. A sibling `<output>.summary.json` keeps the arguments of the run (add `--commit <sha>` to record the code) and aggregates compile pass-rate, mean errors, mean tokens, mean latency, and (when judge is enabled) `judgeMeanScore` (over all rows including `-1` for compile fails) and `judgeMeanScoreOnPass` (mean over compile-passes only) per difficulty bucket.
 
 ## Cost-Normalised Analysis
 
