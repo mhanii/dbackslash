@@ -103,15 +103,15 @@ const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\flo
 
 /** The commands the document defines, each with the groups after its name: what it takes, and its body. @param {string} text */
 function definitions(text) {
-  return [...text.matchAll(/\\(?:(?:new|renew|provide)command\*?|NewDocumentCommand|def)\s*\{?\s*\\([a-zA-Z]+)\s*\}?/g)].map(m => {
+  return [...text.matchAll(/\\(?:(?:(?:new|renew|provide)command\*?|NewDocumentCommand)\s*\{?\s*\\([a-zA-Z]+)\s*\}?|def\s*\\([a-zA-Z]+)[^{}]*)/g)].map(m => {
     const start = m.index + m[0].length
     let at = start
-    for (let next; (next = /^\s*(?:#\d|\[[^\]]*\]|\{)/.exec(text.slice(at))); ) {
+    for (let next; (next = /^\s*(?:\[[^\]]*\]|\{)/.exec(text.slice(at))); ) {
       const end = next[0].endsWith('{') ? matchBrace(text, at + next[0].length - 1) : at + next[0].length
       if (end === -1) break
       at = end
     }
-    return { name: m[1], text: text.slice(start, at) }
+    return { name: m[1] ?? m[2], text: text.slice(start, at) }
   })
 }
 
