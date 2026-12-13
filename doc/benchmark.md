@@ -60,6 +60,12 @@ docker compose ... exec llm-agent \
 
 Use `--no-judge` to skip LLM-as-judge (faster, but no quality score on passing rows).
 
+The runner and the judge are separate: `run --no-judge` only generates and compiles, and `judge` only scores what a run saved (no agent, no compile), for another judge or to measure the judge's noise:
+
+```shell
+node app/js/benchmark/cli.mjs judge --input app/js/benchmark/runs/a.jsonl --output app/js/benchmark/runs/a-again.jsonl --batch-size 5
+```
+
 ## The `agent` Pipeline (OP2a Reasoning Techniques)
 
 Runs each task through the live agent against a fresh throwaway project:
