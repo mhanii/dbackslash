@@ -3,7 +3,7 @@
 import { addPageDefaults } from '../latex/ops.js'
 import { maskComments } from '../latex/structure.js'
 import { ACTIONS, onRoot } from './actions.js'
-import { judge, outdated, regionFacts } from './checks.js'
+import { judge, outdated, regionFacts, tooBig } from './checks.js'
 import { mayWritePreamble } from './context.js'
 import { contentOf } from './draft.js'
 import { decompose, show, solve, unmetEffects } from './htn.js'
@@ -132,7 +132,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     for (const { fact, holds, by } of unmetEffects(done, factsWith(failures))) {
       if (!(fact.name in regional)) failures.push({ fact: fact.name, id: null, text: `${show(by)} should have made ${show(fact)} ${holds}, and it is ${!holds}` })
     }
-    return { ...verdict, failures, badness: 1000 * verdict.broken + failures.length }
+    return { ...verdict, failures, badness: 1000 * verdict.broken + failures.length, big: tooBig(verdict.evidence.compiled, draft).length }
   }
 
   await record('hddl', {}, { problem: plan.problem, steps: plan.steps })
@@ -148,7 +148,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   let same = 0
   /** was the last round only code's repairs? did one not help? */
   let repaired = false
-  /** did it only loosen lines? a setting of the whole document stays only when it helps */
+  /** did it only loosen lines? that stays only when less is too big, of everything and not of the failures, which are a few of it */
   let loosened = onlyLoosens(first)
   let undone = false
   for (;;) {
@@ -157,7 +157,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     if (!repaired && !loosened) same = best && String(best.failures.map(f => f.text)) === String(texts) ? same + 1 : 0
     /** @type {string[]} */
     let worse = []
-    if (!best || (repaired ? helped(best, result) : loosened ? result.badness < best.badness : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
+    if (!best || (repaired ? helped(best, result) : loosened ? result.badness <= best.badness && result.big < best.big : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
     else {
       draft.restore(best.snapshot)
       // a repair that did not help is nobody's attempt

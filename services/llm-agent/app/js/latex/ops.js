@@ -246,6 +246,21 @@ export function wideBox(text, fromLine, toLine) {
   return isScaled || hasNotes || isInside ? null : text.slice(...found[0])
 }
 
+// what is in there is a name, not text
+const NAME = /\\(?:label|[a-zA-Z]*ref|[a-zA-Z]*cite[a-zA-Z]*|includegraphics|url|href|input|begin|end|[a-zA-Z]*color)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}/g
+
+/**
+ * Let LaTeX break a word: it never breaks the first one of a paragraph, such as
+ * a cell, unless something comes before it. Null when the line does not have
+ * the word, or has that already.
+ * @param {string} line @param {string} word
+ */
+export function letBreak(line, word) {
+  const text = maskComments(line).replace(NAME, name => ' '.repeat(name.length))
+  const at = text.search(new RegExp(`(?<![\\p{L}\\\\-])(?<!\\\\hspace\\{0pt\\})${escape(word)}`, 'u'))
+  return at === -1 ? null : `${line.slice(0, at)}\\hspace{0pt}${line.slice(at)}`
+}
+
 /** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
 export const fitBox = box => `\\begin{adjustbox}{max width=\\linewidth}\n${box}\n\\end{adjustbox}`
 
