@@ -195,10 +195,10 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], notes: [...notes], checked: best.checked, fixes, writers: team.length, pages: best.evidence.compiled.pageCount }
 }
 
-/** Wider spaces are tried in a round of their own: only so the compile says whether they help. @param {import('./plan.js').Plan['actions']} actions */
+/** Wider spaces are tried first, in a round of their own: they cost no call, and only so the compile says whether they help. @param {import('./plan.js').Plan['actions']} actions */
 function byItself(actions) {
-  const others = actions.filter(a => a.name !== 'loosen-lines')
-  return others.length ? others : actions
+  const loosens = actions.filter(a => a.name === 'loosen-lines')
+  return loosens.length ? loosens : actions
 }
 
 const onlyLoosens = actions => actions.length > 0 && actions.every(a => a.name === 'loosen-lines')

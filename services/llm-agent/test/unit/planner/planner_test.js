@@ -630,6 +630,14 @@ describe('planner', function () {
     })
     expect(fits.docs['main.tex']).to.include('width=\\linewidth').and.include('Short.').and.not.include('emergencystretch')
     restoreFetch()
+    // a writer that fails does not take the turn of what costs no call
+    const never = order('w2', 'par:3', { checks: [{ kind: 'source_contains', params: { text: 'good' } }] })
+    const sorry = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2'), never] }, `${region('w1', 'We use a filter now.')}\n${region('w2', 'Bad.')}`, 'sorry'], {
+      compile: d => (d['main.tex'].includes(loose) ? {} : wide(d)),
+      replyByCode: true,
+    })
+    expect(sorry.docs['main.tex']).to.include(loose)
+    restoreFetch()
     // set in another file of the project
     const set1 = { 'main.tex': DOC.replace('{article}', '{article}\\input{setup}'), 'setup.tex': '\\setlength{\\emergencystretch}{1em}' }
     const other = await run(set1, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => (d['main.tex'].includes('Short.') ? {} : wide(d)), replyByCode: true })
