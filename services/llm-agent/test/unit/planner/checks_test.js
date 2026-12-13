@@ -75,6 +75,9 @@ describe('planner/checks', function () {
     expect(passes('column_widths', { ratios: w }, '\\begin{tblr}{colspec={X[1]X[1.5]X[1]}}a\\end{tblr}')).to.equal(true)
     // equal columns, and columns as wide as their text
     expect(passes('column_widths', { ratios: w }, '\\begin{tabularx}{\\linewidth}{XXX}a\\end{tabularx}')).to.equal(false)
+    const padded = n => `>{\\raggedright}p{\\dimexpr ${n}\\linewidth-2\\tabcolsep\\relax}`
+    expect(passes('column_widths', { ratios: w }, `\\begin{tabular}{@{}${padded(0.2)}${padded(0.3)}${padded(0.2)}@{}}a\\end{tabular}`)).to.equal(true)
+    expect(passes('column_widths', { ratios: [1, 1] }, '\\begin{tabular}{p{\\linewidth}p{\\dimexpr\\linewidth-4cm\\relax}}a\\end{tabular}')).to.equal(false)
     expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{lcc}a\\end{tabular}')).to.equal(false)
   })
 
@@ -275,6 +278,13 @@ describe('planner/checks', function () {
       expect(await facts({ c: `${A}\n\nNew.` }, orders[2])).to.deep.equal(['kept c', 'kept c'])
       // also when the plan names no text to keep
       expect(await facts({ c: `${A}\n\nNew.` }, order('c'))).to.deep.equal(['kept c'])
+    })
+
+    it('may get more options in its class, and lose none', async function () {
+      const keeps = (now, kept) => facts({ a: now }, order('a', { keep: [kept] }))
+      expect(await keeps('\\documentclass[letterpaper, twoside]{article} New.', '\\documentclass{article}')).to.deep.equal([])
+      expect(await keeps('\\documentclass[12pt,twoside]{article}\n\\usepackage{a} New.', '\\documentclass[12pt]{article}\n\\usepackage{a}')).to.deep.equal([])
+      for (const now of ['[twoside]{article}', '[12pt]{report}', '{article}']) expect(await keeps(`\\documentclass${now}`, '\\documentclass[12pt]{article}'), now).to.deep.equal(['kept a'])
     })
 
     it('must have changed, more than its spaces', async function () {

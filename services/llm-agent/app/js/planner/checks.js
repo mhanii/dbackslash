@@ -307,6 +307,14 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
 }
 
 const squeeze = text => text.replace(/\s+/g, ' ').trim()
+const CLASS = /\\documentclass\s*(?:\[([^\]]*)\])?/
+const classOptions = text => (CLASS.exec(text)?.[1] ?? '').split(',').map(o => o.trim()).filter(Boolean)
+/** Is the kept text there? Its class may have got more options: the plan can add them itself. @param {string} now @param {string} kept */
+const isKept = (now, kept) => {
+  const options = classOptions(now)
+  const bare = text => text.replace(CLASS, '\\documentclass')
+  return now.includes(kept) || (bare(now).includes(bare(kept)) && classOptions(kept).every(o => options.includes(o)))
+}
 const count = (texts, part) => texts.reduce((n, t) => n + t.split(part).length - 1, 0)
 
 /** What the order says about the text that was there. @param {import('./plan.js').Order} order @param {import('./draft.js').Draft} draft @returns {Failure[]} */
@@ -320,7 +328,7 @@ function oldText(order, draft) {
   const texts = draft.files.map(f => squeeze(contentOf(f)))
   const before = draft.files.map(f => squeeze(f.segments.map(s => s.original).join('')))
   return [
-    ...order.keep.map(squeeze).filter(t => !now.includes(t)).map(t => ({ fact: 'kept', id, text: `${id}: this text must be in the region as it was, word for word: ${quote(t)}` })),
+    ...order.keep.map(squeeze).filter(t => !isKept(now, t)).map(t => ({ fact: 'kept', id, text: `${id}: this text must be in the region as it was, word for word: ${quote(t)}` })),
     ...order.delete.flatMap(pieces).filter(t => count(texts, t) >= count(before, t)).map(t => ({ fact: 'deleted', id, text: `${id}: this text must go, and is still in the project: ${quote(t)}` })),
   ]
 }

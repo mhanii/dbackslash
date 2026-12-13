@@ -238,7 +238,9 @@ export function wideBox(text, fromLine, toLine) {
   const isScaled = /\\(begin\s*\{adjustbox\}|adjustbox|resizebox|scalebox)[^\n]*\s*$/.test(before)
   // it measures its table itself
   const hasNotes = before.lastIndexOf('\\begin{threeparttable}') > before.lastIndexOf('\\end{threeparttable}')
-  return isScaled || hasNotes ? null : text.slice(...found[0])
+  // one cannot be nested in another (see fitFloat)
+  const isInside = before.lastIndexOf('\\begin{adjustbox}') > before.lastIndexOf('\\end{adjustbox}')
+  return isScaled || hasNotes || isInside ? null : text.slice(...found[0])
 }
 
 /** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
