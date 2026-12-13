@@ -39,7 +39,7 @@
     (compiles ?r - region)
     (fits ?r - region)                         ; the page
     (lacks-package ?r - region)                ; a missing package explains its errors
-    (can-repair ?r - region)                   ; code has a repair for an error in it that was not tried yet
+    (can-repair ?r - region)                   ; code has a repair for an error in it, and none was undone
     (can-scale ?r - region))                   ; all that is too wide in it is images, tables or drawings that stay readable when scaled
 
   (:task edit             :parameters (?r - region))

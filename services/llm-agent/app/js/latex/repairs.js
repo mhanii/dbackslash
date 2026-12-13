@@ -1,101 +1,91 @@
 // @ts-check
 
 /**
- * Repairs of compile errors, without an LLM. TeX says where it stopped, not
- * what is wrong, so one error allows several repairs, and only the next
- * compile tells which one was right: the planner's loop tries them one by one
- * (planner/latex.hddl, m-fix-repair). Each keeps what the document says.
+ * Repairs of compile errors, without an LLM. Each keeps what the document says.
+ * TeX names where it stopped, not what is wrong, so an error allows several:
+ * all are made together, and the next compile tells whether they helped
+ * (planner/execute.js). Trying them one by one repaired no more documents.
  *
- * `fix` gives the text of the region with the error, changed, or `setup`: a
- * line for the end of the preamble.
- * @typedef {{text?: string, setup?: string}} Repair
- * @type {Array<{name: string, on: RegExp, fix: (text: string, document: string, found: RegExpExecArray) => Array<Repair|null>}>}
+ * `fix` gives the text of the region with the error, changed; or `setup` the
+ * line the end of the preamble needs, unless `unless` is in the document.
+ * @type {Array<{on: RegExp, fix?: (text: string, document: string, found: RegExpExecArray) => string, setup?: string, unless?: RegExp, test?: RegExp}>}
  */
 const REPAIRS = [
   {
-    // longtable gives \caption another meaning in its cells, and \captionof uses it
-    name: 'caption-in-cell',
-    on: /Misplaced \\(noalign|omit)|no line here to end|Extra alignment tab/,
-    fix: (text, document) =>
-      /\\begin\{(longtable|xltabular)\}/.test(text) && /\\captionof/.test(text) && !document.includes('\\floatcaption')
-        ? [{ setup: '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}' }]
-        : [],
-  },
-  {
     // a caption is first set on one line, to measure it: a list cannot be
-    name: 'list-in-caption',
     on: /missing \\item|Lonely \\item/,
-    fix: (text, document) => (/\\caption/.test(text) && !document.includes('singlelinecheck') ? [{ setup: '\\captionsetup{singlelinecheck=false}' }] : []),
+    setup: '\\captionsetup{singlelinecheck=false}',
+    test: /\\caption/,
+    unless: /singlelinecheck/,
   },
   {
     // \centering and the like take \\ over
-    name: 'row-end',
     on: /Misplaced \\(noalign|omit|crcr)|Extra alignment tab|no line here to end/,
-    fix: text => [
-      { text: text.replace(/\\\\(\[[^\]]*\])?(?=[ \t]*(?:%.*)?\n\s*\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1') },
-      { text: text.replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash') },
-    ],
+    fix: text =>
+      text
+        .replace(/\\\\(\[[^\]]*\])?(?=[ \t]*(?:%.*)?\n\s*\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1')
+        .replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash'),
   },
   {
-    name: 'line-end-after-paragraph',
+    // nothing is left to end after a paragraph
     on: /no line here to end/,
-    fix: text => [{ text: text.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : '')) }],
+    fix: text => text.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : '')),
   },
   {
     // "the table is \linewidth wide": a length named in a sentence is read as one
-    name: 'length-in-prose',
     on: /Missing number|Illegal unit|after \\the|in (vertical|horizontal) mode/,
     fix: text => {
       const typed = text.replace(/\\texttt\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, t) => `\\texttt{${t.replace(/\\([a-zA-Z]+)/g, '\\textbackslash{}$1')}}`)
-      return [{ text: typed }, { text: typed.replace(/(?<=[a-z,;:(]\s)\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b(?!\s*[}=+*/-])/g, '\\texttt{\\textbackslash{}$1}') }]
+      return typed.replace(/(?<=[a-z,;:(]\s)\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b(?!\s*[}=+*/-])/g, '\\texttt{\\textbackslash{}$1}')
     },
   },
   {
-    name: 'note-number',
+    // \ref is no number yet when the mark needs one
     on: /Missing number/,
-    fix: text => [{ text: text.replace(/\\footnotemark\[\\ref\{([^}]*)\}\]/g, '\\textsuperscript{\\ref{$1}}') }],
+    fix: text => text.replace(/\\footnotemark\[\\ref\{([^}]*)\}\]/g, '\\textsuperscript{\\ref{$1}}'),
   },
   {
-    name: 'protect',
+    // fragile commands in what LaTeX writes to a file
     on: /has an extra \}|Paragraph ended before|Runaway|Use of \\\S+ doesn't match/,
-    fix: text => [{ text: inArguments(text, /\\(?:caption|captionof\{\w+\}|section|subsection|title)\*?(?:\[[^\]]*\])?\{/g, a => a.replace(/(?<!\\protect)\\(footnotemark|footnote|rule|newline|url|includegraphics|linebreak|\\)(?![a-zA-Z])/g, '\\protect\\$1')) }],
+    fix: text => inArguments(text, /\\(?:caption|captionof\{\w+\}|section|subsection|title)\*?(?:\[[^\]]*\])?\{/g, a => a.replace(/(?<!\\protect)\\(footnotemark|footnote|rule|newline|url|includegraphics|linebreak|\\)(?![a-zA-Z])/g, '\\protect\\$1')),
   },
   {
     // [..[1pt]]: the first ] ends the outer argument
-    name: 'bracket-in-brackets',
     on: /Missing \\begin\{document\}|Runaway|has an extra \}|Paragraph ended|Illegal unit|Missing number/,
-    fix: text => [{ text: text.replace(/\[((?:[^[\]\n{}]|\{[^{}\n]*\})*\[[^[\]\n]*\](?:[^[\]\n{}]|\{[^{}\n]*\})*)\]/g, (all, inner) => (/\\[a-zA-Z]+\*?\s*\[/.test(inner) ? `[{${inner}}]` : all)) }],
+    fix: text => text.replace(/\[((?:[^[\]\n{}]|\{[^{}\n]*\})*\[[^[\]\n]*\](?:[^[\]\n{}]|\{[^{}\n]*\})*)\]/g, (all, inner) => (/\\[a-zA-Z]+\*?\s*\[/.test(inner) ? `[{${inner}}]` : all)),
   },
   {
     // \definecolor{x}{blue!7} names no model: it is \colorlet
-    name: 'colour-of-colours',
     on: /Undefined color model|XC@definec@lor/,
-    fix: text => [{ text: text.replace(/\\definecolor\{([^}]*)\}\{([^}]*![^}]*|[a-z]+)\}(?!\s*\{)/g, '\\colorlet{$1}{$2}') }],
+    fix: text => text.replace(/\\definecolor\{([^}]*)\}\{([^}]*![^}]*|[a-z]+)\}(?!\s*\{)/g, '\\colorlet{$1}{$2}'),
   },
   {
-    name: 'caption-font',
+    // the names of the caption package, not the commands
     on: /Package (caption|xkeyval|keyval) Error: .*undefined/,
-    fix: text => [{ text: inArguments(text, /\\captionsetup(?:\[[^\]]*\])?\{/g, a => a.replace(/(font\s*=\s*\{?|,\s*)(\w+)(?!\w|\s*=)/g, (_, before, font) => before + (CAPTION_FONTS.get(font) ?? font))) }],
+    fix: text => inArguments(text, /\\captionsetup(?:\[[^\]]*\])?\{/g, a => a.replace(/(font\s*=\s*\{?|,\s*)(\w+)(?!\w|\s*=)/g, (_, before, font) => before + (CAPTION_FONTS.get(font) ?? font))),
   },
   {
     // a command defined inside another one
-    name: 'parameter-in-definition',
     on: /Illegal parameter number in definition of \\(\w+)/,
-    fix: (text, _, [, command]) => [{ text: inArguments(text, new RegExp(`\\\\(?:new|renew|provide)command\\*?\\{?\\\\${command}\\}?(?:\\[\\d\\])?\\{`, 'g'), a => a.replace(/(?<!#)#(\d)/g, '##$1')) }],
+    fix: (text, _, [, command]) => inArguments(text, new RegExp(`\\\\(?:new|renew|provide)command\\*?\\{?\\\\${command}\\}?(?:\\[\\d\\])?\\{`, 'g'), a => a.replace(/(?<!#)#(\d)/g, '##$1')),
   },
   {
-    name: 'label-of-own-list',
     on: /enumitem Error: Undefined label/,
-    fix: (text, document) => [
-      {
-        text: text.replace(/\\setlist\[(\w+)\]\{/g, (all, list) => {
-          const kind = new RegExp(`\\\\newlist\\{${list}\\}\\{(\\w+)`).exec(document)?.[1]
-          return kind ? `\\setlist[${list}]{label=${kind.startsWith('itemize') ? '\\textbullet' : '\\arabic*.'},` : all
-        }),
-      },
-    ],
+    fix: (text, document) =>
+      text.replace(/\\setlist\[(\w+)\]\{/g, (all, list) => {
+        const kind = new RegExp(`\\\\newlist\\{${list}\\}\\{(\\w+)`).exec(document)?.[1]
+        return kind ? `\\setlist[${list}]{label=${kind.startsWith('itemize') ? '\\textbullet' : '\\arabic*.'},` : all
+      }),
   },
-  { name: 'numeric-citations', on: /natbib Error: Bibliography not compatible with author-year/, fix: () => [{ setup: '\\setcitestyle{numbers,square}' }] },
+  {
+    // the package is loaded twice, or by another one before: its options are passed ahead of all
+    on: /Option clash for package ([\w-]+)/,
+    fix: (text, _, [, name]) => {
+      const loads = [...text.matchAll(new RegExp(`\\\\usepackage\\s*\\[([^\\]]*)\\]\\s*\\{${name}\\}`, 'g'))]
+      const plain = loads.reduce((t, m) => t.replace(m[0], `\\usepackage{${name}}`), text)
+      return loads.length ? plain.replace('\\documentclass', () => `\\PassOptionsToPackage{${loads.map(m => m[1]).join(',')}}{${name}}\n\\documentclass`) : text
+    },
+  },
 ]
 
 const CAPTION_FONTS = new Map([['itshape', 'it'], ['italic', 'it'], ['bfseries', 'bf'], ['bold', 'bf'], ['scshape', 'sc'], ['sffamily', 'sf'], ['ttfamily', 'tt']])
@@ -120,13 +110,19 @@ function inArguments(text, opening, change) {
 }
 
 /**
- * The repairs a compile error allows that would change something, in order.
- * @param {string} message @param {string} text  the region with the error @param {string} document  the text with the preamble
- * @returns {Array<Repair & {name: string}>}
+ * All that code can repair of these errors.
+ * @param {string[]} messages @param {string} text  the region with the errors @param {string} document  the text with the preamble
+ * @returns {{text: string, setup: string[]}|null} null: nothing
  */
-export function repairsOf(message, text, document) {
-  return REPAIRS.flatMap(({ name, on, fix }) => {
-    const found = on.exec(message)
-    return found ? fix(text, document, found).flatMap(r => (r && (r.setup || r.text !== text) ? [{ name, ...r }] : [])) : []
-  })
+export function repair(messages, text, document) {
+  let now = text
+  /** @type {Set<string>} */
+  const lines = new Set()
+  for (const { on, fix, setup, test, unless } of REPAIRS) {
+    const found = messages.map(m => on.exec(m)).find(Boolean)
+    if (!found) continue
+    if (fix) now = fix(now, document, found)
+    else if (setup && (!test || test.test(text)) && !unless?.test(document)) lines.add(setup)
+  }
+  return now !== text || lines.size ? { text: now, setup: [...lines] } : null
 }

@@ -99,6 +99,21 @@ export function missingClassOptions(text, root) {
   return OPTION_REQUIREMENTS.filter(r => r.test.test(masked) && !given.includes(r.option) && !r.unless.some(o => given.includes(o))).map(r => r.option)
 }
 
+const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}'
+
+/**
+ * The line `root` needs for \captionof in the cells of a longtable: longtable
+ * gives \caption another meaning there, and \captionof uses it.
+ * @param {string} text @param {string} root @returns {string[]}
+ */
+export function missingSetup(text, root) {
+  const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => m[2].includes('\\captionof'))
+  return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []
+}
+
+/** @param {string} root @param {string} line */
+export const addSetup = (root, line) => root.replace('\\begin{document}', () => `${line}\n\\begin{document}`)
+
 /**
  * Packages `text` needs that `root` does not load (packageData.js).
  * @param {string} text

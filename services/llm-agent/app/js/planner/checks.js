@@ -3,7 +3,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
-import { repairsOf } from '../latex/repairs.js'
+import { repair } from '../latex/repairs.js'
 import { columnWidths, tableSizes } from '../latex/tables.js'
 import { matching } from '../regexLimit.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
@@ -32,8 +32,8 @@ import { contentOf } from './draft.js'
  * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
- * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, repairs?: ReturnType<typeof repairsOf>, box?: string|null}} Failure
- *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; repairs: what code can still try against it; box: the source of what is too wide, if code can scale it
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too wide, if code can scale it
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -250,7 +250,7 @@ export function regionFacts(failures, orders) {
     ...Object.fromEntries(REGION_FACTS.map(fact => [fact, id => !of(fact, id).length])),
     goes: id => !!orders.find(o => o.id === id)?.goes,
     'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
-    'can-repair': id => of('compiles', id).some(f => f.repairs?.length),
+    'can-repair': id => of('compiles', id).some(f => f.canRepair),
     'can-scale': id => all(of('fits', id), f => f.box),
   }
 }
@@ -428,8 +428,8 @@ function compileError(e, draft) {
   const line = errorLine(e)
   const id = regionOf(file, line)
   const text = draft.segments.find(s => id && s.id === id)?.text
-  const repairs = text ? repairsOf(String(e.message), text, draft.root?.text ?? '').filter(r => !draft.tried.has(r.setup ?? r.text)) : []
-  return { fact: 'compiles', id, repairs, packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
+  const message = String(e.message)
+  return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
 }
 
 /**

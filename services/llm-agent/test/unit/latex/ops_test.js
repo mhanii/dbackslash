@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingClassOptions, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, hasEntry, hasPackage, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -98,6 +98,15 @@ describe('latex/ops', function () {
     expect(missingTikzLibraries(picture, '\\usetikzlibrary{arrows.meta, positioning,shapes.geometric}')).to.deep.equal([])
     expect(missingTikzLibraries('The Latex tool, right=1 of a. \\begin{tikzpicture}\\draw[->] (0,0) -- (1,1);\\end{tikzpicture}', '')).to.deep.equal([])
     expect(addTikzLibrary('\\documentclass{article}\n\\begin{document}', 'calc')).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{calc}\n\\begin{document}')
+  })
+
+  it('keeps \\captionof working in the cells of a longtable', function () {
+    const table = '\\begin{longtable}{p{3cm}}\n\\captionof{figure}{x}\\\\\n\\end{longtable}'
+    const root = '\\documentclass{article}\n\\begin{document}\n'
+    const [line] = missingSetup(table, root)
+    expect(addSetup(root, line)).to.include('\\let\\caption\\floatcaption').and.include('}}\n\\begin{document}')
+    expect(missingSetup(table, addSetup(root, line))).to.deep.equal([])
+    expect(missingSetup('\\captionof{figure}{x}\n\\begin{longtable}{l}\na\n\\end{longtable}', root)).to.deep.equal([])
   })
 
   describe('missingClassOptions', function () {

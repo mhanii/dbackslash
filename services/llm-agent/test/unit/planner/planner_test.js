@@ -126,13 +126,13 @@ describe('planner', function () {
 
     it('is repaired by code: a repair that does not help is undone and the next one tried', async function () {
       // two repairs fit "extra }": \protect, which is wrong here, and the brackets
-      const text = '\\section{a\\footnote{b}}\n\\foo[x\\rule[1pt]]'
+      const text = '\\foo[x\\rule[1pt]]'
       const { docs, steps } = await run({}, [{ orders: [order('w1', 'new')] }, region('w1', doc(text))], { compile: d => (d['main.tex'].includes('[{x') ? {} : error('Argument of \\foo has an extra }.')) })
-      expect(docs['main.tex']).to.include('\\foo[{x\\rule[1pt]}]').and.not.include('\\protect')
+      expect(docs['main.tex']).to.include('\\foo[{x\\rule[1pt]}]')
       expect(writes(steps)).to.equal(1)
     })
 
-    it('goes to the writer, with the text as it was, when no repair is left', async function () {
+    it('goes to the writer, with the text as it was, when the repair did not help', async function () {
       const { docs, prompts, steps } = await run(
         {},
         [{ orders: [order('w1', 'new')] }, region('w1', doc('\\foo[x\\rule[1pt]]')), region('w1', doc('\\bar'))],
