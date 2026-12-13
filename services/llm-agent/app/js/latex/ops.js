@@ -247,7 +247,7 @@ export function wideBox(text, fromLine, toLine) {
 }
 
 // what is in there is a name, not text
-const NAME = /\\(?:label|[a-zA-Z]*ref|[a-zA-Z]*cite[a-zA-Z]*|includegraphics|url|href|input|begin|end|[a-zA-Z]*color)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}/g
+const NAME = /\\(?:verb|lstinline)\*?([^\sa-zA-Z{*])[^\n]*?\1|\\(?:label|[a-zA-Z]*ref|[a-zA-Z]*cite[a-zA-Z]*|includegraphics|url|nolinkurl|path|href|detokenize|lstinline|input|begin|end|[a-zA-Z]*color)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}/g
 
 /**
  * Let LaTeX break a word: it never breaks the first one of a paragraph, such as

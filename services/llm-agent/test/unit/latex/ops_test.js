@@ -112,7 +112,7 @@ describe('latex/ops', function () {
     const free = word => `\\hspace{0pt}${word}`
     expect(letBreak('a & \\textbf{Experiment ID} & Experiments', 'Experiment')).to.equal(`a & \\textbf{${free('Experiment')} ID} & Experiments`)
     expect(letBreak('\\cellcolor{critical}\\label{tab:critical} critical % critical', 'critical')).to.equal(`\\cellcolor{critical}\\label{tab:critical} ${free('critical')} % critical`)
-    for (const none of [free('critical'), '\\href{https://critical.org}{x}', '\\includegraphics[width=1cm]{critical}', '\\critical', 'uncritical', 'non-critical']) expect(letBreak(none, 'critical'), none).to.equal(null)
+    for (const none of [free('critical'), '\\href{https://critical.org}{x}', '\\includegraphics[width=1cm]{critical}', '\\nolinkurl{critical}', '\\path{critical}', '\\verb|critical|', '\\critical', 'uncritical', 'non-critical']) expect(letBreak(none, 'critical'), none).to.equal(null)
   })
 
   it('leaves the code of a listing alone', function () {
