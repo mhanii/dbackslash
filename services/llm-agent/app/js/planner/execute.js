@@ -139,25 +139,30 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
   // code changes what is there already: the project as it is, to go back to
-  if (plan.actions.some(a => ['break-table', 'scale'].includes(a.name))) best = { ...(await inspect()), snapshot: draft.snapshot() }
-  let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
-  let fixes = 0
+  if (plan.actions.some(a => ['break-table', 'scale', 'loosen-lines'].includes(a.name))) best = { ...(await inspect()), snapshot: draft.snapshot() }
+  const first = byItself(plan.actions)
+  let unsaved = await perform(first, { failures: plan.failures, worse: [] })
+  // the first text a writer gives is no fix, also when wider spaces went before it
+  let fixes = onlyLoosens(first) ? -1 : 0
   /** how many fixes in a row changed nothing */
   let same = 0
   /** was the last round only code's repairs? did one not help? */
   let repaired = false
+  /** did it only loosen lines? a setting of the whole document stays only when it helps */
+  let loosened = onlyLoosens(first)
   let undone = false
   for (;;) {
     const result = await inspect()
     const texts = result.failures.map(f => f.text)
-    if (!repaired) same = best && String(best.failures.map(f => f.text)) === String(texts) ? same + 1 : 0
+    if (!repaired && !loosened) same = best && String(best.failures.map(f => f.text)) === String(texts) ? same + 1 : 0
     /** @type {string[]} */
     let worse = []
-    if (!best || (repaired ? helped(best, result) : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
+    if (!best || (repaired ? helped(best, result) : loosened ? result.badness < best.badness : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
     else {
       draft.restore(best.snapshot)
       // a repair that did not help is nobody's attempt
       if (repaired) undone = true
+      else if (loosened) for (const f of best.failures) f.loose = false
       else {
         worse = texts
         // the way code made it fit may be why: the next one is tried
@@ -173,10 +178,11 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const doable = new Map(plan.tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
     const ordering = plan.ordering.flatMap(([a, b]) => (doable.has(a) && doable.has(b) ? [/** @type {[number, number]} */ ([doable.get(a).k, doable.get(b).k])] : []))
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
-    const actions = solved.actions ?? []
+    const actions = byItself(solved.actions ?? [])
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
+    loosened = onlyLoosens(actions)
     // what code does alone costs no call
-    const free = actions.length > 0 && actions.every(a => ['repair', 'break-table', 'scale'].includes(a.name))
+    const free = actions.length > 0 && actions.every(a => ['repair', 'break-table', 'scale', 'loosen-lines'].includes(a.name))
     const ends = same > (best.broken ? 1 : 0) || (!free && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
     const last = ends || unsaved.length > 0 || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
@@ -189,6 +195,14 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   unsaved.push(...(await draft.save()))
   return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], notes: [...notes], checked: best.checked, fixes, writers: team.length, pages: best.evidence.compiled.pageCount }
 }
+
+/** Wider spaces are tried first, in a round of their own: they cost no call, and only so the compile says whether they help. @param {import('./plan.js').Plan['actions']} actions */
+function byItself(actions) {
+  const loosens = actions.filter(a => a.name === 'loosen-lines')
+  return loosens.length ? loosens : actions
+}
+
+const onlyLoosens = actions => actions.length > 0 && actions.every(a => a.name === 'loosen-lines')
 
 /** Did a repair help: are there fewer errors, or is the first one gone and TeX stops further on? */
 function helped(before, after) {

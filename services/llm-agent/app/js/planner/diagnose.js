@@ -2,7 +2,7 @@
 
 import { missingPackages } from '../latex/ops.js'
 import { listAnchors } from '../latex/structure.js'
-import { breakable, errorLine, howToFit, scalable, source, tooBig, whenAllowed } from './checks.js'
+import { breakable, errorLine, howToFit, loosens, scalable, source, tooBig, whenAllowed } from './checks.js'
 import { contentOf } from './draft.js'
 
 /**
@@ -60,7 +60,7 @@ export async function diagnose(asked, draft, compile, signal) {
         const content = contentOf(file)
         const at = regionAt(content, b.from)
         const text = content.slice(at.from, at.to)
-        add(file, at, { fact: 'fits', box: scalable(b, text), table: breakable(b, text), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${howToFit(b)}` })
+        add(file, at, { fact: 'fits', box: scalable(b, text), table: breakable(b, text), loose: loosens(b, draft), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${howToFit(b)}` })
       }
     }
   }

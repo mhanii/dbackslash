@@ -601,6 +601,60 @@ describe('planner', function () {
     expect(none.prompts[1]).to.include('reports nothing there')
   })
 
+  it('loosens the lines of a paragraph that is too wide, and takes the setting back when it does not help', async function () {
+    const loose = '\\setlength{\\emergencystretch}{3em}'
+    const wide = d => ({ typesetting: [{ message: 'Overfull \\hbox (20pt too wide) in paragraph at lines 7--8', file: './main.tex', content: '[]\\OT1/cmr/m/n/10 We use a fil-ter.' }], at: d })
+    const plan = { orders: [order('w1', 'par:2')] }
+    const write = (compile, project = DOC) => run({ 'main.tex': project }, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => compile(d['main.tex']), replyByCode: true })
+    const writes = r => r.steps.filter(s => s === 'planner.write').length
+    const helps = await write(t => (t.includes(loose) ? {} : wide(t)))
+    expect(helps.docs['main.tex']).to.include(`${loose}\n\\begin{document}`).and.include('We use a filter now.')
+    expect(writes(helps)).to.equal(1)
+    restoreFetch()
+    const not = await write(t => (t.includes('Short.') ? {} : wide(t)))
+    expect(not.docs['main.tex']).to.include('Short.').and.not.include('emergencystretch')
+    expect(writes(not)).to.equal(2)
+    restoreFetch()
+    // in a part, whose lines do not move, the same message comes back: the writer still gets its turn
+    const parts = { 'main.tex': DOC.replace('Intro text.', '\\input{part}'), 'part.tex': 'Old text of the part.' }
+    const inPart = { typesetting: [{ message: 'Overfull \\hbox (20pt too wide) in paragraph at lines 1--1', file: './part.tex', content: '[]\\OT1/cmr/m/n/10 Wide text of the part.' }] }
+    const part = await run(parts, [{ orders: [{ ...order('w1', 'par:1'), path: 'part.tex' }] }, region('w1', 'Wide text of the part.'), region('w1', 'Short.')], { compile: d => (d['part.tex'].includes('Short.') ? {} : inPart), replyByCode: true })
+    expect(part.docs).to.deep.equal({ ...parts, 'part.tex': 'Short.' })
+    restoreFetch()
+    // two actions of code: what one gains is no reason to keep the other
+    const image = '\\includegraphics[scale=3]{a}'
+    const both = DOC.replace('Intro text.', image).replace('We use', 'A\\\\We use')
+    const fits = await run({ 'main.tex': both }, [{ tasks: [['fit', 'main.tex', 'sec:1'], ['fit', 'main.tex', 'sec:2']] }, region('main.tex sec:2', '\\section{Methods}\nShort.')], {
+      compile: d => ({ typesetting: [...(d['main.tex'].includes('scale=3') ? [{ message: 'Overfull \\hbox (80pt too wide) in paragraph at lines 4--4', file: './main.tex' }] : []), ...(d['main.tex'].includes('Short.') ? [] : wide(d).typesetting)] }),
+      replyByCode: true,
+    })
+    expect(fits.docs['main.tex']).to.include('width=\\linewidth').and.include('Short.').and.not.include('emergencystretch')
+    restoreFetch()
+    // a writer that fails does not take the turn of what costs no call
+    const never = order('w2', 'par:3', { checks: [{ kind: 'source_contains', params: { text: 'good' } }] })
+    const sorry = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2'), never] }, `${region('w1', 'We use a filter now.')}\n${region('w2', 'Bad.')}`, 'sorry'], {
+      compile: d => (d['main.tex'].includes(loose) ? {} : wide(d)),
+      replyByCode: true,
+    })
+    expect(sorry.docs['main.tex']).to.include(loose)
+    restoreFetch()
+    // the first draft of an order that had to wait is not one of its fixes
+    const words = ['good', 'fine']
+    const asks = order('w2', 'par:3', { checks: words.map(text => ({ kind: 'source_contains', params: { text } })) })
+    const drafts = ['a', 'good', 'good, fine'].map(t => region('w2', `Now ${t}.`))
+    const late = await run({ 'main.tex': DOC }, [{ tasks: [['fit', 'main.tex', 'sec:2']], orders: [asks] }, ...drafts], { compile: d => (d['main.tex'].includes(loose) ? {} : wide(d)), replyByCode: true })
+    expect(late.docs['main.tex']).to.include(loose).and.include('Now good, fine.')
+    restoreFetch()
+    // set in another file of the project
+    const set1 = { 'main.tex': DOC.replace('{article}', '{article}\\input{setup}'), 'setup.tex': '\\setlength{\\emergencystretch}{1em}' }
+    const other = await run(set1, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => (d['main.tex'].includes('Short.') ? {} : wide(d)), replyByCode: true })
+    expect(other.docs['main.tex']).to.equal(set1['main.tex'].replace('We use a filter.', 'Short.'))
+    restoreFetch()
+    const own = DOC.replace('{article}', '{article}\\sloppy')
+    const set = await write(t => (t.includes('Short.') ? {} : wide(t)), own)
+    expect(set.docs['main.tex']).to.equal(own.replace('We use a filter.', 'Short.'))
+  })
+
   it('lets a writer search the text it is shown, and says what is still being written', async function () {
     // the fix was undone: the project still has its text, the draft does not
     const search = { calls: [['grep', { pattern: 'alpha|beta' }], ['get_outline', { path: 'main.tex' }]] }

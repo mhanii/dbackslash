@@ -8,6 +8,8 @@ import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
 import { contentOf, imagePlaces, textsOf } from './draft.js'
 
+const LOOSE = '\\setlength{\\emergencystretch}{3em}'
+
 /**
  * @typedef {{draft: import('./draft.js').Draft, plan: import('./plan.js').Plan, failures: import('./checks.js').Failure[]}} Project  failures: what the actions are for
  */
@@ -60,6 +62,8 @@ export const ACTIONS = {
       if (!isImage) onRoot(draft, text => addPackage(text, 'adjustbox'))
     }
   },
+  // only a paragraph with a line that would be too wide looks different; its text stays
+  'loosen-lines': ({ draft }) => onRoot(draft, text => (text.includes(LOOSE) ? text : addSetup(text, LOOSE))),
   'delete-region': ({ draft }, id) => {
     const segment = draft.segments.find(s => s.id === id)
     if (segment) Object.assign(segment, { text: '', written: true })

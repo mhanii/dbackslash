@@ -32,8 +32,8 @@ import { contentOf } from './draft.js'
  * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
- * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null, table?: string|null}} Failure
- *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too big, if code can scale it; table: of one that is too high, if code can let it go on on the next page
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null, table?: string|null, loose?: boolean}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too big, if code can scale it; table: of one that is too high, if code can let it go on on the next page; loose: is it a line of text that LaTeX may set with wider spaces
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -255,6 +255,7 @@ export function regionFacts(failures, orders) {
     'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
     'can-repair': id => of('compiles', id).some(f => f.canRepair),
     'can-break': id => of('fits', id).some(f => f.table),
+    'can-loosen': id => of('fits', id).some(f => f.loose),
     'can-scale': id => all(of('fits', id), f => f.box),
   }
 }
@@ -521,6 +522,10 @@ function wraps(text) {
  */
 export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
+/** Is it a line of a paragraph, with spaces to make wider, and does the project not do that already? @param {ReturnType<typeof tooBig>[number]} big @param {import('./draft.js').Draft} draft */
+export const loosens = ({ lines, from, to, high, whole, printed }, draft) =>
+  !high && !whole && printedText(printed).includes(' ') && !tableAround(lines, from) && !/\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(from - 1, to).join('\n')) && !draft.files.some(f => /\\(emergencystretch|sloppy|fussy)/.test(maskComments(contentOf(f))))
+
 /** Boxes too wide for the text, and slides, figures and tables too high for the page, that the log places in the source. */
 export function tooBig(compiled, draft) {
   const floats = (compiled.warnings ?? []).flatMap(w => {
@@ -616,7 +621,7 @@ function overflows(compiled, draft, orders) {
       const inside = () => b.lines.slice(b.from, b.to).map((_, i) => regionOf(b.file, b.from + 1 + i)).find(id => id && orders.some(o => o.id === id))
       const id = regionOf(b.file, b.from) ?? (b.high ? inside() : null) ?? null
       const region = b.file.segments.find(s => id && s.id === id)?.text ?? ''
-      return { fact: 'fits', id, box: scalable(b, region), table: breakable(b, region), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
+      return { fact: 'fits', id, box: scalable(b, region), table: breakable(b, region), loose: loosens(b, draft), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
 }
