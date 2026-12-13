@@ -41,6 +41,9 @@ const argv = minimist(process.argv.slice(2), {
   alias: { 'batch-size': 'batchSize' },
 })
 
+/** Every arm is judged by the same model, so that their scores compare. */
+const JUDGE_MODEL = '@deepseek/deepseek-v4-flash'
+
 const subcommand = argv._[0]
 
 async function main() {
@@ -79,7 +82,7 @@ async function cmdRun() {
   // minimist turns `--no-judge` into `{ judge: false }`, not `{ 'no-judge': true }`,
   // so checking only the latter silently kept the judge (and its cost) enabled.
   const noJudge = argv['no-judge'] === true || argv.judge === false
-  const judge = noJudge ? null : judgeFromArgs(provider, process.env.LLM_JUDGE_MODEL || model)
+  const judge = noJudge ? null : judgeFromArgs(provider)
   refusePeak([model, judge?.model])
 
   const filter = {}
@@ -123,8 +126,7 @@ async function cmdJudge() {
   const rows = (await readRows()).filter(r => !ids || ids.includes(r.taskId))
   const output = argv.output || defaultOutputPath()
   if (path.resolve(output) === path.resolve(argv.input)) throw new Error('--output must be another file than --input')
-  // the judge of that run, unless another is named
-  const judge = judgeFromArgs(providerFromEnv(), rows.find(r => r.config.judgeModel)?.config.judgeModel ?? process.env.LLM_JUDGE_MODEL)
+  const judge = judgeFromArgs(providerFromEnv())
   refusePeak([judge.model])
 
   const batchSize = batchSizeFromArgs()
@@ -156,14 +158,13 @@ async function readRows() {
     .map(line => JSON.parse(line))
 }
 
-/** @param {import('../providers/LlmProvider.js').LlmProvider} provider @param {string} [fallback]  the model when --judge-model names none */
-function judgeFromArgs(provider, fallback) {
-  const model = argv['judge-model'] || fallback
+/** @param {import('../providers/LlmProvider.js').LlmProvider} provider */
+function judgeFromArgs(provider) {
   const maxTokens = argv['judge-max-tokens'] != null ? Number(argv['judge-max-tokens']) : undefined
   if (maxTokens != null && (!Number.isFinite(maxTokens) || maxTokens < 1)) {
     throw new Error('--judge-max-tokens must be a positive integer')
   }
-  return new JudgeEvaluator({ provider, model, maxTokens })
+  return new JudgeEvaluator({ provider, model: argv['judge-model'] || JUDGE_MODEL, maxTokens })
 }
 
 /** DeepSeek charges twice as much in its peak hours; an LLM cache does not make a run free, since a miss calls the API. */
@@ -198,7 +199,7 @@ function defaultOutputPath() {
 function printUsage() {
   process.stderr.write(`Usage:
   cli.mjs run --pipeline <name> --dataset <name> --model <id> [--output <path.jsonl>]
-              [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
+              [--judge-model <id>, default deepseek-v4-flash] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
               [--temperature N] [--maxTokens N] [--timeout sec] [--allow-peak]
               [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
@@ -218,7 +219,6 @@ Env:
   PORTKEY_VIRTUAL_KEY  optional virtual-key route
   PORTKEY_CONFIG       optional Portkey config id
   LLM_MODEL            default model if --model is omitted
-  LLM_JUDGE_MODEL      default judge model if --judge-model is omitted (falls back to LLM_MODEL)
   CLSI_HOST/CLSI_PORT  CLSI host (default clsi:3013)
 `)
 }

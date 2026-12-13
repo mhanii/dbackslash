@@ -29,7 +29,6 @@ Put your Portkey key in `develop/.env` (gitignored — copy from `develop/.env.e
 ```
 PORTKEY_API_KEY=Sbf**********************5bG
 LLM_MODEL=@deepseek/deepseek-v4-flash
-LLM_JUDGE_MODEL=@deepseek/deepseek-v4-pro   # optional; falls back to LLM_MODEL
 ```
 
 ### 2. Download the Dataset (one-time)
@@ -176,7 +175,6 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 | `PORTKEY_CONFIG` | one of | Alternative: full Portkey config id |
 | `PORTKEY_BASE_URL` | no | Self-hosted Portkey gateway URL |
 | `LLM_MODEL` | no | Default generation model if `--model` is omitted |
-| `LLM_JUDGE_MODEL` | no | Default judge model if `--judge-model` is omitted (falls back to `LLM_MODEL`) |
 | `CLSI_HOST` | no | Default `clsi` (Docker internal) or `127.0.0.1` (host) |
 | `CLSI_PORT` | no | Default `3013` |
 | `LLM_CACHE` | no | `1`: every LLM call (planner, writers, agents, judge) is answered from the `llm_cache` Mongo collection when the same prompt was sent before; see below |
