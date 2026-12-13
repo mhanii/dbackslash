@@ -571,6 +571,19 @@ describe('planner', function () {
     expect(none.prompts[1]).to.include('reports nothing there')
   })
 
+  it('goes back to the table as it was when its first change breaks the project', async function () {
+    const table = '\\begin{table}\n\\caption{C}\n\\begin{tabular}{l}\na \\\\\nb \\\\\n\\end{tabular}\n\\end{table}'
+    const main = DOC.replace('We use a filter.', table)
+    const compile = d => {
+      const text = d['main.tex']
+      if (text.includes('longtable')) return { success: false, pageCount: null, errors: [{ message: 'longtable not in 1-column mode.' }] }
+      return text.includes('max totalheight') ? {} : { warnings: [{ message: `Float too large for page by 99.0pt on input line ${text.split('\n').indexOf('\\end{table}') + 1}.`, file: './main.tex' }] }
+    }
+    const { docs, steps } = await run({ 'main.tex': main }, [{ tasks: [['fit', 'main.tex', 'body']] }], { compile })
+    expect(docs['main.tex']).to.include('max totalheight').and.include('\\end{adjustbox}\n\\end{table}').and.not.include('longtable')
+    expect(steps).to.not.include('planner.write')
+  })
+
   // the run of 2026-12-07: two writers' fixes left a table of 19pt too wide at 15pt
   it('scales what a writer made a little too wide, without asking it again', async function () {
     const drawing = '\\begin{tikzpicture}\n\\node{a};\n\\end{tikzpicture}'

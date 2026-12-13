@@ -35,6 +35,11 @@ describe('latex/tables', function () {
     expect(breakTable(float(`\\small\n${tabularx}\n\\caption[s]{A {b}}\n\\label{t}\nSource: us.`))).to.equal(
       '{\\small\n\\begin{xltabular}{\\textwidth}{@{}>{\\bfseries}lX@{}}\n\\caption[s]{A {b}}\\label{t}\\\\\n\na & \\begin{tabular}{l}x\\end{tabular} \\\\\n\\end{xltabular}\nSource: us.\\par}'
     )
+    // only a first row with a rule under it and rows after it is a header
+    const repeats = rows => breakTable(float(`\\begin{tabular}{l}\n${rows}\n\\end{tabular}`))?.includes('\\endhead')
+    expect(repeats('\\hline\na \\\\\n\\hline\nb \\\\\n\\hline')).to.equal(true)
+    expect(repeats('\\hline\na \\\\\nb \\\\\nc \\\\\n\\hline')).to.equal(false)
+    expect(repeats('\\hline\na \\\\\n\\hline')).to.equal(false)
     const tabular = '\\begin{tabular}{l}a\\end{tabular}'
     for (const other of [float(tabular, 'figure'), float(tabular, 'table*'), float(`${tabular}\n${tabular}`), float(`\\resizebox{\\linewidth}{!}{${tabular}}`), float(`\\begin{adjustbox}{}${tabular}\\end{adjustbox}`), float(`${tabular}\\includegraphics{a}\\begin{itemize}\\item a\\end{itemize}`), float('no table')]) {
       expect(breakTable(other), other).to.equal(null)

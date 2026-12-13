@@ -128,9 +128,11 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   }
 
   await record('hddl', {}, { problem: plan.problem, steps: plan.steps })
-  let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
+  // code changes what is there already: the project as it is, to go back to
+  if (plan.actions.some(a => ['break-table', 'scale'].includes(a.name))) best = { ...(await inspect()), snapshot: draft.snapshot() }
+  let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
   let fixes = 0
   /** how many fixes in a row changed nothing */
   let same = 0

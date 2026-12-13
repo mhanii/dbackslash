@@ -133,7 +133,9 @@ export function breakTable(float) {
   const labels = around.map(text => label.exec(text)?.[0] ?? '').join('')
   const [before, after] = around.map(text => text.replace(label, '').replace(/\\centering\b/, '').trim())
   if (/\\begin\b|\\(resize|scale|make|par)box\b|\\caption/.test(maskComments(before + after)) || matchBrace(`{${before}}`, 0) !== before.length + 2) return null
-  const [header = ''] = /^(?:(?!\\begin)[\s\S])*?\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])/.exec(rows) ?? []
+  // the first row, if a rule is under it and rows follow
+  const first = /^(?:(?!\\begin|\\\\)[\s\S])*\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])/.exec(rows)?.[0] ?? ''
+  const header = rows.slice(first.length).includes('\\\\') ? first : ''
   const repeated = header && !/\\(label|footnote)\b/.test(header) ? `${header.trim()}\n\\endfirsthead\n${header.trim()}\n\\endhead` : header
   const long = env === 'tabularx' ? 'xltabular' : 'longtable'
   const top = [before, `\\begin{${long}}${body.slice(begin.index + begin[0].length, at)}`, caption && `${caption}${labels}\\\\`].filter(Boolean).join('\n')
