@@ -83,12 +83,11 @@ const BENCH_SINGLE_FILE_TOOLS = ['list_files', 'read_file', 'edit_file']
 
 const BENCH_COMPILE_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'compile_and_check']
 
-// OP2b: retrieval over the LaTeX2e manual, layered on the no-compiler
-// baseline and on the best OP2a arm so its effect can be isolated in both.
-// bench-refine with the PDF facts the htn arm's checks read
+// what the htn knows of its result, for the agents it is compared with
 const BENCH_PDF_TOOLS = [...BENCH_COMPILE_TOOLS, 'pdf_facts']
 
-const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
+// bench-refine with the manuals: the same prompt and tools, and search_docs
+const BENCH_RAG_TOOLS = [...BENCH_PDF_TOOLS, 'search_docs']
 
 const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
 
@@ -195,9 +194,9 @@ export const AGENT_REGISTRY = {
       'Benchmark Reflexion-style: single-file, draft → compile → fix loop driven by compiler errors.',
     systemPrompt: withAllowedTools(
       loadPrompt('bench-refine'),
-      BENCH_COMPILE_TOOLS
+      BENCH_PDF_TOOLS
     ),
-    allowedTools: BENCH_COMPILE_TOOLS,
+    allowedTools: BENCH_PDF_TOOLS,
     temperature: 0,
     maxSteps: 40,
   },
@@ -205,8 +204,8 @@ export const AGENT_REGISTRY = {
   'bench-rag': {
     name: 'bench-rag',
     description:
-      'Benchmark RAG (OP2b): single-file, manual lookup via search_docs before drafting, no compiler feedback.',
-    systemPrompt: withAllowedTools(loadPrompt('bench-rag'), BENCH_RAG_TOOLS),
+      'Benchmark RAG: bench-refine with search_docs over the LaTeX manuals, the same prompt.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_RAG_TOOLS),
     allowedTools: BENCH_RAG_TOOLS,
     temperature: 0,
     maxSteps: 40,
@@ -251,15 +250,6 @@ export const AGENT_REGISTRY = {
     plannerTools: PLANNER_TOOLS,
     writerTools: WRITER_TOOLS,
     soloWhenEmpty: true,
-  },
-
-  'bench-pdf': {
-    name: 'bench-pdf',
-    description: 'Benchmark bench-refine with pdf_facts: the same prompt, and the PDF facts bench-htn checks on.',
-    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_PDF_TOOLS),
-    allowedTools: BENCH_PDF_TOOLS,
-    temperature: 0,
-    maxSteps: 40,
   },
 
   'bench-htn': {

@@ -104,14 +104,13 @@ Defined in `services/llm-agent/app/js/agents/registry.js`; each is a prompt + to
 | `bench-cot` | Chain-of-Thought (plan first) | no | single |
 | `bench-selfcritique` | Self-Refine (self-critique loop) | no | single |
 | `bench-react` | ReAct (reason–act–observe) | yes | single |
-| `bench-refine` | Reflexion-style (draft–compile–fix) | yes | single |
+| `bench-refine` | Reflexion-style (draft–compile–fix), with `pdf_facts` since 14 Dec 2026 | yes | single |
 | `bench-multi` | decomposition into `\input` parts | yes | multi |
-| `bench-rag` | RAG (OP2b): `search_docs` manual lookup before drafting | no | single |
+| `bench-rag` | RAG: `bench-refine` plus `search_docs`, the same prompt. Runs before 14 Dec 2026 had its own prompt, no compiler and no `pdf_facts` | yes | single |
 | `bench-rag-refine` | RAG + Reflexion-style: lookup, draft–compile–fix, lookup on command errors | yes | single |
 | `bench-htn` | the HTN planner (`planner/`): plan, decomposition, writers at the same time, checks on the compiled result; `--features N` sets how many features the planner knows (default 50); `example-image` is its only image | yes | multi |
 | `bench-htn-auto` | `bench-htn`, but a document with no text yet is written by one writer (the planner plans it in parts when one answer cannot hold it) | yes | multi |
 | `bench-htn-solo` | `bench-htn` without the planner LLM: one writer for the whole file, with all the htn code | yes | multi |
-| `bench-pdf` | `bench-refine` plus `pdf_facts`, the same prompt (not planned) | yes | single |
 
 The planned arms (`bench-htn*`) reply by code, since no user reads it. Their runs are recorded as steps named `planner.*`, and the prompt of each LLM step is in the collection `agent_step_inputs`, not in the run (see [Types & Schemas](./types-and-schemas.md)). Run counts and scores: [htn-llm-research.md](./htn-llm-research.md).
 
