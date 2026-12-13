@@ -40,6 +40,7 @@
     (fits ?r - region)                         ; the page
     (lacks-package ?r - region)                ; a missing package explains its errors
     (can-repair ?r - region)                   ; code has a repair for an error in it, and none was undone
+    (can-break ?r - region)                    ; a table in it is too high for the page, and can go on on the next one
     (can-scale ?r - region))                   ; all that is too wide in it is images, tables or drawings that stay readable when scaled
 
   (:task edit             :parameters (?r - region))
@@ -131,16 +132,23 @@
     :precondition (compiles ?r)
     :ordered-subtasks (and))
 
+  ; three ways to make it fit, the best first: one that breaks the project is undone, and is none any more
+  (:method m-fit-break
+    :parameters (?r - region)
+    :task (fit-region ?r)
+    :precondition (and (not (fits ?r)) (can-break ?r))
+    :ordered-subtasks (and (t1 (break-table ?r))))
+
   (:method m-fit-scale
     :parameters (?r - region)
     :task (fit-region ?r)
-    :precondition (and (not (fits ?r)) (can-scale ?r))
+    :precondition (and (not (fits ?r)) (not (can-break ?r)) (can-scale ?r))
     :ordered-subtasks (and (t1 (scale ?r))))
 
   (:method m-fit-text
     :parameters (?r - region)
     :task (fit-region ?r)
-    :precondition (and (not (fits ?r)) (not (can-scale ?r)))
+    :precondition (and (not (fits ?r)) (not (can-break ?r)) (not (can-scale ?r)))
     :ordered-subtasks (and (t1 (write ?r))))
 
   (:method m-fit-done
@@ -228,6 +236,7 @@
   (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
   (:action load-missing      :parameters (?r - region) :effect (compiles ?r))
   (:action repair            :parameters (?r - region) :effect (compiles ?r))
+  (:action break-table       :parameters (?r - region) :effect (fits ?r))
   (:action scale             :parameters (?r - region) :effect (fits ?r))
   (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
   (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))

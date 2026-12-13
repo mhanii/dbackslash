@@ -150,8 +150,11 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
       if (repaired) undone = true
       else {
         worse = texts
-        // what code scaled may be why: the next one is the writer's
-        for (const f of best.failures) f.box = null
+        // the way code made it fit may be why: the next one is tried
+        for (const f of best.failures) {
+          if (f.table) f.table = null
+          else f.box = null
+        }
       }
     }
     if (undone) for (const f of best.failures) f.canRepair = false
@@ -163,7 +166,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const actions = solved.actions ?? []
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
     // what code does alone costs no call
-    const free = actions.length > 0 && actions.every(a => a.name === 'repair' || a.name === 'scale')
+    const free = actions.length > 0 && actions.every(a => ['repair', 'break-table', 'scale'].includes(a.name))
     const ends = same > (best.broken ? 1 : 0) || (!free && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
     const last = ends || unsaved.length > 0 || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })

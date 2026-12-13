@@ -353,7 +353,7 @@ Where the points go (2026-12-13; judge cost only):
 
 ## 7. What the HTN and the HDDL do, and what is publishable (2026-12-10)
 
-**What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 28 methods, 13 actions and 20 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
+**What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 29 methods, 14 actions and 21 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
 
 **Who writes what.** The planner LLM never writes HDDL, which L2HP found valid in 1.3% of cases. It submits a typed plan: orders (a region, an intent, checks), features and tasks. Code turns it into a task network (`fitPlan`): code tasks first, then per order `edit`, `fix-error`, `fit-region`, ordered by the orders' `deps`. `htn.js` decomposes it, SHOP-style, on the facts as they are. One action, `write`, is done by an LLM writer; the other eleven by code.
 

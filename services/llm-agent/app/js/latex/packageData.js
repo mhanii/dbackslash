@@ -113,6 +113,7 @@ export const REQUIREMENTS = [
   { pkg: 'tabularx', envs: ['tabularx'] },
   { pkg: 'tabulary', envs: ['tabulary'] },
   { pkg: 'longtable', envs: ['longtable'] },
+  { pkg: 'xltabular', envs: ['xltabular'] },
   { pkg: 'tabularray', envs: ['tblr', 'longtblr'] },
   { pkg: 'threeparttable', envs: ['threeparttable', 'tablenotes'] },
   {

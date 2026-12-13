@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { fitFloat, fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
-import { columnWidths, tableSizes } from '../latex/tables.js'
+import { breakTable, columnWidths, tableSizes } from '../latex/tables.js'
 import { matching } from '../regexLimit.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
@@ -32,8 +32,8 @@ import { contentOf } from './draft.js'
  * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
- * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null}} Failure
- *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too wide, if code can scale it
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null, table?: string|null}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too big, if code can scale it; table: of one that is too high, if code can let it go on on the next page
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -254,6 +254,7 @@ export function regionFacts(failures, orders) {
     goes: id => !!orders.find(o => o.id === id)?.goes,
     'lacks-package': id => all(of('compiles', id), f => f.packages?.length),
     'can-repair': id => of('compiles', id).some(f => f.canRepair),
+    'can-break': id => of('fits', id).some(f => f.table),
     'can-scale': id => all(of('fits', id), f => f.box),
   }
 }
@@ -435,6 +436,12 @@ function compileError(e, draft) {
   return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
 }
 
+/** @param {ReturnType<typeof tooBig>[number]} big */
+const floatOf = big => big.lines.slice(big.from - 1, big.to).join('\n').trim()
+
+/** The source of a table that is too high and can go on on the next page. @param {ReturnType<typeof tooBig>[number]} big @param {string} region  its text */
+export const breakable = (big, region) => (big.high && region.includes(floatOf(big)) && breakTable(floatOf(big)) ? floatOf(big) : null)
+
 /**
  * The source of what code can scale to make it fit: the only image of the
  * region, the table or drawing that the log measured, or a figure or table that
@@ -444,7 +451,7 @@ function compileError(e, draft) {
  */
 export function scalable(big, region) {
   if (big.high) {
-    const float = big.lines.slice(big.from - 1, big.to).join('\n').trim()
+    const float = floatOf(big)
     return big.pt <= MAX_SCALED_HIGH_PT && region.includes(float) && fitFloat(float) !== float ? float : null
   }
   const images = region.match(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/g) ?? []
@@ -595,7 +602,8 @@ function overflows(compiled, draft, orders) {
       // a float that was there before grows with the region written inside it
       const inside = () => b.lines.slice(b.from, b.to).map((_, i) => regionOf(b.file, b.from + 1 + i)).find(id => id && orders.some(o => o.id === id))
       const id = regionOf(b.file, b.from) ?? (b.high ? inside() : null) ?? null
-      return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
+      const region = b.file.segments.find(s => id && s.id === id)?.text ?? ''
+      return { fact: 'fits', id, box: scalable(b, region), table: breakable(b, region), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
 }

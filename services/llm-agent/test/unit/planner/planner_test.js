@@ -296,6 +296,33 @@ describe('planner', function () {
     expect(late.docs['main.tex']).to.include('\nSplit, asked.\n')
   })
 
+  it('lets a table that is too high go on on the next page; else scales it; else asks the writer', async function () {
+    const table = '\\begin{table}[t]\n\\centering\n\\caption{C}\\label{t}\n\\begin{tabular}{ll}\n\\toprule\na & b \\\\\n\\midrule\nc & d \\\\\n\\bottomrule\n\\end{tabular}\n\\end{table}'
+    const tall = d => ({ warnings: [{ message: `Float too large for page by 99.0pt on input line ${d['main.tex'].split('\n').findIndex(l => l === '\\end{table}') + 1}.`, file: './main.tex' }] })
+    const broken = { success: false, pageCount: null, errors: [{ message: 'longtable not in 1-column mode.' }] }
+    const attempt = async (...fail) => {
+      const tried = []
+      const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, region('w1', table), region('w1', 'Split.')], {
+        compile: d => {
+          const way = ['longtable}{', 'max totalheight', '\\end{table}'].findIndex(x => d['main.tex'].includes(x))
+          tried.push(way)
+          return fail.includes(way) ? broken : way === 2 ? tall(d) : {}
+        },
+      })
+      restoreFetch()
+      return { tried, text: docs['main.tex'] }
+    }
+    const first = await attempt()
+    expect(first.tried).to.deep.equal([2, 0])
+    expect(first.text).to.include('{\\begin{longtable}{ll}\n\\caption{C}\\label{t}\\\\\n\\toprule\na & b \\\\\n\\midrule\n\\endfirsthead\n\\toprule\na & b \\\\\n\\midrule\n\\endhead\nc & d').and.include('\\usepackage{longtable}')
+    const second = await attempt(0)
+    expect(second.tried).to.deep.equal([2, 0, 1])
+    expect(second.text).to.include('\\end{adjustbox}\n\\end{table}').and.not.include('longtable')
+    const third = await attempt(0, 1)
+    expect(third.tried).to.deep.equal([2, 0, 1, -1])
+    expect(third.text).to.include('\nSplit.\n').and.not.include('adjustbox')
+  })
+
   it('does not give up after two fixes while the project does not compile', async function () {
     const compile = d => (d['main.tex'].includes('good') ? {} : { success: false, pageCount: null, errors: [{ message: d['main.tex'].match(/bad\d/)?.[0] ?? 'Bad.' }] })
     const attempt = async texts => {
