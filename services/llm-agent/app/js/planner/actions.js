@@ -1,7 +1,8 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitFloat, fitImages, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitFloat, fitImages, hasEntry, loadedBibFiles, missingPackages, missingSetup, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
+import { breakTable } from '../latex/tables.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
@@ -39,6 +40,13 @@ export const ACTIONS = {
     if (!found) return
     segment.text = found.text
     for (const line of found.setup) onRoot(draft, text => addSetup(text, line))
+  },
+  'break-table': ({ draft, failures }, id) => {
+    const segment = draft.segments.find(s => s.id === id)
+    if (!segment) return
+    for (const table of new Set(failures.flatMap(f => (f.id === id && f.table) || []))) segment.text = segment.text.replace(table, () => breakTable(table) ?? table)
+    for (const [name, options] of missingPackages(segment.text, draft.root?.text ?? '')) onRoot(draft, text => addPackage(text, name, options))
+    for (const line of missingSetup(segment.text, draft.root?.text ?? '')) onRoot(draft, text => addSetup(text, line))
   },
   scale: ({ draft, failures }, id) => {
     const segment = draft.segments.find(s => s.id === id)

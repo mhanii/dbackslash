@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { tableSizes } from '../../../app/js/latex/tables.js'
+import { breakTable, tableSizes } from '../../../app/js/latex/tables.js'
 
 const size = text => tableSizes(text).map(t => `${t.rows}x${t.cols}`)
 
@@ -26,5 +26,25 @@ describe('latex/tables', function () {
 
   it('does not count what environments inside a cell hold', function () {
     expect(size('\\begin{tabular}{p{2cm}l}\\begin{itemize}\\item a \\begin{aligned}x &= 1 \\\\ y &= 2\\end{aligned}\\end{itemize} & b \\\\\\end{tabular}')).to.deep.equal(['1x2'])
+  })
+
+  it('breakTable keeps the settings, and leaves alone what is more than one table', function () {
+    const float = (inside, env = 'table') => `\\begin{${env}}[htbp]\n${inside}\n\\end{${env}}`
+    const tabularx = '\\begin{tabularx}{\\textwidth}{@{}>{\\bfseries}lX@{}}\na & \\begin{tabular}{l}x\\end{tabular} \\\\\n\\end{tabularx}'
+    // the label after the table, a table in a cell, no header to repeat
+    expect(breakTable(float(`\\small\n${tabularx}\n\\caption[s]{A {b}}\n\\label{t}\nSource: us.`))).to.equal(
+      '{\\small\n\\begin{xltabular}{\\textwidth}{@{}>{\\bfseries}lX@{}}\n\\caption[s]{A {b}}\\label{t}\\\\\n\na & \\begin{tabular}{l}x\\end{tabular} \\\\\n\\end{xltabular}\nSource: us.\\par}'
+    )
+    // only a first row with a rule under it and rows after it is a header
+    const repeats = rows => breakTable(float(`\\begin{tabular}{l}\n${rows}\n\\end{tabular}`))?.includes('\\endhead')
+    expect(repeats('\\hline\na \\\\\n\\hline\nb \\\\\n\\hline')).to.equal(true)
+    expect(repeats('\\toprule\n\\textbf{Set \\{} & {{{{a}}}} \\\\\n\\midrule\nb \\\\')).to.equal(true)
+    expect(repeats('\\toprule\n\\makecell{a\\\\A} \\\\[2pt]\n\\midrule\nb \\\\')).to.equal(true)
+    expect(repeats('\\hline\na \\\\\nb \\\\\nc \\\\\n\\hline')).to.equal(false)
+    expect(repeats('\\hline\na \\\\\n\\hline')).to.equal(false)
+    const tabular = '\\begin{tabular}{l}a\\end{tabular}'
+    for (const other of [float(tabular, 'figure'), float(tabular, 'table*'), float(`${tabular}\n${tabular}`), float(`\\resizebox{\\linewidth}{!}{${tabular}}`), float(`\\begin{adjustbox}{}${tabular}\\end{adjustbox}`), float(`${tabular}\\includegraphics{a}\\begin{itemize}\\item a\\end{itemize}`), float('no table')]) {
+      expect(breakTable(other), other).to.equal(null)
+    }
   })
 })

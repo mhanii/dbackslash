@@ -1,6 +1,6 @@
 // @ts-check
 
-import { maskComments } from './structure.js'
+import { maskComments, matchBrace } from './structure.js'
 
 const GROUP = String.raw`\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}`
 // the width some tables take before their columns
@@ -94,4 +94,64 @@ export function columnWidths(text) {
     const shares = cols.reduce((n, c) => n + (c.share ?? 0), 0)
     return cols.map(c => c.width ?? (c.share != null ? (Math.max(total - fixed, 0) * c.share) / shares : null))
   })
+}
+
+/** The first row with the rule under it, or ''. A \\ inside braces (\makecell) ends no row. @param {string} rows */
+function ruledRow(rows) {
+  let i = 0
+  while (i < rows.length && !rows.startsWith('\\\\', i)) {
+    if (rows.startsWith('\\begin', i)) return ''
+    if (rows[i] === '{') {
+      i = matchBrace(rows, i)
+      if (i === -1) return ''
+    } else i += rows[i] === '\\' ? 2 : 1
+  }
+  const rule = /^\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])/.exec(rows.slice(i))
+  return rule ? rows.slice(0, i + rule[0].length) : ''
+}
+
+/**
+ * The table of a float as one that continues on the next page, with its caption
+ * and its header on every page: null when the float has more than settings, a
+ * caption and one table.
+ * @param {string} float
+ * @returns {string|null}
+ */
+export function breakTable(float) {
+  const body = /^\\begin\{table\}(?:\[[^\]]*\])?([\s\S]*)\\end\{table\}$/.exec(float)?.[1]
+  const begin = /\\begin\{(tabularx|tabular)\}(?:\[[^\]]*\])?/.exec(body ?? '')
+  if (!body || !begin) return null
+  const [, env] = begin
+  let at = begin.index + begin[0].length
+  // the width of a tabularx, and the columns
+  for (let i = env === 'tabularx' ? 2 : 1; i; i--) {
+    const open = body.indexOf('{', at)
+    if (open === -1 || body.slice(at, open).trim()) return null
+    at = matchBrace(body, open)
+    if (at === -1) return null
+  }
+  // where it ends: there may be tables in its cells
+  let depth = 0
+  const end = [...body.matchAll(new RegExp(`\\\\(begin|end)\\{${env}\\}`, 'g'))].find(m => (depth += m[1] === 'begin' ? 1 : -1) === 0)?.index ?? -1
+  if (end < at) return null
+  const rows = body.slice(at, end)
+  let caption = ''
+  const around = [body.slice(0, begin.index), body.slice(end + `\\end{${env}}`.length)].map(text => {
+    const found = /\\caption\*?\s*(?:\[[^\]]*\])?\s*\{/.exec(text)
+    const stop = found ? matchBrace(text, found.index + found[0].length - 1) : -1
+    if (!found || stop === -1) return text
+    caption = text.slice(found.index, stop)
+    return text.slice(0, found.index) + text.slice(stop)
+  })
+  const label = /\\label\s*\{[^{}]*\}/
+  const labels = around.map(text => label.exec(text)?.[0] ?? '').join('')
+  const [before, after] = around.map(text => text.replace(label, '').replace(/\\centering\b/, '').trim())
+  if (/\\begin\b|\\(resize|scale|make|par)box\b|\\caption/.test(maskComments(before + after)) || matchBrace(`{${before}}`, 0) !== before.length + 2) return null
+  // the first row, if a rule is under it and rows follow
+  const first = ruledRow(rows)
+  const header = rows.slice(first.length).includes('\\\\') ? first : ''
+  const repeated = header && !/\\(label|footnote)\b/.test(header) ? `${header.trim()}\n\\endfirsthead\n${header.trim()}\n\\endhead` : header
+  const long = env === 'tabularx' ? 'xltabular' : 'longtable'
+  const top = [before, `\\begin{${long}}${body.slice(begin.index + begin[0].length, at)}`, caption && `${caption}${labels}\\\\`].filter(Boolean).join('\n')
+  return `{${top}\n${repeated}${rows.slice(header.length)}\\end{${long}}\n${after}\\par}`
 }
