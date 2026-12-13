@@ -5,7 +5,7 @@ import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
-import { contentOf, textsOf } from './draft.js'
+import { contentOf, imagePlaces, textsOf } from './draft.js'
 
 /**
  * @typedef {{draft: import('./draft.js').Draft, plan: import('./plan.js').Plan, failures: import('./checks.js').Failure[]}} Project  failures: what the actions are for
@@ -72,7 +72,8 @@ export const ACTIONS = {
     if (target && !bibs.some(f => hasEntry(f.text, key))) target.text = addEntry(target.text, key, entry)
   },
   'update-references': ({ draft }, from, to) => {
-    for (const s of draft.segments) s.text = renameReferences(s.text, from, to)
+    const places = imagePlaces(draft)
+    for (const s of draft.segments) s.text = renameReferences(s.text, from, to, places)
   },
   'move-file': async ({ draft }, from, to) => {
     const result = await moveFile({ oldPath: from, newPath: to }, draft.ctx)

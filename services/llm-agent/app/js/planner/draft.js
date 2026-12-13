@@ -1,5 +1,6 @@
 // @ts-check
 
+import { graphicsFolders } from '../latex/ops.js'
 import { createFile } from '../tools/create_file.js'
 import { sendEdit } from '../tools/edit_file.js'
 import { fetchDocContent, fetchDocs } from '../tools/utils.js'
@@ -25,6 +26,12 @@ export const contentOf = f => f.segments.map(s => s.text).join('')
 
 /** @param {Draft} draft */
 export const textsOf = draft => draft.files.map(f => ({ file: f, path: f.path, text: contentOf(f) }))
+
+/** What says which image a name is (latex/ops.js renameReferences). @param {Draft} draft */
+export const imagePlaces = draft => ({
+  folders: graphicsFolders(textsOf(draft).map(f => f.text).join('\n')),
+  files: (draft.ctx.context?.files ?? []).map(f => f.path),
+})
 
 export class Draft {
   /**
