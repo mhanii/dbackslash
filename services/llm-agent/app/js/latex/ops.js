@@ -114,6 +114,24 @@ export function missingSetup(text, root) {
 /** At the end of the preamble; `root` may be the preamble alone. @param {string} root @param {string} line */
 export const addSetup = (root, line) => (root.includes('\\begin{document}') ? root.replace('\\begin{document}', () => `${line}\n\\begin{document}`) : `${root.trimEnd()}\n${line}\n`)
 
+const PAGE_PACKAGES = ['geometry', 'fullpage', 'a4wide', 'vmargin', 'typearea']
+const SETS_PAGE = /\\(?:set|addto)length\s*\{?\s*\\(?:textwidth|oddsidemargin|hoffset)\b|\\textwidth\s*=?\s*\d/
+const CAPTION_ABOVE = /\\begin\{table\*?\}(?:(?!\\end\{table)[\s\S])*?\\caption\b(?:(?!\\end\{table)[\s\S])*?\\begin\{tabular/
+
+/**
+ * The page of a new document, where its text says nothing about it. LaTeX's own
+ * has margins of 4.5cm, and no space between a table and the caption above it.
+ * @param {string} root
+ * @param {string} text  of the whole document
+ */
+export function addPageDefaults(root, text) {
+  const masked = maskComments(root)
+  if (!/^(article|report|book)$/.test(CLASS.exec(masked)?.[2].trim() ?? '')) return root
+  const paged = SETS_PAGE.test(masked) || PAGE_PACKAGES.some(p => hasPackage(root, p)) ? root : addPackage(root, 'geometry', 'margin=1in')
+  const isTight = CAPTION_ABOVE.test(maskComments(text)) && !hasPackage(root, 'caption') && !masked.includes('\\belowcaptionskip')
+  return isTight ? addPackage(paged, 'caption', 'tableposition=top') : paged
+}
+
 /**
  * Packages `text` needs that `root` does not load (packageData.js).
  * @param {string} text
