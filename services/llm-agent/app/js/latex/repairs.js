@@ -1,5 +1,7 @@
 // @ts-check
 
+import { maskComments } from './structure.js'
+
 const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
 
 /**
@@ -25,13 +27,14 @@ const REPAIRS = [
     on: /Misplaced \\(noalign|omit|crcr)|Extra alignment tab|no line here to end/,
     fix: text =>
       text
-        .replace(/\\\\(\[[^\]]*\])?(?=[ \t]*(?:%.*)?\n\s*\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1')
-        .replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash'),
+        .replace(/\\\\(\[[^\]]*\])?(?=\s*(?:%.*\n\s*)?\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1')
+        .replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash')
+        .replace(/(&\s*\\(?:centering|raggedright|raggedleft))(?![a-zA-Z]|\s*\\arraybackslash)/g, '$1\\arraybackslash'),
   },
   {
-    // nothing is left to end after a paragraph
+    // nothing is left to end after a paragraph; in a table it ends the row
     on: /no line here to end/,
-    fix: text => text.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : '')),
+    fix: text => outsideTables(text, t => t.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : ''))),
   },
   {
     // "the table is \linewidth wide": a length named in a sentence is read as one
@@ -91,6 +94,21 @@ const REPAIRS = [
 ]
 
 const CAPTION_FONTS = new Map([['itshape', 'it'], ['italic', 'it'], ['bfseries', 'bf'], ['bold', 'bf'], ['scshape', 'sc'], ['sffamily', 'sf'], ['ttfamily', 'tt']])
+
+/** Change what is in no table; the \end of one goes with what follows it. @param {string} text @param {(text: string) => string} change */
+function outsideTables(text, change) {
+  let out = ''
+  let at = 0
+  let depth = 0
+  for (const m of maskComments(text).matchAll(/\\(begin|end)\{(?:tabularx|tabular|longtable|xltabular)\}/g)) {
+    if (m[1] === 'begin' ? depth++ === 0 : --depth === 0) {
+      const part = text.slice(at, m.index)
+      out += m[1] === 'begin' ? change(part) : part
+      at = m.index
+    }
+  }
+  return out + (depth ? text.slice(at) : change(text.slice(at)))
+}
 
 /** Change the argument that begins where each match ends. @param {string} text @param {RegExp} opening @param {(argument: string) => string} change */
 function inArguments(text, opening, change) {

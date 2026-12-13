@@ -1,6 +1,6 @@
 // @ts-check
 
-import { maskComments } from './structure.js'
+import { maskComments, matchBrace } from './structure.js'
 import { AFTER_HYPERREF, CLASS_LOADS, OPTION_REQUIREMENTS, PACKAGE_LOADS, REQUIREMENTS } from './packageData.js'
 
 /**
@@ -101,13 +101,31 @@ export function missingClassOptions(text, root) {
 
 const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}'
 
+/** The commands the document defines, each with the groups after its name: what it takes, and its body. @param {string} text */
+function definitions(text) {
+  return [...text.matchAll(/\\(?:(?:(?:new|renew|provide)command\*?|NewDocumentCommand)\s*\{?\s*\\([a-zA-Z]+)\s*\}?|def\s*\\([a-zA-Z]+)[^{}]*)/g)].map(m => {
+    const start = m.index + m[0].length
+    let at = start
+    for (let next; (next = /^\s*(?:\[[^\]]*\]|\{)/.exec(text.slice(at))); ) {
+      const end = next[0].endsWith('{') ? matchBrace(text, at + next[0].length - 1) : at + next[0].length
+      if (end === -1) break
+      at = end
+    }
+    return { name: m[1] ?? m[2], text: text.slice(start, at) }
+  })
+}
+
 /**
  * The line `root` needs for \captionof in the cells of a longtable: longtable
  * gives \caption another meaning there, and \captionof uses it.
  * @param {string} text @param {string} root @returns {string[]}
  */
 export function missingSetup(text, root) {
-  const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => m[2].includes('\\captionof'))
+  const all = maskComments(`${root}\n${text}`)
+  // written there, or by a command of the document's own
+  const commands = ['captionof', ...definitions(all).filter(d => d.text.includes('\\captionof')).map(d => d.name)]
+  const used = new RegExp(`\\\\(?:${commands.join('|')})(?![a-zA-Z])`)
+  const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => used.test(m[2]))
   return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []
 }
 
