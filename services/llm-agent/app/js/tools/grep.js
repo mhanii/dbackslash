@@ -1,5 +1,6 @@
 // @ts-check
 import logger from '@overleaf/logger'
+import { matching } from '../regexLimit.js'
 import { docUpdaterUrl } from './utils.js'
 
 const HARD_MAX_RESULTS = 500
@@ -133,26 +134,24 @@ export async function grep(
   const perFile = await Promise.all(
     files.map(async f => {
       try {
-        const lines = await fetchDocLines(ctx.projectId, f.docId)
-        if (lines == null) return []
-        const hits = []
-        for (let i = 0; i < lines.length; i++) {
-          if (re.test(lines[i])) {
-            hits.push(`${f.path}:${i + 1}:${lines[i]}`)
-          }
-        }
-        return hits
+        return { path: f.path, lines: (await fetchDocLines(ctx.projectId, f.docId)) ?? [] }
       } catch (err) {
         logger.warn({ err, docId: f.docId, projectId: ctx.projectId }, 'grep: failed to fetch doc')
-        return []
+        return { path: f.path, lines: [] }
       }
     })
   )
 
   const results = []
-  for (const hits of perFile) {
-    for (const h of hits) {
-      results.push(h)
+  for (const { path, lines } of perFile) {
+    let hits
+    try {
+      hits = matching(re, lines)
+    } catch {
+      return 'The pattern takes too long to match. Use a simpler one.'
+    }
+    for (const i of hits) {
+      results.push(`${path}:${i + 1}:${lines[i]}`)
       if (results.length >= cap) return results.join('\n')
     }
   }

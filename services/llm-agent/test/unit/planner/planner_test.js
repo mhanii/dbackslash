@@ -119,6 +119,18 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\documentclass[twoside]{article}\n\\usepackage[margin=2cm]{geometry}')
   })
 
+  it('adds the class option without which LaTeX says the written text does nothing', async function () {
+    const useless = line => ({ message: `Package fancyhdr Warning: \\fancyhead's \`E' option without twoside option is useless. Please consider using the \`twoside' option on input line ${line}.`, file: './main.tex', line })
+    const doc = '\\documentclass{article}\n\\usepackage{fancyhdr}\n\\fancyhead[LE]{Left}\n\\begin{document}\nHi.\n\\end{document}'
+    const compile = d => ({ warnings: d['main.tex'].includes('twoside') ? [] : [useless(3)] })
+    const { docs, steps } = await run({}, [{ orders: [order('w1', 'new')] }, region('w1', doc)], { compile })
+    expect(docs['main.tex'].trim()).to.equal(doc.replace('{article}', '[twoside]{article}'))
+    expect(steps.filter(s => s === 'planner.write')).to.have.length(1)
+    // a header that was there before stays as its author left it
+    const old = await run({ 'main.tex': doc }, [{ orders: [order('w1', 'par:1')] }, region('w1', 'Bye.')], { compile })
+    expect(old.docs['main.tex']).to.equal(doc.replace('Hi.', 'Bye.'))
+  })
+
   it('repairs the preamble of the document the reply names', async function () {
     const { docs } = await run(
       { 'a.tex': DOC, 'b.tex': DOC },

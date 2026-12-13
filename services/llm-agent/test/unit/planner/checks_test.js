@@ -26,6 +26,8 @@ describe('planner/checks', function () {
     expect(passes('source_contains', { text: 'a_b' }, 'x a_b')).to.equal(true)
     expect(passes('source_contains', { text: 'a_b', absent: true }, 'x a_b')).to.equal(false)
     expect(passes('source_regex', { pattern: '(?i)HELLO' }, 'hello')).to.equal(true)
+    // a pattern that backtracks for minutes is given up
+    expect(() => passes('source_regex', { pattern: '(a+)+$' }, `${'a'.repeat(40)}b`)).to.throw('timed out')
     expect(passes('env_count', { name: 'figure', equals: 2 }, '\\begin{figure}\\end{figure}\\begin{figure}[h]\\end{figure}%\\begin{figure}')).to.equal(true)
     expect(passes('env_count', { name: 'section', min: 2 }, '\\section{A}\\section*{B}\\subsection{C}')).to.equal(true)
     expect(passes('env_count', { name: 'table', max: 0 }, 'none')).to.equal(true)

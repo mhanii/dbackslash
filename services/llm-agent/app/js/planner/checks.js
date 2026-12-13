@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
 import { fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { columnWidths, tableSizes } from '../latex/tables.js'
+import { matching } from '../regexLimit.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { fetchPdfText } from '../pdf/fetch.js'
 import { analyzePdf, overfull, reportLines, UNDEFINED_REF } from '../pdf/facts.js'
@@ -100,7 +101,7 @@ export const CHECKS = {
   source_regex: {
     says: p => `${p.absent ? 'must NOT match' : 'must match'} the JavaScript regular expression /${p.pattern}/${p.flags ?? ''}`,
     run: (p, e) => {
-      const found = regex(p).test(e.text)
+      const found = matching(regex(p), [e.text]).length > 0
       return [found === !p.absent, found ? 'it matches' : 'it does not match']
     },
   },
@@ -259,7 +260,7 @@ export function regionFacts(failures, orders) {
  * @param {Pick<import('./plan.js').Plan, 'orders'|'checks'>} plan
  * @param {Build} [build]
  * @param {AbortSignal} [signal]
- * @returns {Promise<{failures: Failure[], checked: number, broken: number, evidence: Omit<Evidence, 'text'>}>}
+ * @returns {Promise<{failures: Failure[], options: string[], checked: number, broken: number, evidence: Omit<Evidence, 'text'>}>}
  *   broken: 0 when it compiles, more without a PDF than with errors
  */
 export async function judge(draft, plan, build = { compile: compileAndCheck, pdf: fetchPdfText }, signal) {
@@ -296,7 +297,7 @@ export async function judge(draft, plan, build = { compile: compileAndCheck, pdf
   failures.push(...[...new Map(causes(errors, draft).map(e => compileError(e, draft)).map(f => [f.text, f])).values()].slice(0, 8))
   if (!compiled.success && !errors.length) failures.push({ fact: 'compiles', id: null, text: `the project does not compile: ${compiled.hint ?? compiled.status}` })
   if (!errors.length) failures.push(...overflows(compiled, draft, plan.orders), ...undefinedReferences(compiled, draft), ...labelsOnDrawings(pdf, draft, plan.orders))
-  return { failures, checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
+  return { failures, options: missingOptions(compiled, draft), checked: checked + 3, broken: (compiled.pageCount ? 0 : 2) + (errors.length ? 1 : 0), evidence }
 }
 
 const squeeze = text => text.replace(/\s+/g, ' ').trim()
@@ -375,7 +376,7 @@ function regionOf(file, line) {
   return null
 }
 
-/** A check the planner wrote wrong (an invalid pattern) is not the document's fault. */
+/** A check the planner wrote wrong (a pattern that is invalid, or too slow) is not the document's fault. */
 function verdict(kind, params, evidence) {
   try {
     return CHECKS[kind].run(params, evidence)
@@ -590,6 +591,15 @@ function duplicates(draft) {
     for (const p of paragraphs(s.text)) if (!s.original.includes(p) && count(now, p) > Math.max(1, count(before, p))) found.set(p, s.id)
   }
   return [...found].slice(0, 3).map(([p, id]) => ({ fact: 'kept', id, text: `the same paragraph must not be in the document twice; if it replaced another one, put that back: "${p.slice(0, 120)}..."` }))
+}
+
+/** The class options without which, LaTeX says, something that was written does nothing: "`E' option without twoside option is useless". */
+function missingOptions(compiled, draft) {
+  return (compiled.warnings ?? []).flatMap(w => {
+    const option = /without (\w+) option is useless/.exec(w.message)?.[1]
+    const { file, lines } = source(w, draft)
+    return option && file && !file.original.split('\n').includes(lines[errorLine(w) - 1]) ? [option] : []
+  })
 }
 
 /** Undefined \ref and \cite keys, in the text that was written. */
