@@ -200,7 +200,10 @@ export function addTikzLibrary(root, library) {
  */
 export function takePackages(text) {
   const packages = []
-  const rest = text.replace(/^[ \t]*\\usepackage\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}[ \t]*\n?/gm, (_, options, names) => {
+  const masked = maskComments(text)
+  const rest = text.replace(/^[ \t]*\\usepackage\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}[ \t]*\n?/gm, (line, options, names, /** @type {number} */ at) => {
+    // in a listing it is an example
+    if (!masked.slice(at, at + line.length).trim()) return line
     for (const name of list(names)) packages.push([name, options ?? ''])
     return ''
   })
@@ -253,6 +256,9 @@ export const fitFloat = float =>
   /\\begin\s*\{adjustbox\}/.test(float) ? float : float.replace(FLOAT, (_, begin, _name, body, end) => `${begin}\n\\begin{adjustbox}{minipage=\\linewidth,max totalheight=.98\\textheight,center}${body.trimEnd()}\n\\end{adjustbox}\n${end}`)
 
 // ── bibliography ──
+
+/** @param {string} text @param {string} key */
+export const hasLabel = (text, key) => new RegExp(`\\\\label\\s*\\{${escape(key)}\\}|\\blabel\\s*=\\s*\\{?${escape(key)}\\s*[,}\\]]`).test(text)
 
 /** @param {string} text @param {string} key */
 export const hasEntry = (text, key) => new RegExp(`\\\\bibitem\\s*(\\[[^\\]]*\\])?\\s*\\{${escape(key)}\\}|@\\w+\\s*\\{\\s*${escape(key)}\\s*,`).test(text)

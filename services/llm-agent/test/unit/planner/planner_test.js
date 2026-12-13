@@ -121,6 +121,15 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\documentclass[twoside]{article}\n\\usepackage[margin=2cm]{geometry}')
   })
 
+  it('loads no package for what the project used without loading it', async function () {
+    const write = async (project, text) => (await run({ 'main.tex': project }, [{ orders: [order('w1', 'par:1')] }, region('w1', text)], { replyByCode: true })).docs['main.tex']
+    // the class of the project has \citet, and nothing shows it
+    const own = DOC.replace('{article}', '{ourthesis}').replace('We use a filter.', 'We use a filter \\citet{a}.')
+    expect(await write(own, 'New text \\citet{a}.')).to.not.include('natbib')
+    expect(await write(own, 'New text \\citet{a}. \\toprule')).to.include('{booktabs}').and.not.include('natbib')
+    expect(await write(DOC, 'New text \\citet{a}.')).to.include('{natbib}')
+  })
+
   describe('a compile error', function () {
     const doc = body => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`
     const error = message => ({ success: false, errors: [{ message, file: 'main.tex', line: 3 }] })
@@ -567,9 +576,11 @@ describe('planner', function () {
 
   it('writes a region whose errors are not all missing packages', async function () {
     const broken = DOC.replace('Intro text.', '\\toprule\n\\foo')
-    const compile = d => ({ errors: d['main.tex'].includes('\\foo') ? [undefined, 4, 5].map(line => ({ message: 'Undefined control sequence.', file: 'main.tex', line })) : [] })
-    const { docs } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:1', '\\section{Intro}\n\\toprule')], { compile })
+    const errors = lines => lines.map(line => ({ message: 'Undefined control sequence.', file: 'main.tex', line }))
+    const compile = d => ({ errors: d['main.tex'].includes('\\foo') ? errors([undefined, 4, 5]) : d['main.tex'].includes('{booktabs}') ? [] : errors([4]) })
+    const { docs, steps } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:1', '\\section{Intro}\n\\toprule')], { compile })
     expect(docs['main.tex']).to.include('\\usepackage{booktabs}').and.not.include('\\foo')
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
   })
 
   it('fits what the log measures: an image, a table and a drawing by code', async function () {

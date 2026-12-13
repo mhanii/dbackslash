@@ -188,6 +188,21 @@ describe('planner/checks', function () {
     expect(v.failures[0].text).to.include('fig:a')
   })
 
+  it('does not blame the writer for a citation the project never had', async function () {
+    const failures = async (before, after, bib = '') => {
+      const draft = new Draft(/** @type {any} */ (makeCtx()), [{ path: 'main.tex', docId: 'd', content: before }, { path: 'refs.bib', docId: 'b', content: bib }])
+      draft.cut(draft.files[0], [{ id: 'w1', from: 0, to: before.length }])
+      Object.assign(draft.segments[0], { text: after, written: true })
+      return (await judge(draft, plan(), build({ warnings: [{ message: "Citation `todo' on page 1 undefined on input line 1.", file: 'main.tex' }] }))).failures
+    }
+    expect(await failures('Old \\cite{a, todo}.', 'New \\cite{todo}.')).to.deep.equal([])
+    expect(await failures('Old.', 'New \\cite{todo}.')).to.have.lengthOf(1)
+    // it was there, and the writer took it away
+    expect(await failures('Old \\cite{todo}. \\bibitem{todo} T.', 'New \\cite{todo}.')).to.have.lengthOf(1)
+    expect(await failures('Old \\ref{todo}. \\label{todo}', 'New \\ref{todo}.')).to.have.lengthOf(1)
+    expect(await failures('Old \\cite{todo}.', 'New \\cite{todo}.', '@book{todo, title={T}}')).to.have.lengthOf(1)
+  })
+
   it('finds an undefined reference by its line, and quotes it, not by a key found anywhere', async function () {
     // EA386585: "use \cref or \eqref" in prose is a reference to `o', which every region's text contains
     const draft = draftOf(DOC, 'They use \\cref or \\eqref.')

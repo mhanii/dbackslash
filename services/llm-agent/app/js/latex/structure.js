@@ -40,16 +40,20 @@ const HEADING_LEVELS = /** @type {const} */ ({
  * @property {number} toLine      1-based, inclusive
  */
 
+// what follows \begin on its line may be options, and stays
+const LISTING = /(\\begin\s*\{(verbatim\*?|[BL]?Verbatim|lstlisting|minted)\}[^\n]*\n)([\s\S]*?)(?=\\end\s*\{\2\})/g
+
 /**
- * Replace %-comments with spaces (same length) so offsets stay valid.
+ * Replace what LaTeX does not run, %-comments and the lines of code listings,
+ * with spaces (same length) so offsets stay valid.
  * `\%` is an escaped percent, not a comment.
  *
  * @param {string} content
  */
 export function maskComments(content) {
-  return content.replace(/(^|[^\\])(%[^\n]*)/g, (m, pre, comment) => {
-    return pre + ' '.repeat(comment.length)
-  })
+  return content
+    .replace(/(^|[^\\])(%[^\n]*)/g, (m, pre, comment) => pre + ' '.repeat(comment.length))
+    .replace(LISTING, (_, begin, _name, code) => begin + code.replace(/[^\n]/g, ' '))
 }
 
 /**

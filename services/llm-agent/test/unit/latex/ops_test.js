@@ -108,6 +108,13 @@ describe('latex/ops', function () {
     expect(missingPackages('\\citet{k}', addPackage(ROOT, 'biblatex'))).to.deep.equal([])
   })
 
+  it('leaves the code of a listing alone', function () {
+    const listing = '\\begin{verbatim}\n\\usepackage{tikz}\n\\toprule\n\\end{verbatim}\n'
+    expect(takePackages(`${listing}\\usepackage{a}\n`)).to.deep.equal({ text: listing, packages: [['a', '']] })
+    expect(missingPackages(listing, ROOT)).to.deep.equal([])
+    expect(missingPackages('\\begin{lstlisting}[language=TeX]\n\\toprule\n\\end{lstlisting} \\midrule', ROOT).map(([name]) => name)).to.have.members(['listings', 'booktabs'])
+  })
+
   it('takePackages moves \\usepackage lines out of a text', function () {
     expect(takePackages('a\n\\usepackage[table]{xcolor}\n\\usepackage{a, b}\nc')).to.deep.equal({ text: 'a\nc', packages: [['xcolor', 'table'], ['a', ''], ['b', '']] })
   })
