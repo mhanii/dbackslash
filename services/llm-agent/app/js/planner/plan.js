@@ -3,11 +3,11 @@
 import { jsonSchema, tool } from 'ai'
 import { z } from 'zod'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
-import { classOptions, entryKind, graphicsFolders, hasBibliography, hasEntry, hasPackage, lacksLabel, loadedBibFiles, loadsFile, renameReferences, stem, takesItem } from '../latex/ops.js'
+import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, lacksLabel, loadedBibFiles, loadsFile, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { Agent, searchEverywhere } from './agent.js'
-import { contentOf, textsOf } from './draft.js'
+import { contentOf, imagePlaces, textsOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
@@ -493,8 +493,8 @@ export const projectFacts = (draft, orders) => ({
   'has-bibliography': () => orders.some(o => o.path.endsWith('.bib')) || draft.segments.some(s => hasBibliography(s.text)),
   'has-document': () => draft.segments.some(s => maskComments(s.text).includes('\\end{document}')),
   'refers-to': path => {
-    const folders = graphicsFolders(textsOf(draft).map(f => f.text).join('\n'))
-    return draft.segments.some(s => renameReferences(s.text, path, 'renamed/', folders) !== s.text)
+    const places = imagePlaces(draft)
+    return draft.segments.some(s => renameReferences(s.text, path, 'renamed/', places) !== s.text)
   },
   'part-loaded': id => draft.segments.some(s => loadsFile(s.text, orders.find(o => o.id === id)?.path ?? '')),
 })

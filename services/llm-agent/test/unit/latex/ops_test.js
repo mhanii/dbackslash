@@ -118,6 +118,8 @@ describe('latex/ops', function () {
       ['\\bibliography{x,ch/a}', 'ch/a.bib', 'b.bib', '\\bibliography{x,b}'],
       ['\\usepackage[x]{mine}\\input{mine}', 'mine.sty', 'ours.sty', '\\usepackage[x]{ours}\\input{mine}'],
       ['\\documentclass[a4paper]{mine}', 'mine.cls', 'ours.cls', '\\documentclass[a4paper]{ours}'],
+      ['\\import{ch/}{a}', 'ch/a.pdf', 'ch/b.pdf', '\\import{ch/}{a}'],
+      ['\\import{ch/}{a.tex}', 'a.tex', 'b.tex', '\\import{ch/}{a.tex}'],
       // another file with the same name, and text that only shows the name
       ['\\input{plot}\\includegraphics{plot}', 'plot.pdf', 'fig.pdf', '\\input{plot}\\includegraphics{fig}'],
       ['\\texttt{a.py} \\myfile{a.py} \\addplot table[x=t] {a.py};', 'a.py', 'b.py', '\\texttt{a.py} \\myfile{b.py} \\addplot table[x=t] {b.py};'],
@@ -126,8 +128,13 @@ describe('latex/ops', function () {
     for (const [text, from, to, expected] of all) expect(renameReferences(text, from, to)).to.equal(expected)
     const folders = graphicsFolders('\\graphicspath{{./img/}{old/}} % \\graphicspath{{no/}}')
     expect(folders).to.deep.equal(['img/', 'old/'])
-    expect(renameReferences('\\includegraphics{logo}', 'img/logo.png', 'img/mark.png', folders)).to.equal('\\includegraphics{mark}')
-    expect(renameReferences('\\includegraphics{logo.png}', 'img/logo.png', 'figs/logo.png', folders)).to.equal('\\includegraphics{figs/logo.png}')
+    expect(renameReferences('\\includegraphics{logo}', 'img/logo.png', 'img/mark.png', { folders })).to.equal('\\includegraphics{mark}')
+    expect(renameReferences('\\includegraphics{logo.png}', 'img/logo.png', 'figs/logo.png', { folders })).to.equal('\\includegraphics{figs/logo.png}')
+    // two files with one name: the one in the main folder is found first
+    const two = { folders, files: ['logo.png', 'img/logo.png'] }
+    for (const name of ['logo', 'logo.png']) expect(renameReferences(`\\includegraphics{${name}}`, 'img/logo.png', 'img/mark.png', two)).to.equal(`\\includegraphics{${name}}`)
+    expect(renameReferences('\\includegraphics{logo}', 'logo.png', 'mark.png', two)).to.equal('\\includegraphics{mark}')
+    expect(renameReferences('\\includegraphics{logo}', 'img/logo.png', 'img/mark.png', { folders, files: ['mark.pdf', 'img/logo.png'] })).to.equal('\\includegraphics{img/mark}')
     expect(renameReferences('\\includegraphics[width=1cm]{old.png}', 'old.png', 'new.png')).to.equal('\\includegraphics[width=1cm]{new.png}')
   })
 
