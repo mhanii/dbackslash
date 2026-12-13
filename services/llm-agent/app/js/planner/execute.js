@@ -162,12 +162,14 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
     const actions = solved.actions ?? []
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
-    const ends = same > (best.broken ? 1 : 0) || (!repaired && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
+    // what code does alone costs no call
+    const free = actions.length > 0 && actions.every(a => a.name === 'repair' || a.name === 'scale')
+    const ends = same > (best.broken ? 1 : 0) || (!free && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
     const last = ends || unsaved.length > 0 || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
     if (last) break
     await record('hddl', {}, { problem: solved.problem, steps: solved.steps })
-    if (!repaired) fixes++
+    if (!free) fixes++
     unsaved = await perform(actions, { failures: best.failures, worse, evidence: best.evidence })
   }
   // the last fix may have been undone
