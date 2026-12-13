@@ -350,12 +350,28 @@ describe('planner', function () {
     expect(same.reply).to.include('someone else changed this text')
   })
 
+  it('sets the page of a new document only, and only where its writer does not', async function () {
+    const write = async (main, preamble) => {
+      const { docs } = await run({ 'main.tex': main }, [{ orders: [order('w1', 'file')] }, region('w1', `\\documentclass{article}\n${preamble}\\begin{document}\nHi.\n\\end{document}`)])
+      restoreFetch()
+      return docs['main.tex']
+    }
+    const empty = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
+    expect(await write(empty, '')).to.include('\\usepackage[margin=1in]{geometry}')
+    expect(await write(empty, '\\usepackage[margin=2cm]{geometry}\n')).to.not.include('1in')
+    // nor where the plan does
+    const { docs } = await run({ 'main.tex': empty }, [{ orders: [order('w1', 'body')], tasks: [['use-package', 'geometry', 'margin=3cm']] }, region('w1', '\\begin{document}\nHi.\n\\end{document}')])
+    expect(docs['main.tex']).to.include('[margin=3cm]{geometry}').and.not.include('1in')
+    restoreFetch()
+    for (const own of [DOC, empty.replace('\n', '\n\\usepackage{lmodern}\n')]) expect(await write(own, ''), own).to.not.include('geometry')
+  })
+
   it('fills an empty body once, whatever document lines and packages come with it', async function () {
     const { docs } = await run({ 'main.tex': '\\documentclass{article}\n\\begin{document}\n\\end{document}' }, [
       { orders: [order('w1', 'body')] },
       region('w1', '\\begin{document}\n\\usepackage{tikz}\nHello\n\\end{document}'),
     ])
-    expect(docs['main.tex']).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nHello\n\\end{document}')
+    expect(docs['main.tex']).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage[margin=1in]{geometry}\n\\begin{document}\nHello\n\\end{document}')
   })
 
   it('creates files, adds entries to a bibliography that exists, and follows renames', async function () {

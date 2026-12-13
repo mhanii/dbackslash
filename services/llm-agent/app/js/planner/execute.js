@@ -1,8 +1,10 @@
 // @ts-check
 
-import { ACTIONS } from './actions.js'
+import { addPageDefaults } from '../latex/ops.js'
+import { ACTIONS, onRoot } from './actions.js'
 import { judge, outdated, regionFacts } from './checks.js'
 import { mayWritePreamble } from './context.js'
+import { contentOf, hasNoText } from './draft.js'
 import { decompose, show, solve, unmetEffects } from './htn.js'
 import { projectFacts } from './plan.js'
 import { Turns } from './turns.js'
@@ -91,6 +93,10 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
       // they are made again here (act skips what still holds), not found missing after a compile
       const settings = code.filter(a => !isLate(a) && ['load-package', 'set-class-option'].includes(a.name))
       await act([...settings, ...late.filter(a => a.name !== 'load-part' || isWritten(a.args[0]))])
+      // only for a document that had nothing of its own: a template's page is the user's choice
+      const was = draft.files.find(f => f.segments.includes(draft.root))?.original ?? ''
+      const isNew = !was || (hasNoText(was) && !was.includes('\\usepackage'))
+      if (isNew && writer.orders.some(o => isWritten(o.id))) onRoot(draft, text => addPageDefaults(text, draft.files.map(contentOf).join('\n')))
       return await draft.save()
     }
     /** @type {Map<Writer, Promise<string[]>>} */

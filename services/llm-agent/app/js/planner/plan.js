@@ -7,7 +7,7 @@ import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, lacksLa
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { Agent, searchEverywhere } from './agent.js'
-import { contentOf, imagePlaces, textsOf } from './draft.js'
+import { contentOf, hasNoText, imagePlaces, textsOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
@@ -273,8 +273,7 @@ export function wholeFilePlan(request, draft) {
  */
 export function isEmptyDocument(draft) {
   const tex = draft.files.filter(f => /\.tex$/i.test(f.path))
-  const body = tex.length === 1 && /\\begin\{document\}([\s\S]*)\\end\{document\}/.exec(maskComments(contentOf(tex[0])))
-  return !!body && !body[1].trim()
+  return tex.length === 1 && hasNoText(contentOf(tex[0]))
 }
 
 /**

@@ -1,10 +1,27 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, graphicsFolders, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addPageDefaults, addSetup, addTikzLibrary, entryKind, graphicsFolders, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
 describe('latex/ops', function () {
+  it('addPageDefaults sets the page of a document that says nothing about it', function () {
+    const doc = (preamble, body = '', cls = 'article') => `\\documentclass{${cls}}\n${preamble}\\begin{document}\n${body}\\end{document}`
+    const geometry = '\\usepackage[margin=1in]{geometry}\n'
+    const caption = '\\usepackage[tableposition=top]{caption}\n'
+    const table = (a, b) => `\\begin{table}\n${a}\n${b}\n\\end{table}\n`
+    const [above, below] = [table('\\caption{C}', '\\begin{tabular}{l}a\\end{tabular}'), table('\\begin{tabular}{l}a\\end{tabular}', '\\caption{C}')]
+    const set = (root, text = root) => addPageDefaults(root, text)
+    expect(set(doc(''))).to.equal(doc(geometry))
+    expect(set(doc('', above))).to.equal(doc(geometry + caption, above))
+    // the caption of one table is not above the next one
+    expect(set(doc('', below + below))).to.equal(doc(geometry, below + below))
+    expect(set(set(doc('', above)))).to.equal(set(doc('', above)))
+    for (const own of ['\\usepackage[margin=2cm]{geometry}\n', '\\usepackage{fullpage}\n', '\\setlength{\\textwidth}{12cm}\n', '\\addtolength\\oddsidemargin{-1cm}\n']) expect(set(doc(own)), own).to.equal(doc(own))
+    for (const own of ['\\usepackage{subcaption}\n', '\\setlength{\\belowcaptionskip}{4pt}\n']) expect(set(doc(geometry + own, above)), own).to.equal(doc(geometry + own, above))
+    expect(set(doc('', above, 'beamer'))).to.equal(doc('', above, 'beamer'))
+  })
+
   describe('addPackage', function () {
     it('adds a line after the class or the last package, whatever follows it', function () {
       const one = addPackage(ROOT, 'booktabs')
