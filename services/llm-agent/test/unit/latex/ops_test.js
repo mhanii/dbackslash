@@ -163,6 +163,9 @@ describe('latex/ops', function () {
     expect(wideBox(`${table}\n${table}`, 1, 6)).to.equal(null) // next to each other
     expect(wideBox(`\\begin{adjustbox}{max width=\\linewidth}\n${table}\n\\end{adjustbox}`, 2, 5)).to.equal(null)
     expect(wideBox(`\\resizebox{1.2\\linewidth}{!}{%\n${table}}`, 2, 5)).to.equal(null)
+    // deep inside one, where LaTeX takes no other
+    for (const begin of ['\\begin', '\\begin ']) expect(wideBox(`${begin}{adjustbox}{minipage=\\linewidth}\nText.\n\n${table}\n\\end{adjustbox}`, 4, 7)).to.equal(null)
+    expect(wideBox(`\\begin{adjustbox}{center}\na\n\\end{adjustbox}\n\n${table}`, 5, 8)).to.equal(table)
     const nested = `\\begin{tikzpicture}\n\\node{${table}};\n\\end{tikzpicture}`
     expect(wideBox(nested, 5, 6)).to.equal(nested)
   })

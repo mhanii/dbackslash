@@ -238,7 +238,9 @@ export function wideBox(text, fromLine, toLine) {
   const isScaled = /\\(begin\s*\{adjustbox\}|adjustbox|resizebox|scalebox)[^\n]*\s*$/.test(before)
   // it measures its table itself
   const hasNotes = before.lastIndexOf('\\begin{threeparttable}') > before.lastIndexOf('\\end{threeparttable}')
-  return isScaled || hasNotes ? null : text.slice(...found[0])
+  // one cannot be nested in another (see fitFloat)
+  const isInside = /^begin/.test(before.match(/\\(?:begin|end)\s*\{adjustbox\}/g)?.at(-1)?.slice(1) ?? '')
+  return isScaled || hasNotes || isInside ? null : text.slice(...found[0])
 }
 
 /** Scale a table or drawing down to the text width. It needs the package adjustbox. @param {string} box */
@@ -248,7 +250,7 @@ const FLOAT = /^(\\begin\{(figure|table)\*?\}(?:\[[^\]]*\])?)([\s\S]*)(\\end\{\2
 
 /** Scale a figure or table, with its caption, to the height of the page. One with an adjustbox stays: they cannot be nested. @param {string} float */
 export const fitFloat = float =>
-  float.includes('\\begin{adjustbox}') ? float : float.replace(FLOAT, (_, begin, _name, body, end) => `${begin}\n\\begin{adjustbox}{minipage=\\linewidth,max totalheight=.98\\textheight,center}${body.trimEnd()}\n\\end{adjustbox}\n${end}`)
+  /\\begin\s*\{adjustbox\}/.test(float) ? float : float.replace(FLOAT, (_, begin, _name, body, end) => `${begin}\n\\begin{adjustbox}{minipage=\\linewidth,max totalheight=.98\\textheight,center}${body.trimEnd()}\n\\end{adjustbox}\n${end}`)
 
 // ── bibliography ──
 

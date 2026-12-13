@@ -42,6 +42,9 @@ const SPEC = new RegExp(String.raw`\\begin\s*\{(tabular\*?|tabularx|longtable|xl
 
 /** A length in pt, or null when it is not a plain one. @param {string} text */
 function length(text) {
+  // \dimexpr 0.2\linewidth-2\tabcolsep\relax: the column with the space around it is that share
+  const padded = text.match(/^\s*\\dimexpr\s*([\d.]*\s*\\(?:linewidth|textwidth|columnwidth|hsize))(?:\s*-\s*[\d.]*\s*\\(?:tabcolsep|arrayrulewidth))*\s*(?:\\relax)?\s*$/)
+  if (padded) return length(padded[1])
   const share = text.match(/^\s*([\d.]*)\s*\\(?:linewidth|textwidth|columnwidth|hsize)\b/)
   if (share) return (share[1] ? Number(share[1]) : 1) * LINE
   const fixed = text.match(/^\s*([\d.]+)\s*(pt|bp|mm|cm|in|em|ex)\b/)
