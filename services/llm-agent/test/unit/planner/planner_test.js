@@ -287,6 +287,13 @@ describe('planner', function () {
     const broken = { success: false, pageCount: null, errors: [{ message: 'Missing } inserted.' }] }
     const bad = await run({ 'main.tex': DOC }, [plan, region('w1', figure), region('w1', 'Split.')], { compile: d => (d['main.tex'].includes('max totalheight') ? broken : d['main.tex'].includes('figure') ? tall(d) : {}) })
     expect(bad.docs['main.tex']).to.include('\nSplit.\n').and.not.include('adjustbox}{minipage')
+    restoreFetch()
+    // the scaling that failed is not one of the two fixes
+    const asked = { orders: [order('w1', 'par:2', { checks: [{ kind: 'source_contains', params: { text: 'asked' } }] })] }
+    const late = await run({ 'main.tex': DOC }, [asked, region('w1', 'x'), region('w1', `${figure}\nasked`), region('w1', 'Split, asked.')], {
+      compile: d => (d['main.tex'].includes('max totalheight') ? broken : d['main.tex'].includes('figure') ? tall(d) : {}),
+    })
+    expect(late.docs['main.tex']).to.include('\nSplit, asked.\n')
   })
 
   it('does not give up after two fixes while the project does not compile', async function () {
