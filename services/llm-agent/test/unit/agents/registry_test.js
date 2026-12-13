@@ -18,7 +18,6 @@ describe('agents/registry', function () {
         'bench-htn-auto',
         'bench-htn-solo',
         'bench-multi',
-        'bench-pdf',
         'bench-rag',
         'bench-rag-refine',
         'bench-react',
@@ -215,19 +214,12 @@ describe('agents/registry', function () {
       }
     })
 
-    it('bench-rag is bench-base plus search_docs; bench-rag-refine is bench-refine plus search_docs', function () {
-      const base = AGENT_REGISTRY['bench-base'].allowedTools
-      const refine = AGENT_REGISTRY['bench-refine'].allowedTools
-      expect([...AGENT_REGISTRY['bench-rag'].allowedTools].sort()).to.deep.equal(
-        [...base, 'search_docs'].sort()
-      )
-      expect(
-        [...AGENT_REGISTRY['bench-rag-refine'].allowedTools].sort()
-      ).to.deep.equal([...refine, 'search_docs'].sort())
-      expect(AGENT_REGISTRY['bench-rag'].systemPrompt).to.include('search_docs')
-      expect(AGENT_REGISTRY['bench-rag-refine'].systemPrompt).to.include(
-        'compile_and_check'
-      )
+    it('bench-refine has the PDF facts of the htn, and bench-rag is bench-refine plus search_docs, with the same prompt', function () {
+      const refine = AGENT_REGISTRY['bench-refine']
+      const rag = AGENT_REGISTRY['bench-rag']
+      expect(refine.allowedTools).to.include.members(['compile_and_check', 'pdf_facts'])
+      expect(rag.allowedTools).to.deep.equal([...refine.allowedTools, 'search_docs'])
+      expect(rag.systemPrompt.startsWith(refine.systemPrompt)).to.equal(true)
     })
   })
 

@@ -60,7 +60,7 @@ This keeps agents as data so future runtimes (ReAct, Self-Refine, HITL) can cons
 
 ### Benchmark agents
 
-Consumed by the benchmark's `agent` pipeline (`--pipeline agent --agent <name>`), one per OP2a reasoning technique — see [benchmark.md](./benchmark.md) for the technique matrix. All exclude `ask_question` (no user) and skills (would confound the comparison); `search_docs` appears only in the OP2b arms `bench-rag` (= bench-base + retrieval) and `bench-rag-refine` (= bench-refine + retrieval). Single-file variants exclude `create_file`/`delete_file`/`move_file`.
+Consumed by the benchmark's `agent` pipeline (`--pipeline agent --agent <name>`), one per OP2a reasoning technique — see [benchmark.md](./benchmark.md) for the technique matrix. All exclude `ask_question` (no user) and skills (would confound the comparison); `search_docs` appears only in the OP2b arms `bench-rag` (= bench-refine + retrieval, the same prompt) and `bench-rag-refine` (a prompt of its own that looks up first). Single-file variants exclude `create_file`/`delete_file`/`move_file`.
 
 All pin `temperature: 0` so the technique is the only factor varying between arms — see [benchmark.md](./benchmark.md#temperature-must-be-controlled).
 
@@ -77,9 +77,9 @@ truncates; `AgentPipeline` sets `truncated: true` on any run that still hit it.
 | `bench-cot` | plan-first CoT | — |
 | `bench-selfcritique` | self-critique loop | — |
 | `bench-react` | reason–act–observe | `compile_and_check` |
-| `bench-refine` | draft–compile–fix | `compile_and_check` |
+| `bench-refine` | draft–compile–fix | `compile_and_check`, `pdf_facts` |
+| `bench-rag` | `bench-refine` with the LaTeX manuals | `compile_and_check`, `pdf_facts`, `search_docs` |
 | `bench-multi` | multi-file decomposition | mutations + `compile_and_check` |
-| `bench-pdf` | `bench-refine` with the PDF facts the planned arms check on | `compile_and_check`, `pdf_facts` |
 
 ### Planned agents (HTN research line, see [htn-llm-research.md](./htn-llm-research.md))
 
