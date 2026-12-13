@@ -137,7 +137,7 @@ export const CHECKS = {
     says: p => `must contain ${range(p)} ${p.name} (${KINDS[p.name]?.says ?? 'environment, or sectioning command'})`,
     run: (p, e) => {
       const name = String(p.name).replace(/[^\w*]/g, '').replace('*', '\\*')
-      const exact = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{`, 'g')) ?? []).length
+      const exact = (maskComments(e.text).match(new RegExp(`\\\\begin\\s*\\{${name}\\}|\\\\${name}\\*?(?![a-zA-Z*]|\\s*\\})`, 'g')) ?? []).length
       if (!KINDS[p.name]) return [within(exact, p), `there are ${exact}`]
       // a kind counts every way to build it (a longtable is a table), outermost only; "at most"
       // counts only the environment named: "no table" means no table float, not no longtable
