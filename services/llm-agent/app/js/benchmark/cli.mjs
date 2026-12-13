@@ -23,7 +23,7 @@ import minimist from 'minimist'
 import Settings from '@overleaf/settings'
 
 import { providerFromEnv } from '../providers/index.js'
-import { cacheStats, isCacheOn } from '../providers/cache.js'
+import { cacheRun, cacheStats, isCacheOn } from '../providers/cache.js'
 import { datasetFromName, listDatasets } from './datasets/index.js'
 import { pipelineFromName, listPipelines } from './pipelines/index.js'
 import { benchmarkOwner } from './pipelines/AgentPipeline.js'
@@ -132,7 +132,7 @@ async function cmdJudge() {
   const batchSize = batchSizeFromArgs()
   const writer = new ResultWriter({ outputPath: output })
   for (let i = 0; i < rows.length; i += batchSize) {
-    const judged = await Promise.all(rows.slice(i, i + batchSize).map(r => judge.evaluate({ task: r, output: r.output, compileResult: r.compile })))
+    const judged = await Promise.all(rows.slice(i, i + batchSize).map(r => cacheRun(() => judge.evaluate({ task: r, output: r.output, compileResult: r.compile }))))
     judged.forEach((verdict, k) => {
       const row = rows[i + k]
       process.stderr.write(`${row.taskId} ${row.judge?.score ?? '-'} -> ${verdict.judgeFailed ? 'failed' : verdict.score}\n`)
