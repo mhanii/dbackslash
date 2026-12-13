@@ -277,7 +277,7 @@ Writers (`writer.js`) are agents with the registry's `writerTools` (`read_file`,
 - A writer's next turn has its earlier answers, not the reasoning that led to them. Sending the reasoning again took one writer's second turn from 3k to 57k input tokens.
 - The user's words come first. In one task the plan turned "a caption in bold" into a bold label with upright text, and the writer followed it. The planner may add nothing and narrow no item, and a writer follows the request where the intent says less.
 
-**The HDDL checked with another planner (2026-12-09).** The network of every plan is also written as an HDDL problem (`writeProblem`). The problems of the 12 edit scenarios (the recorded plans of a live run, on fresh projects) were solved with pandaPI (parser, grounder and engine, built from GitHub in a Docker image of Ubuntu 24.04). The parser and grounder accept `latex.hddl` and all 12 problems. All 12 plans have the same actions, in the same order, as `htn.js`. In a fix round in which w1 fails a check and w3 builds on it, both write w1 and w3 and leave w2 alone. Without a fix, pandaPI may put independent writes in another order than `htn.js`, which is total-order: both are allowed by the network.
+**The HDDL checked with another planner (2026-12-09).** The network of every plan is written as an HDDL problem (`writeProblem`), read back, and the actions come from decomposing that problem (`solve` in `htn.js`); each problem is recorded in the run (step `planner.hddl`). The problems of the 12 edit scenarios (the recorded plans of a live run, on fresh projects) were solved with pandaPI (parser, grounder and engine, built from GitHub in a Docker image of Ubuntu 24.04). The parser and grounder accept `latex.hddl` and all 12 problems. All 12 plans have the same actions, in the same order, as `htn.js`. In a fix round in which w1 fails a check and w3 builds on it, both write w1 and w3 and leave w2 alone. Without a fix, pandaPI may put independent writes in another order than `htn.js`, which is total-order: both are allowed by the network.
 
 ```dockerfile
 FROM ubuntu:24.04
@@ -311,6 +311,40 @@ Per problem: `pandaPIparser latex.hddl problem.hddl p.htn && pandaPIgrounder -q 
 - The 12 edit scenarios of `e2e-scoped-edits.mjs` on the loop: 12/12 clean with every check on 2026-12-09 (41k input tokens on average) and since (35.6k on e966796573, 36.6k on 5198cb5319, which gives the app's writers skills and `search_docs`).
 - On fd175dead3, FC3CAD6C fell from 10 to 6: the body writer loaded the new files itself, and code loaded them again. Since 5198cb5319 code skips an action whose effects already hold, and writers are told that code loads new files; FC3CAD6C scored 10 again.
 
+### Lean htn: the arms compared (2026-12-12 and 2026-12-13)
+
+TeXpert Hard, n=40, judge `deepseek-v4-flash`, t=0. "Paired" is the mean difference over the 40 tasks with its standard error. Arms are defined in [agents.md](./agents.md).
+
+| Arm | Runs | Mean score | Input tokens/task | Output tokens/task | Mean s |
+|---|---|---|---|---|---|
+| `bench-htn-solo`: htn code, no planner LLM, one writer for the file | 3 | 9.45 | ~6k | ~16k | ~70 |
+| `bench-htn`: with the planner LLM | 1 | 9.275 | 34k | 31k | 146 |
+| `bench-refine`: free agent, draft-compile-fix | 1 | 9.675 | 359k | 21k | 108 |
+| `bench-pdf`: `bench-refine` plus `pdf_facts` (8 tasks only) | 1 | 8.50 (bench-refine on the same 8: 9.875) | 1,200k | 30k | 161 |
+
+Reading, with the number of runs in mind:
+- **Solo against `bench-htn`** on new documents: paired +0.175 ± 0.18 (3 solo runs against 1 `bench-htn` run), so no difference is shown. Solo costs about 1/6 of the input tokens and half the time. Where `bench-htn` loses a task, the planner often reinterpreted the request ("a section" became exactly one) and the writer worked from that.
+- **Solo against `bench-refine`**: paired -0.225 ± 0.10 (solo pooled over its 3 runs). `bench-refine` has one run, and its 9.675 includes its own luck. Solo uses about 1/60 of its input tokens.
+- **The decomposer does no search**: see the objections in section 7.
+- **What earns the score** is the deterministic layer: code actions chosen by facts (packages, class options, bibliography, scaling), compile and fit checks, and repair messages that are true. Bugs found and fixed meanwhile: TeX's reason for a fatal stop was dropped; a writer cut off at its token limit was told its region was unchanged and redrafted from scratch (now it is told, and goes on from its reasoning); `twoside` was missing for even-page headers (now added by code like a package); a run's record outgrew Mongo's 16 MB (prompts now kept apart, see [types-and-schemas.md](./types-and-schemas.md)).
+- **Knowledge chosen for the request is the only kind that helped.** All 75 feature-advice lines given to the one writer scored 9.225 and made it check constructs nobody asked for. `pdf_facts` given to a free agent made it chase layout (3x the tokens, one run out of steps; 8 tasks, one run).
+- **Edits of an existing document** (the 12 scenarios of `scripts/e2e-scoped-edits.mjs`, a seeded paper), one run per arm as far as the record shows: `bench-htn` 12/12 checks, no text outside the request changed, 21k input tokens, 15 s. `bench-htn-solo` 10/12, 3k, 10 s: it cannot put sections in files of their own, and once changed text outside the request. Falling back to the planner when the cheap attempt fails does not work, because nothing fails when the writer ignores "each in its own file".
+- **So the method is chosen on the project**, as an HTN method precondition (`bench-htn-auto`): a document with no text yet gets one writer and code; any other document the planner. On new documents its numbers are those of solo; on the edit scenarios, 12/12 and clean. A new document too long for one answer goes to the planner.
+
+Tried and dropped (2026-12-12):
+- A review turn for the writer of a new document: 9.33 against 9.44 (9 tasks, 1 run each), +5k input.
+- Planner, the 10 hardest `bench-htn` tasks, 1 run each: control 9.1, free intent 8.9, free intent without features 9.0. No difference shown. In the edit scenarios, without features the planner loaded TikZ libraries as package options, which does not compile, and code put that line back after the writer had fixed it.
+- Kept: writers grouped by dependency, about 10 pages each; an answer with status 200 that cannot be read is asked again once.
+
+Where the points go (2026-12-13; judge cost only):
+- One writer, 3 runs: 66 points lost in 120 judgements. 15 of them came from two bugs fixed since (a writer cut off twice; `twoside` missing).
+- "Code that compiles and has no effect": 2 in 363 saved documents. Not worth a checker.
+- The loss is in the documents, not the judge. The 35 documents below 10, judged again: 9 -> 9.29 (n=24), 8 -> 8.33 (n=6), 7 -> 7.5 (n=2), 6 -> 5.5 (n=2), 5 -> 7 (n=1). The 23 documents that had a 10 averaged 9.70 when judged again, so a 10 is not always solid.
+- The faults named are mostly the request's own words not done ("calculates the average" typed in, "every cell" without header cells, captions "within a minipage" with a subfigure, "timestamp" with only a date). A few are the judge asking for what the request does not say.
+- 37 of 40 tasks have a 10 in one of 3 runs, so the writer can do it and does not always. Picking the best of 3 by the judge would give 9.925, but that uses the judge and is no method.
+- Surface features of a document (distinct commands, request words, length, references, comments, output tokens) do not pick the better of two saved documents: 719 pairs from 13 runs, 0.49 to 0.63, where 0.5 is a coin.
+- An LLM can pick (2026-12-13, 1 run, 40 tasks, about $0.24). `deepseek-v4-flash` was shown the request and the 3 saved one-writer documents that compiled, without scores, reference or the judge's prompt. The documents it picked average 9.875, against 9.54 for a random one of those that compiled (all documents of the 3 runs: 9.45). Where the scores differ (26 tasks) it took a top one 24 times, against 16 by chance. The picks were made without the scores, so the mean is not biased by them. The picker and the judge are the same model and may share its taste, and this is one run. Writing every document three times is no product: this is a diagnosis, not a design.
+
 ## 7. What the HTN and the HDDL do, and what is publishable (2026-12-10)
 
 **What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 27 methods, 12 actions and 19 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
@@ -327,15 +361,15 @@ Per problem: `pandaPIparser latex.hddl problem.hddl p.htn && pandaPIgrounder -q 
 - ChatHTN asks the LLM for a decomposition when no method applies; here the LLM never decomposes, and what no method solves goes back to the planner LLM as a new plan.
 
 **What a reviewer will object to.**
-- The domain is small and hand-written, and its methods are close to exclusive: there is almost no search. It can be read as a rule system written in HDDL.
-- On TeXpert Hard the loop is not better than the planner before it (9.25–9.28 against 9.325, single runs, judge noise SD 3.65), and TeXpert is near its ceiling.
-- One model (deepseek-v4-flash), one run per configuration, an LLM judge.
+- The domain is small and hand-written, and its methods are exclusive in practice: 1215 of 1216 compound tasks in 107 recorded problems had exactly one applicable method, and nothing backtracked (section 6, lean htn). It can be read as a rule system written in HDDL. Its value is routing work between code and the LLM by facts about the project.
+- On TeXpert Hard the loop is not better than the planner before it (9.25–9.28 against 9.325, single runs; two runs of one arm differ by an SD of 3.65 per task, pro judge). Later arms: section 6, lean htn.
+- One model (deepseek-v4-flash), one to three runs per arm, an LLM judge.
 - The edit scenarios that show scope safety are 12, written by us.
 
 **Publishable as it is:** a workshop paper (ICAPS HPlan, LM4Plan or KEPS) on the HTN as execution monitor for LLM actions, grounded by a compiler, with the real-usage numbers of Phase A (95% of real edit requests have a checkable requirement) and the edit results.
 
 **What a main-track or applications paper needs:**
-1. Ablations on the same tasks: no re-decomposition (one write, no loop), no code methods (writers do everything), the free agent loop; several runs each.
+1. Ablations on the same tasks, several runs each. Done in part (section 6, lean htn): no planner LLM, and the free agent loop with one run. Not done: no re-decomposition (one write, no loop), no code methods (writers do everything).
 2. Metrics that are not the judge: requirement checks passed, edits outside the regions, tokens, calls.
 3. A larger edit benchmark of long documents (the simulated student of 2026-12-07, 67 pages), released.
 4. A second model at least.

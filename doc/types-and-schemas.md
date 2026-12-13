@@ -97,12 +97,14 @@ One recorded step in the run — one LLM call or one tool execution. Steps are a
  * @property {string} name
  * @property {Date} startedAt
  * @property {Date} [finishedAt]
- * @property {unknown} input        - exact payload sent to the LLM or tool
+ * @property {unknown} input        - exact payload sent to the LLM or tool; for an LLM step, `{messagesId}` (see below)
  * @property {unknown} [output]     - exact response received
  * @property {StepMetadata} [metadata]
  * @property {string} [error]
  */
 ```
+
+The prompt of an LLM step is the whole conversation so far, so the prompts of a run grow with the square of its steps, and a run of 39 steps passed MongoDB's 16 MB limit per document. `appendStep` (`AgentStore.js`) therefore stores `{runId, messages, createdAt}` in the collection `agent_step_inputs` and keeps `input: {messagesId}` in the step. `stepMessages(step)` returns the messages; it also reads steps of older runs, which hold `input.messages` themselves.
 
 ## StepMetadata
 
@@ -243,7 +245,7 @@ The actual MongoDB document stored in the `agent_runs` collection:
       "name": "llm-call",
       "startedAt": ISODate,
       "finishedAt": ISODate,
-      "input": { "messages": [...], "tools": [...] },
+      "input": { "messagesId": ObjectId },   // the prompt is in agent_step_inputs
       "output": { "text": "...", "toolCalls": [...], "toolResults": [...] },
       "metadata": { "model": "gpt-4o", "inputTokens": 142, "outputTokens": 287, "latencyMs": 1843 }
     }
@@ -254,3 +256,5 @@ The actual MongoDB document stored in the `agent_runs` collection:
   "error": null
 }
 ```
+
+The tool definitions are not recorded in the step (`runAgentLoop` stores only `{messages}`, and `appendStep` replaces it by `{messagesId}`). Runs from before `agent_step_inputs` hold `input.messages` in the step itself.
