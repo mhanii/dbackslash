@@ -101,8 +101,19 @@ export function missingClassOptions(text, root) {
 
 const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}'
 
-/** The start of a command's definition, up to the brace of its body. */
-const DEFINITION = /\\(?:(?:new|renew|provide)command\*?\s*\{?\s*\\([a-zA-Z]+)\s*\}?\s*(?:\[[^\]]*\]\s*)*|NewDocumentCommand\s*\{?\s*\\([a-zA-Z]+)\s*\}?\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*|def\s*\\([a-zA-Z]+)[^{}]*)\{/g
+/** The commands the document defines, each with the groups after its name: what it takes, and its body. @param {string} text */
+function definitions(text) {
+  return [...text.matchAll(/\\(?:(?:new|renew|provide)command\*?|NewDocumentCommand|def)\s*\{?\s*\\([a-zA-Z]+)\s*\}?/g)].map(m => {
+    const start = m.index + m[0].length
+    let at = start
+    for (let next; (next = /^\s*(?:#\d|\[[^\]]*\]|\{)/.exec(text.slice(at))); ) {
+      const end = next[0].endsWith('{') ? matchBrace(text, at + next[0].length - 1) : at + next[0].length
+      if (end === -1) break
+      at = end
+    }
+    return { name: m[1], text: text.slice(start, at) }
+  })
+}
 
 /**
  * The line `root` needs for \captionof in the cells of a longtable: longtable
@@ -112,8 +123,7 @@ const DEFINITION = /\\(?:(?:new|renew|provide)command\*?\s*\{?\s*\\([a-zA-Z]+)\s
 export function missingSetup(text, root) {
   const all = maskComments(`${root}\n${text}`)
   // written there, or by a command of the document's own
-  const bodyOf = m => all.slice(m.index + m[0].length, matchBrace(all, m.index + m[0].length - 1))
-  const commands = ['captionof', ...[...all.matchAll(DEFINITION)].filter(m => bodyOf(m).includes('\\captionof')).map(m => m[1] ?? m[2] ?? m[3])]
+  const commands = ['captionof', ...definitions(all).filter(d => d.text.includes('\\captionof')).map(d => d.name)]
   const used = new RegExp(`\\\\(?:${commands.join('|')})(?![a-zA-Z])`)
   const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => used.test(m[2]))
   return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []

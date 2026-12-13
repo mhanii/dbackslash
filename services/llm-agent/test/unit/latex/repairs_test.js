@@ -20,6 +20,7 @@ describe('latex/repairs', function () {
     // also after a table in a cell; the end of a table itself is no row
     const nested = `\\begin{tabular}{ll}\n\\begin{tabular}{l}x\\end{tabular} & b\\par \\\\\nc & d\n\\end{tabular}`
     expect(fixed(message, `${nested} \\\\\nText.`)).to.equal(`${nested}\nText.`)
+    expect(fixed(message, '% \\end{tabular}\nText.\\par \\\\')).to.equal('% \\end{tabular}\nText.\\par ')
     expect(fixed(message, 'a \\\\ \\hline')).to.equal('a \\tabularnewline \\hline')
     expect(repair([message], '\\centering\na & \\centering\\arraybackslash b', '')).to.equal(null)
   })

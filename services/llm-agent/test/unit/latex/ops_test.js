@@ -188,7 +188,7 @@ describe('latex/ops', function () {
     const defined = '\\documentclass{article}\n\\newcommand{\\panel}[2]{%\n  \\begin{minipage}{3cm}\\captionof{figure}{#1}\\end{minipage}}\n\\newcommand{\\other}{x}\n\\begin{document}\n'
     const using = command => `\\begin{longtable}{p{3cm}}\n\\${command}{a}{b} \\\\\n\\end{longtable}`
     expect(missingSetup(using('panel'), defined)).to.deep.equal([line])
-    for (const start of ['\\newcommand*\\panel[2][x]', '\\NewDocumentCommand{\\panel}{O{a} m}', '\\def\\panel#1#2']) {
+    for (const start of ['\\newcommand*\\panel[2][x]', '\\NewDocumentCommand{\\panel}{O{\\textbf{Figure}} m}', '\\def\\panel#1#2']) {
       const define = body => `\\documentclass{article}\n${start}{${body}}\n\\begin{document}\n`
       expect(missingSetup(using('panel'), define('a\n% why\n\n\\captionof{figure}{#1}')), start).to.deep.equal([line])
       // the next definition is not its body

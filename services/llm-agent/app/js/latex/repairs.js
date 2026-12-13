@@ -1,5 +1,7 @@
 // @ts-check
 
+import { maskComments } from './structure.js'
+
 const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
 
 /**
@@ -98,7 +100,7 @@ function outsideTables(text, change) {
   let out = ''
   let at = 0
   let depth = 0
-  for (const m of text.matchAll(/\\(begin|end)\{(?:tabularx|tabular|longtable|xltabular)\}/g)) {
+  for (const m of maskComments(text).matchAll(/\\(begin|end)\{(?:tabularx|tabular|longtable|xltabular)\}/g)) {
     if (m[1] === 'begin' ? depth++ === 0 : --depth === 0) {
       const part = text.slice(at, m.index)
       out += m[1] === 'begin' ? change(part) : part
