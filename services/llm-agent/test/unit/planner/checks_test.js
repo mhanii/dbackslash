@@ -196,7 +196,9 @@ describe('planner/checks', function () {
       return (await judge(draft, plan(), build({ warnings: [{ message: "Citation `todo' on page 1 undefined on input line 1.", file: 'main.tex' }] }))).failures
     }
     expect(await failures('Old \\cite{a, todo}.', 'New \\cite{todo}.')).to.deep.equal([])
+    expect(await failures('Old \\citep[see][p.~2]{todo}.', 'New \\cite{todo}.')).to.deep.equal([])
     expect(await failures('Old.', 'New \\cite{todo}.')).to.have.lengthOf(1)
+    expect(await failures('\\includegraphics{todo} \\href{todo}{x}', 'New \\cite{todo}.')).to.have.lengthOf(1)
     // it was there, and the writer took it away
     expect(await failures('Old \\cite{todo}. \\bibitem{todo} T.', 'New \\cite{todo}.')).to.have.lengthOf(1)
     expect(await failures('Old \\ref{todo}. \\label{todo}', 'New \\ref{todo}.')).to.have.lengthOf(1)

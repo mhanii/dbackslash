@@ -649,9 +649,11 @@ function undefinedReferences(compiled, draft) {
       const { file, at } = source(w, draft)
       const line = errorLine(w)
       const key = /[`']([^']*)'/.exec(m)?.[1] ?? ''
-      const asArgument = new RegExp(`[{,]\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[},]`)
+      const literal = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const asArgument = new RegExp(`[{,]\\s*${literal}\\s*[},]`)
+      const asReference = new RegExp(`\\\\[a-zA-Z]*(?:cite|(?<!h)ref)[a-zA-Z]*\\*?\\s*(?:\\[[^\\]]*\\]\\s*)*\\{(?:[^{}]*,)?\\s*${literal}\\s*[},]`, 'i')
       // the project used it and never had it: not this writer's fault, and nothing it could put there is true
-      if (key && asArgument.test(before) && !hasLabel(before, key) && !hasEntry(before, key)) return []
+      if (key && asReference.test(before) && !hasLabel(before, key) && !hasEntry(before, key)) return []
       const byLine = written.find(s => s.id === regionOf(file, line))
       const id = byLine?.id ?? written.find(s => asArgument.test(s.text))?.id
       return id ? [{ fact: 'meets-checks', id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}${byLine ? at(line) : ''}` }] : []
