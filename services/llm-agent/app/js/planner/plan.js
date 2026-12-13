@@ -3,11 +3,11 @@
 import { jsonSchema, tool } from 'ai'
 import { z } from 'zod'
 import { maskComments, resolveAnchor } from '../latex/structure.js'
-import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, loadsFile, stem, takesEntry } from '../latex/ops.js'
+import { classOptions, entryKind, hasBibliography, hasEntry, hasPackage, lacksLabel, loadedBibFiles, loadsFile, stem, takesItem } from '../latex/ops.js'
 import { compileAndCheck } from '../tools/compile_and_check.js'
 import { buildTools } from '../tools/index.js'
 import { Agent, searchEverywhere } from './agent.js'
-import { contentOf } from './draft.js'
+import { contentOf, textsOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
@@ -295,6 +295,8 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   // code inserts entries as they are: one cut short (a quote that ended its JSON string) breaks the bibliography
   const cut = Object.entries(raw.bibEntries).find(([, entry]) => !closes(entry))
   if (cut) return { error: `the entry of ${cut[0]} is cut off, its braces do not close: "${cut[1].slice(-40)}". Write a letter with an accent as itself (ä), or with the quote escaped for JSON` }
+  const unlabelled = Object.keys(raw.bibEntries).filter(key => lacksLabel(draft.root?.text ?? '', raw.bibEntries[key]))
+  if (unlabelled.length) return { error: `natbib cites by author and year here, so these entries need a label, \\bibitem[Author(Year)]{key} ...: ${unlabelled.join(', ')}` }
   const placed = [...raw.orders, ...found.orders].map(o => {
     const file = draft.file(o.path)
     const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
@@ -486,9 +488,9 @@ export const projectFacts = (draft, orders) => ({
   'file-exists': path => (draft.ctx.context?.files ?? []).some(f => f.path === path),
   'package-loaded': (name, options) => hasPackage(draft.root?.text ?? '', name, options),
   'class-option': option => classOptions(draft.root?.text ?? '').includes(option),
-  'bib-has': key => draft.segments.some(s => hasEntry(s.text, key)),
-  'bib-takes': kind => draft.files.some(f => takesEntry(f.path, contentOf(f), kind)),
-  'has-bibliography': () => [...draft.files, ...orders].some(f => f.path.endsWith('.bib')) || draft.segments.some(s => hasBibliography(s.text)),
+  'bib-has': key => [...textsOf(draft).filter(f => !f.path.endsWith('.bib')), ...loadedBibFiles(textsOf(draft))].some(f => hasEntry(f.text, key)),
+  'bib-takes': kind => (kind === 'bibtex' ? loadedBibFiles(textsOf(draft)).length > 0 : draft.files.some(f => takesItem(contentOf(f)))),
+  'has-bibliography': () => orders.some(o => o.path.endsWith('.bib')) || draft.segments.some(s => hasBibliography(s.text)),
   'has-document': () => draft.segments.some(s => maskComments(s.text).includes('\\end{document}')),
   'refers-to': path => draft.segments.some(s => loadsFile(s.text, path)),
   'part-loaded': id => draft.segments.some(s => loadsFile(s.text, orders.find(o => o.id === id)?.path ?? '')),

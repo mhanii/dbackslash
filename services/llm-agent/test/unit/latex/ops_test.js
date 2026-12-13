@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, hasEntry, hasPackage, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -61,6 +61,25 @@ describe('latex/ops', function () {
     expect(missingPackages(tikz, preamble('\\PassOptionsToPackage{most}{tcolorbox}\n\\usepackage{tcolorbox}'))).to.deep.equal([])
   })
 
+  it('knows which .bib files are printed, and when a \\bibitem needs a label', function () {
+    const files = load => ['main.tex', 'refs.bib', 'old.bib'].map(path => ({ path, text: path === 'main.tex' ? load : '' }))
+    const loaded = load => loadedBibFiles(files(load)).map(f => f.path)
+    expect(loaded('\\bibliography{refs}')).to.deep.equal(['refs.bib'])
+    expect(loaded('\\addbibresource{refs.bib}\\addbibresource{old.bib}')).to.deep.equal(['refs.bib', 'old.bib'])
+    expect(loaded('% \\bibliography{refs}')).to.deep.equal([])
+    expect(loaded('\\bibliography{./refs}\\lstinputlisting{old.bib}')).to.deep.equal(['refs.bib'])
+    // a name that cannot be followed: any of them may be it
+    expect(loaded('\\bibliography{\\mybib}')).to.deep.equal(['refs.bib', 'old.bib'])
+    const natbib = options => `\\documentclass{article}\n\\usepackage${options}{natbib}\n`
+    expect(lacksLabel(natbib('[round]'), '\\bibitem{a} A.')).to.equal(true)
+    expect(lacksLabel(natbib(''), 'A.')).to.equal(true)
+    expect(lacksLabel(natbib(''), '\\bibitem[Smith(2020)]{a} A.')).to.equal(false)
+    expect(lacksLabel(natbib('[numbers]'), '\\bibitem{a} A.')).to.equal(false)
+    expect(lacksLabel(`${natbib('')}\\setcitestyle{square,numbers}`, '\\bibitem{a} A.')).to.equal(false)
+    expect(lacksLabel(natbib(''), '@book{a,}')).to.equal(false)
+    expect(lacksLabel('\\documentclass{article}', '\\bibitem{a} A.')).to.equal(false)
+  })
+
   it('missingPackages names what the text uses and the root does not load', function () {
     expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
     expect(missingPackages('\\begin{figure}[H]', ROOT)).to.deep.equal([['float', '']])
@@ -80,9 +99,9 @@ describe('latex/ops', function () {
     const item = '\\bibitem{a} A.'
     const bib = '@book{b,\n title={B}}'
     const text = '\\begin{thebibliography}{9}\n\\end{thebibliography}'
-    expect(takesEntry('main.tex', text, entryKind(item))).to.equal(true)
-    expect(takesEntry('main.tex', text, entryKind(bib))).to.equal(false)
-    expect(takesEntry('refs.bib', '', entryKind(bib))).to.equal(true)
+    expect([item, bib].map(entryKind)).to.deep.equal(['bibitem', 'bibtex'])
+    expect(takesItem(text)).to.equal(true)
+    expect(takesItem('% \\end{thebibliography}')).to.equal(false)
     expect(addEntry(text, 'a', item)).to.equal('\\begin{thebibliography}{9}\n\\bibitem{a} A.\n\\end{thebibliography}')
     expect(addEntry(text, 'a', 'A.')).to.equal(addEntry(text, 'a', item))
     expect(addEntry('', 'b', bib)).to.equal(`${bib}\n`)

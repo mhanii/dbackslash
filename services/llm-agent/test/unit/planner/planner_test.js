@@ -427,6 +427,35 @@ describe('planner', function () {
     expect(prompts[1]).to.include('- new.tex (new)')
   })
 
+  it('adds an entry to the .bib file that is printed, and loads one that is there', async function () {
+    const plan = { orders: [order('w1', 'par:1')], bibEntries: { k: '@book{k,}' } }
+    const cite = region('w1', 'Intro \\cite{k}.')
+    const two = await run({ 'main.tex': DOC.replace('Bye.', 'Bye.\\bibliography{refs}'), 'refs.bib': '@book{a,}', 'unused.bib': '@book{z,}' }, [plan, cite])
+    expect(two.docs['refs.bib']).to.equal('@book{a,}\n\n@book{k,}\n')
+    expect(two.docs['unused.bib']).to.equal('@book{z,}')
+    restoreFetch()
+    const unloaded = await run({ 'main.tex': DOC, 'mine.bib': '@book{z,}' }, [plan, cite])
+    expect(unloaded.docs['main.tex']).to.include('\\bibliography{mine}')
+    expect(unloaded.docs['mine.bib']).to.equal('@book{z,}\n\n@book{k,}\n')
+    expect(unloaded.docs).to.not.have.property('references.bib')
+    restoreFetch()
+    const there = await run({ 'main.tex': DOC, 'mine.bib': '@book{k,}' }, [plan, cite])
+    expect(there.docs['main.tex']).to.include('\\bibliography{mine}')
+    expect(there.docs['mine.bib']).to.equal('@book{k,}')
+    restoreFetch()
+    // the last one loaded is empty, and the key is only in one that is not
+    const empty = await run({ 'main.tex': DOC.replace('Bye.', 'Bye.\\bibliography{refs,extra}'), 'refs.bib': '@book{a,}', 'extra.bib': '', 'unused.bib': '@book{k,}' }, [plan, cite])
+    expect(empty.docs['extra.bib']).to.equal('@book{k,}\n')
+  })
+
+  it('sends back an entry that would break an author-year bibliography', async function () {
+    const natbib = DOC.replace('\n', '\n\\usepackage{natbib}\n')
+    const entry = k => ({ orders: [order('w1', 'par:1')], bibEntries: { k } })
+    const { docs, prompts } = await run({ 'main.tex': natbib }, [entry('\\bibitem{k} Knuth.'), entry('\\bibitem[Knuth(1984)]{k} Knuth.'), region('w1', 'Intro \\citep{k}.')])
+    expect(prompts[1]).to.include('these entries need a label').and.include(': k.')
+    expect(docs['main.tex']).to.include('\\bibitem[Knuth(1984)]{k} Knuth.')
+  })
+
   it('sets up a bibliography of the kind of the entries when there is none', async function () {
     const cite = region('w1', 'Intro \\cite{k}.')
     const item = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')], bibEntries: { k: 'Knuth.', l: 'Lamport.' } }, cite])
