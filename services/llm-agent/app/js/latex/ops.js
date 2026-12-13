@@ -36,7 +36,7 @@ const passedOptions = (root, name) =>
 /** Is `name` loaded by the class or by another loaded package? */
 function implied(root, name) {
   const found = new Set(CLASS_LOADS[CLASS.exec(maskComments(root))?.[2].trim() ?? ''] ?? [])
-  for (const p of loadedPackages(root)) for (const q of PACKAGE_LOADS[p.name] ?? []) found.add(q)
+  for (const p of loadedPackages(root)) for (const n of [p.name, ...p.options.map(o => `${p.name}[${o}]`)]) for (const q of PACKAGE_LOADS[n] ?? []) found.add(q)
   for (const p of found) for (const q of PACKAGE_LOADS[p] ?? []) found.add(q) // a Set visits what is added while iterating
   return found.has(name)
 }

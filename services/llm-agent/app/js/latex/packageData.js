@@ -97,13 +97,13 @@ export const REQUIREMENTS = [
   {
     pkg: 'array',
     commands: ['newcolumntype', 'arraybackslash'],
-    providers: ['tabularx', 'tabulary', 'longtable'],
+    // a column with >{..}, <{..} or m{..}
+    test: /\\begin\{(?:tabular\*?|longtable|array)\}[^\n]*(?:[><]\{|\bm\{\d)/,
   },
   {
     pkg: 'tikz',
     commands: ['tikz', 'usetikzlibrary'],
     envs: ['tikzpicture'],
-    providers: ['pgfplots'],
   },
   {
     pkg: 'pgfplots',
@@ -139,22 +139,87 @@ export const REQUIREMENTS = [
   { pkg: 'geometry', commands: ['newgeometry', 'restoregeometry'] },
 ]
 
-/** Packages a class loads itself. */
+/**
+ * Packages a class loads itself, of those in REQUIREMENTS. Read from the log of
+ * a document with only that class (TeX Live 2022), like PACKAGE_LOADS.
+ */
 export const CLASS_LOADS = {
-  beamer: ['xcolor', 'hyperref', 'graphicx', 'amsmath', 'amssymb'],
+  acmart: ['booktabs', 'xcolor', 'graphicx', 'hyperref', 'url', 'natbib', 'amsmath', 'caption', 'fancyhdr', 'float', 'setspace', 'geometry'],
+  amsart: ['amsmath'],
+  beamer: ['xcolor', 'graphicx', 'hyperref', 'url', 'amsmath', 'amssymb', 'geometry'],
+  elsarticle: ['graphicx', 'natbib'],
+  llncs: ['multicol'],
+  memoir: ['array', 'tabularx'],
+  moderncv: ['xcolor', 'graphicx', 'hyperref', 'url', 'fancyhdr', 'array'],
+  'revtex4-2': ['url', 'natbib'],
+  tikzposter: ['xcolor', 'graphicx', 'tikz', 'geometry'],
+  'tufte-handout': ['xcolor', 'hyperref', 'url', 'natbib', 'fancyhdr', 'placeins', 'multicol', 'setspace', 'geometry'],
 }
 
-/** Packages another package loads (so it counts as available). */
+/**
+ * Packages another package loads (so it counts as available): loading one again
+ * with other options is an error. 'name[option]': only with that option.
+ */
 export const PACKAGE_LOADS = {
-  tikz: ['xcolor', 'graphicx'],
-  pgfplots: ['tikz', 'xcolor', 'graphicx'],
-  mathtools: ['amsmath'],
-  colortbl: ['color'],
-  subcaption: ['caption'],
-  tabularx: ['array'],
-  longtable: [],
-  amssymb: ['amsfonts'],
+  adjustbox: ['graphicx'],
+  algorithm2e: ['xspace'],
   algpseudocode: ['algorithmicx'],
+  amssymb: ['amsfonts'],
+  biblatex: ['url'],
+  bookmark: ['hyperref', 'url'],
+  cellspace: ['array'],
+  chemfig: ['xcolor', 'graphicx', 'tikz'],
+  circuitikz: ['xcolor', 'graphicx', 'tikz'],
+  colortbl: ['color', 'array'],
+  ctable: ['booktabs', 'xcolor', 'graphicx', 'array', 'tabularx'],
+  diagbox: ['array'],
+  empheq: ['graphicx', 'amsmath'],
+  'eso-pic': ['xcolor'],
+  forest: ['xcolor', 'graphicx', 'tikz'],
+  glossaries: ['amsmath', 'longtable'],
+  'hf-tikz': ['xcolor', 'graphicx', 'tikz'],
+  hyperref: ['url'],
+  imakeidx: ['multicol'],
+  ltablex: ['array', 'tabularx', 'longtable'],
+  makecell: ['array'],
+  mathtools: ['amsmath', 'graphicx'],
+  menukeys: ['xcolor', 'graphicx', 'tikz', 'adjustbox'],
+  mhchem: ['amsmath'],
+  minted: ['xcolor', 'float'],
+  mwe: ['graphicx', 'lipsum', 'xspace'],
+  newtxmath: ['amsmath'],
+  nicematrix: ['xcolor', 'graphicx', 'amsmath', 'array'],
+  pdfpages: ['xcolor', 'graphicx', 'pdflscape'],
+  pgf: ['xcolor', 'graphicx'],
+  'pgf-pie': ['xcolor', 'graphicx', 'tikz'],
+  pgfgantt: ['xcolor', 'graphicx', 'tikz'],
+  pgfplots: ['xcolor', 'graphicx', 'tikz'],
+  pgfplotstable: ['xcolor', 'graphicx', 'array', 'tikz', 'pgfplots'],
+  physics: ['amsmath'],
+  rotating: ['graphicx'],
+  siunitx: ['array'],
+  smartdiagram: ['xcolor', 'graphicx', 'tikz'],
+  standalone: ['graphicx', 'adjustbox'],
+  subcaption: ['caption'],
+  subfig: ['caption'],
+  svg: ['xcolor', 'graphicx'],
+  tabu: ['array'],
+  tabularx: ['array'],
+  tabulary: ['array'],
+  tcolorbox: ['xcolor', 'graphicx'],
+  'tcolorbox[all]': ['hyperref', 'url', 'amsmath', 'float', 'tikz', 'listings'],
+  'tcolorbox[many]': ['amsmath', 'tikz'],
+  'tcolorbox[most]': ['amsmath', 'tikz', 'listings'],
+  'tcolorbox[skins]': ['tikz'],
+  tikz: ['xcolor', 'graphicx'],
+  'tikz-3dplot': ['xcolor', 'graphicx'],
+  'tikz-cd': ['xcolor', 'graphicx', 'tikz'],
+  'tikz-network': ['xcolor', 'graphicx', 'amsmath', 'tikz'],
+  tikzpagenodes: ['xcolor', 'graphicx', 'tikz'],
+  'tkz-euclide': ['xcolor', 'graphicx', 'tikz'],
+  todonotes: ['xcolor', 'graphicx', 'tikz'],
+  'xcolor[table]': ['array'],
+  xltabular: ['array', 'tabularx', 'longtable'],
 }
 
 /** Packages that must come after hyperref; everything else goes before it. */

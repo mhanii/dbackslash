@@ -46,6 +46,18 @@ describe('latex/ops', function () {
     expect(addClassOption(root, '11pt')).to.equal('\\documentclass[twoside,11pt]{article}\n')
   })
 
+  it('knows what other packages and classes load, also with an option', function () {
+    const preamble = (load, cls = 'article') => `\\documentclass{${cls}}\n${load}\n\\begin{document}`
+    const tikz = '\\begin{tikzpicture}\\end{tikzpicture}'
+    expect(missingPackages(tikz, preamble('\\usepackage[most]{tcolorbox}'))).to.deep.equal([])
+    expect(missingPackages(tikz, preamble('\\usepackage{tcolorbox}'))).to.deep.equal([['tikz', '']])
+    expect(missingPackages('\\toprule', preamble('', 'acmart'))).to.deep.equal([])
+    // todonotes loads xcolor: loaded again with an option, it is an option clash
+    expect(addPackage(preamble('\\usepackage{todonotes}'), 'xcolor', 'table')).to.match(/^\\PassOptionsToPackage\{table\}\{xcolor\}\n/)
+    expect(missingPackages('\\begin{tabular}{>{\\bfseries}l}', preamble('\\usepackage{longtable}'))).to.deep.equal([['array', '']])
+    expect(missingPackages('\\begin{tabular}{l}', preamble(''))).to.deep.equal([])
+  })
+
   it('missingPackages names what the text uses and the root does not load', function () {
     expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
     expect(missingPackages('\\begin{figure}[H]', ROOT)).to.deep.equal([['float', '']])
