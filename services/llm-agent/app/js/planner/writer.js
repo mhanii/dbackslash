@@ -103,7 +103,23 @@ export class Writer {
   /** @param {Omit<import('./checks.js').Evidence, 'text'>} [evidence] */
   tools(evidence) {
     const pdf = evidence?.pdf
-    const tools = searchEverywhere(buildTools(this.draft.ctx, [...this.toolNames, ...(pdf ? ['pdf_facts'] : [])]))
+    const { draft } = this
+    // everything it searches is the draft: the project has the text of a fix that was undone, and lacks a file not saved yet
+    const known = draft.ctx.context?.files ?? []
+    const added = draft.files.filter(f => !known.some(k => k.path === f.path)).map(f => ({ path: f.path, docId: f.docId ?? '' }))
+    const ctx = { ...draft.ctx, context: { ...draft.ctx.context, files: [...known, ...added] }, draftText: path => draft.file(path) && contentOf(draft.file(path)) }
+    const tools = searchEverywhere(buildTools(ctx, [...this.toolNames, ...(pdf ? ['pdf_facts'] : [])]))
+    const search = tools.grep
+    if (search) {
+      tools.grep = {
+        ...search,
+        execute: async (input, options) => {
+          // before the search: who submits during it may not be in what it found
+          const note = this.beingWritten()
+          return [await search.execute(input, options), note].filter(Boolean).join('\n')
+        },
+      }
+    }
     const read = tools.read_file
     tools.read_file = { ...read, execute: async (input, options) => (await this.read(input)) ?? (await read.execute(input, options)) }
     // the compile that all writers share: nobody starts one of their own
@@ -118,6 +134,13 @@ export class Writer {
       }
     }
     return tools
+  }
+
+  /** What others have not submitted yet, which a search finds as it was. */
+  beingWritten() {
+    const busy = id => this.team.some(w => w !== this && w.owns(id) && this.turns.open.has(w))
+    const old = this.draft.files.flatMap(f => linesOf(f).filter(s => busy(s.segment.id)).map(s => `${s.segment.id}, ${f.path} lines ${s.from}-${s.to}`))
+    return old.length ? `(Still being written, so this may be the old text: ${old.join('; ')})` : ''
   }
 
   /**

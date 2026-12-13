@@ -112,6 +112,7 @@
  * @property {ProjectContext} [context]
  * @property {boolean} [autoAcceptTrackChangesOnEdit] - Whether edit_file should accept pending agent changes before its first edit per doc. Enabled for follow-up turns only.
  * @property {{questions: Array<AgentQuestion>, text: string}} [pendingQuestion] - Set by the ask_question tool to signal AgentManager to terminate the run with a question output.
+ * @property {(path: string) => string|undefined} [draftText] - What a file holds in the draft of a plan that is being carried out; the search tools look there before the project.
  * @property {(event: {toolCallId?: string, toolName: string, status: 'running'|'completed'|'error', input?: unknown, error?: string}) => Promise<void>} [onToolEvent]
  */
 
