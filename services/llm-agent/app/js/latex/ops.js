@@ -150,16 +150,22 @@ export function addPageDefaults(root, text) {
   return isTight ? addPackage(paged, 'caption', 'tableposition=top') : paged
 }
 
+// \renewcommand is not one: what it changes has to be there
+const OWN = /\\(?:(?:new|provide)command\*?|NewDocumentCommand|DeclareRobustCommand\*?|def|let|newenvironment\*?|NewDocumentEnvironment)\s*\{?\s*(?:\\([a-zA-Z]+)|([a-zA-Z]+\*?)\s*\})/g
+
 /**
  * Packages `text` needs that `root` does not load (packageData.js).
  * @param {string} text
  * @param {string} root
+ * @param {string} [project]  where it may define commands itself; '' when LaTeX says it is undefined
  * @returns {Array<[name: string, options: string]>}
  */
-export function missingPackages(text, root) {
+export function missingPackages(text, root, project = `${root}\n${text}`) {
   const masked = maskComments(text)
-  const commands = new Set([...masked.matchAll(/\\([a-zA-Z]+)/g)].map(m => m[1]))
-  const envs = new Set([...masked.matchAll(/\\begin\s*\{([^}]+)\}/g)].map(m => m[1].trim()))
+  // what the document defines itself comes from no package, and would clash with the one that has it too
+  const own = new Set([...maskComments(project).matchAll(OWN)].map(m => m[1] ?? m[2]))
+  const commands = new Set([...masked.matchAll(/\\([a-zA-Z]+)/g)].map(m => m[1]).filter(c => !own.has(c)))
+  const envs = new Set([...masked.matchAll(/\\begin\s*\{([^}]+)\}/g)].map(m => m[1].trim()).filter(e => !own.has(e)))
   return REQUIREMENTS.filter(r => r.commands?.some(c => commands.has(c)) || r.envs?.some(e => envs.has(e)) || r.test?.test(masked))
     .filter(r => !r.providers?.some(p => hasPackage(root, p)) && !hasPackage(root, r.pkg, r.options))
     .map(r => [r.pkg, r.options ?? ''])

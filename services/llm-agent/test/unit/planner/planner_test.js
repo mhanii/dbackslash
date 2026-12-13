@@ -130,6 +130,23 @@ describe('planner', function () {
     expect(await write(DOC, 'New text \\citet{a}.')).to.include('{natbib}')
   })
 
+  it('loads no package over a command another file of the project defines, unless LaTeX does not find it', async function () {
+    const project = { 'main.tex': DOC.replace('{article}', '{article}\\input{macros}').replace('We use a filter.', 'We use \\unit{m}.'), 'macros.tex': '\\newcommand{\\unit}[1]{#1}' }
+    const write = compile => run(project, [{ orders: [order('w1', 'par:2')] }, region('w1', 'Now \\unit{m}.')], { replyByCode: true, compile })
+    expect((await write(() => ({}))).docs['main.tex']).to.include('Now \\unit{m}.').and.not.include('siunitx')
+    restoreFetch()
+    const lost = await write(d => ({ errors: d['main.tex'].includes('siunitx') ? [] : [{ message: 'Undefined control sequence.', file: './main.tex', line: 7, content: 'l.7 Now \\unit\n               {m}.' }] }))
+    expect(lost.docs['main.tex']).to.include('{siunitx}')
+    restoreFetch()
+    // another command of that line is the unknown one
+    const typo = await run(project, [{ orders: [order('w1', 'par:2')] }, region('w1', 'Now \\unit{m}\\typo.'), region('w1', 'Now \\unit{m}.')], {
+      replyByCode: true,
+      compile: d => ({ errors: d['main.tex'].includes('typo') ? [{ message: 'Undefined control sequence.', file: './main.tex', line: 7, content: 'l.7 Now \\unit{m}\\typo\n               .' }] : [] }),
+    })
+    expect(typo.docs['main.tex']).to.include('Now \\unit{m}.').and.not.include('siunitx')
+    expect(lost.steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+  })
+
   describe('a compile error', function () {
     const doc = body => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`
     const error = message => ({ success: false, errors: [{ message, file: 'main.tex', line: 3 }] })

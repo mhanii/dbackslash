@@ -115,6 +115,21 @@ describe('latex/ops', function () {
     for (const none of [free('critical'), '\\href{https://critical.org}{x}', '\\includegraphics[width=1cm]{critical}', '\\nolinkurl{critical}', '\\path{critical}', '\\verb|critical|', '\\critical', 'uncritical', 'non-critical']) expect(letBreak(none, 'critical'), none).to.equal(null)
   })
 
+  it('loads nothing for a command the document defines itself', function () {
+    const names = (text, root = ROOT) => missingPackages(text, root).map(([name]) => name)
+    for (const own of ['\\newcommand{\\unit}[1]{#1}', '\\newcommand\\unit{m}', '\\providecommand*{\\unit}{m}', '\\def\\unit#1{#1}', '\\let\\unit\\textit', '\\NewDocumentCommand{\\unit}{m}{#1}']) {
+      expect(names(`${own}\n\\unit{m}`), own).to.deep.equal([])
+      expect(names('\\unit{m}', `${ROOT}\n${own}`), own).to.deep.equal([])
+      expect(names(`${own}\n\\unit{m} \\num{3}`), own).to.deep.equal(['siunitx'])
+    }
+    // LaTeX says it is undefined: the definition is in a group, or comes later
+    expect(missingPackages('\\unit{m}', `${ROOT}\n{\\def\\unit{m}}`, '')).to.deep.equal([['siunitx', '']])
+    expect(names('\\newenvironment{tblr}[1]{}{}\n\\begin{tblr}{x}')).to.deep.equal([])
+    expect(names('% \\newcommand{\\unit}{m}\n\\unit{m}')).to.deep.equal(['siunitx'])
+    expect(names('\\renewcommand{\\unit}{m}\n\\unit{m}')).to.deep.equal(['siunitx'])
+    expect(names('\\hyperref[a]{b} $\\square$ \\columncolor{red}')).to.have.members(['hyperref', 'amssymb', 'xcolor'])
+  })
+
   it('leaves the code of a listing alone', function () {
     const listing = '\\begin{verbatim}\n\\usepackage{tikz}\n\\toprule\n\\end{verbatim}\n'
     expect(takePackages(`${listing}\\usepackage{a}\n`)).to.deep.equal({ text: listing, packages: [['a', '']] })
