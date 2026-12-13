@@ -11,9 +11,10 @@ describe('latex/repairs', function () {
   })
 
   it('puts a pie chart in a picture, where it is defined', function () {
-    const document = '\\usepackage{pgf-pie}'
+    const document = '\\documentclass{article}\n\\usepackage{tikz, pgf-pie}'
     const inside = '\\begin{tikzpicture}\n\\pie{1/a}\n\\end{tikzpicture}'
     expect(fixed('Undefined control sequence.', `${inside} \\pie[radius=3]{40/Yes, 60/No}`, document)).to.equal(`${inside} \\begin{tikzpicture}\\pie[radius=3]{40/Yes, 60/No}\\end{tikzpicture}`)
+    expect(fixed('Undefined control sequence.', '\\pie{40/{\\textbf{Yes}},60/No}', document)).to.equal('\\begin{tikzpicture}\\pie{40/{\\textbf{Yes}},60/No}\\end{tikzpicture}')
     expect(repair(['Undefined control sequence.'], '\\pie{1,2}', '')).to.equal(null)
   })
 

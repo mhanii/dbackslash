@@ -1,5 +1,6 @@
 // @ts-check
 
+import { hasPackage } from './ops.js'
 import { maskComments } from './structure.js'
 
 const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
@@ -72,7 +73,7 @@ const REPAIRS = [
   {
     // pgf-pie defines \pie in a picture only
     on: /Undefined control sequence/,
-    fix: (text, document) => (/\{pgf-pie\}/.test(document) ? text.replace(/(\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\})|\\pie\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}/g, (all, picture) => picture ?? `\\begin{tikzpicture}${all}\\end{tikzpicture}`) : text),
+    fix: (text, document) => (hasPackage(document, 'pgf-pie') ? text.replace(/(\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\})|\\pie\s*(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/g, (all, picture) => picture ?? `\\begin{tikzpicture}${all}\\end{tikzpicture}`) : text),
   },
   {
     // a command defined inside another one
