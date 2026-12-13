@@ -96,8 +96,19 @@ export function columnWidths(text) {
   })
 }
 
-// a \\ inside braces (\makecell) ends no row
-const FIRST_ROW = new RegExp(String.raw`^(?:${GROUP}|\\(?!\\|begin\b)[\s\S]|[^{}\\])*\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])`)
+/** The first row with the rule under it, or ''. A \\ inside braces (\makecell) ends no row. @param {string} rows */
+function ruledRow(rows) {
+  let i = 0
+  while (i < rows.length && !rows.startsWith('\\\\', i)) {
+    if (rows.startsWith('\\begin', i)) return ''
+    if (rows[i] === '{') {
+      i = matchBrace(rows, i)
+      if (i === -1) return ''
+    } else i += rows[i] === '\\' ? 2 : 1
+  }
+  const rule = /^\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])/.exec(rows.slice(i))
+  return rule ? rows.slice(0, i + rule[0].length) : ''
+}
 
 /**
  * The table of a float as one that continues on the next page, with its caption
@@ -137,7 +148,7 @@ export function breakTable(float) {
   const [before, after] = around.map(text => text.replace(label, '').replace(/\\centering\b/, '').trim())
   if (/\\begin\b|\\(resize|scale|make|par)box\b|\\caption/.test(maskComments(before + after)) || matchBrace(`{${before}}`, 0) !== before.length + 2) return null
   // the first row, if a rule is under it and rows follow
-  const first = FIRST_ROW.exec(rows)?.[0] ?? ''
+  const first = ruledRow(rows)
   const header = rows.slice(first.length).includes('\\\\') ? first : ''
   const repeated = header && !/\\(label|footnote)\b/.test(header) ? `${header.trim()}\n\\endfirsthead\n${header.trim()}\n\\endhead` : header
   const long = env === 'tabularx' ? 'xltabular' : 'longtable'
