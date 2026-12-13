@@ -284,6 +284,8 @@ describe('planner/checks', function () {
       const keeps = (now, kept) => facts({ a: now }, order('a', { keep: [kept] }))
       expect(await keeps('\\documentclass[letterpaper, twoside]{article} New.', '\\documentclass{article}')).to.deep.equal([])
       expect(await keeps('\\documentclass[12pt,twoside]{article}\n\\usepackage{a} New.', '\\documentclass[12pt]{article}\n\\usepackage{a}')).to.deep.equal([])
+      const old = '% \\documentclass{report}\n'
+      expect(await keeps(`${old}\\documentclass[twoside]{article}`, `${old}\\documentclass{article}`)).to.deep.equal([])
       for (const now of ['[twoside]{article}', '[12pt]{report}', '{article}']) expect(await keeps(`\\documentclass${now}`, '\\documentclass[12pt]{article}'), now).to.deep.equal(['kept a'])
     })
 
