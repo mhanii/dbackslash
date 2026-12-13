@@ -17,7 +17,7 @@ This is simultaneously a **research project** (swap models freely, log everythin
 - **Pipeline steps**: not decided — that is the research.
 - **Document edits**: surgical `{old_text, new_text}` replacement via a new endpoint on `document-updater`. Never full-document replacement. Edits are split into per-line hunks and consolidated into clean (oldest→newest) tracked-change pairs. See [Track Changes](./track-changes.md).
 - **Change tracking**: all agent edits go through `meta.tc` → tracked changes pipeline. Users accept/reject individually. See [Track Changes](./track-changes.md).
-- **Planned agents**: an agent with `features` in its registry entry (`htn`, `bench-htn`) does not loop: a planner LLM plans the change, an HTN over `planner/latex.hddl` decomposes it into actions, code and writer LLMs carry them out, and the compiled result is checked and decomposed again. See [HTN + LLM research](./htn-llm-research.md) and `services/llm-agent/app/js/planner/index.js`.
+- **Planned agents**: an agent with `features` in its registry entry (`htn` and the `bench-htn*` arms) does not loop (unless no plan fits, then the agent loop runs): a planner LLM plans the change, an HTN over `planner/latex.hddl` decomposes it into actions, code and writer LLMs carry them out, and the compiled result is checked and decomposed again. Variants (`bench-htn-auto`, `bench-htn-solo`) skip the planner by flags of the registry entry; see [Agents](./agents.md). See [HTN + LLM research](./htn-llm-research.md) and `services/llm-agent/app/js/planner/index.js`.
 - **Agent loop**: Vercel AI SDK `generateText` with tool calling, managed by `ContextManager` which tracks every input item (system prompt, chat history, current file, selection, user message, tool calls, tool outputs) as individually-traceable context items. See [Development Guide](./development-guide.md).
 
 ## Architecture: Two Layers
@@ -61,7 +61,7 @@ Run {
   steps [{                     ← one entry per LLM or tool call
     name                       ← e.g. 'edit-generation'
     startedAt, finishedAt
-    input                      ← exact payload sent
+    input                      ← exact payload sent (an LLM step: `{messagesId}`, the prompt is in `agent_step_inputs`)
     output                     ← exact response received
     metadata                   ← token counts, model, latency
     error
