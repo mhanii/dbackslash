@@ -122,6 +122,8 @@ describe('latex/ops', function () {
       expect(names('\\unit{m}', `${ROOT}\n${own}`), own).to.deep.equal([])
       expect(names(`${own}\n\\unit{m} \\num{3}`), own).to.deep.equal(['siunitx'])
     }
+    // LaTeX says it is undefined: the definition is in a group, or comes later
+    expect(missingPackages('\\unit{m}', `${ROOT}\n{\\def\\unit{m}}`, '')).to.deep.equal([['siunitx', '']])
     expect(names('\\newenvironment{tblr}[1]{}{}\n\\begin{tblr}{x}')).to.deep.equal([])
     expect(names('% \\newcommand{\\unit}{m}\n\\unit{m}')).to.deep.equal(['siunitx'])
     expect(names('\\renewcommand{\\unit}{m}\n\\unit{m}')).to.deep.equal(['siunitx'])

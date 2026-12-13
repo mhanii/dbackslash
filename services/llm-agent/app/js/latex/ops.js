@@ -157,12 +157,13 @@ const OWN = /\\(?:(?:new|provide)command\*?|NewDocumentCommand|DeclareRobustComm
  * Packages `text` needs that `root` does not load (packageData.js).
  * @param {string} text
  * @param {string} root
+ * @param {string} [project]  where it may define commands itself; '' when LaTeX says that one is undefined
  * @returns {Array<[name: string, options: string]>}
  */
-export function missingPackages(text, root) {
+export function missingPackages(text, root, project = `${root}\n${text}`) {
   const masked = maskComments(text)
   // what the document defines itself comes from no package, and would clash with the one that has it too
-  const own = new Set([...maskComments(`${root}\n${text}`).matchAll(OWN)].map(m => m[1] ?? m[2]))
+  const own = new Set([...maskComments(project).matchAll(OWN)].map(m => m[1] ?? m[2]))
   const commands = new Set([...masked.matchAll(/\\([a-zA-Z]+)/g)].map(m => m[1]).filter(c => !own.has(c)))
   const envs = new Set([...masked.matchAll(/\\begin\s*\{([^}]+)\}/g)].map(m => m[1].trim()).filter(e => !own.has(e)))
   return REQUIREMENTS.filter(r => r.commands?.some(c => commands.has(c)) || r.envs?.some(e => envs.has(e)) || r.test?.test(masked))

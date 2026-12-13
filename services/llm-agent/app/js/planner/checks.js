@@ -440,6 +440,9 @@ function causes(errors, draft) {
   return own.length ? own : located
 }
 
+/** The missing packages that explain an error. @param {string} message  what TeX says @param {string} line @param {import('./draft.js').Draft} draft */
+export const neededBy = (message, line, draft) => missingPackages(line, draft.root?.text ?? '', /undefined/i.test(message) ? '' : draft.files.map(contentOf).join('\n'))
+
 /** @returns {Failure} */
 function compileError(e, draft) {
   const { file, lines, at } = source(e, draft)
@@ -447,7 +450,7 @@ function compileError(e, draft) {
   const id = regionOf(file, line)
   const text = draft.segments.find(s => id && s.id === id)?.text
   const message = String(e.message)
-  return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: missingPackages(lines[line - 1] ?? '', draft.root?.text ?? ''), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
+  return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: neededBy(message, lines[line - 1] ?? '', draft), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
 }
 
 /** @param {ReturnType<typeof tooBig>[number]} big */

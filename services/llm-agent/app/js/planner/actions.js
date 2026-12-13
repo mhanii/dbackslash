@@ -47,7 +47,7 @@ export const ACTIONS = {
     const segment = draft.segments.find(s => s.id === id)
     if (!segment) return
     for (const table of new Set(failures.flatMap(f => (f.id === id && f.table) || []))) segment.text = segment.text.replace(table, () => breakTable(table) ?? table)
-    for (const [name, options] of missingPackages(segment.text, draft.root?.text ?? '')) onRoot(draft, text => addPackage(text, name, options))
+    for (const [name, options] of missingPackages(segment.text, draft.root?.text ?? '', draft.files.map(contentOf).join('\n'))) onRoot(draft, text => addPackage(text, name, options))
     for (const line of missingSetup(segment.text, draft.root?.text ?? '')) onRoot(draft, text => addSetup(text, line))
   },
   scale: ({ draft, failures }, id) => {

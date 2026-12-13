@@ -250,7 +250,7 @@ export function applyReply(reply, draft, may) {
     given.set(id, segment.text)
     if (/\.tex$/i.test(file.path)) {
       for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
-      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '').filter(([name]) => !provided.includes(name))]) onRoot(draft, t => addPackage(t, name, options))
+      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '', draft.files.map(contentOf).join('\n')).filter(([name]) => !provided.includes(name))]) onRoot(draft, t => addPackage(t, name, options))
       for (const option of missingClassOptions(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addClassOption(t, option))
       for (const line of missingSetup(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addSetup(t, line))
     }
