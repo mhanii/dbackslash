@@ -267,8 +267,6 @@ The loop (`execute.js`):
 
 Effects of code actions are tested too (a package that a rewritten preamble lost is loaded again). Facts are only what code can test: whether prose is good stays with the planner.
 
-A task can also come from the compile. When LaTeX says that something that was written is "useless" without a class option (`\fancyhead[LE]` without `twoside`), `use-class-option` joins the network, and code sets it without an LLM. Found on 8 of 1,158 saved documents; the two of FEF4CC49 went from 5-6 to 10 (2026-12-13, flash judge, each judged twice).
-
 Writers (`writer.js`) are agents with the registry's `writerTools` (`read_file`, `grep`, `get_outline`; in the app also skills and `search_docs`) and, after the first compile, `pdf_facts` on that shared compile.
 - A new file is loaded by code at the place the plan chose, once it is written, and writers are told so in their system prompt (unless their order says to load it). An action of code is done only if its effects do not hold yet: a writer that loads a new part anyway is not doubled (FC3CAD6C).
 - What no region explains (the PDF, a preamble no order has) goes to the order that wrote the most lines, and does not make the orders that build on it out of date. A box too wide outside every region (text code wrote) goes to the planner: no writer can reach it.

@@ -140,9 +140,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     }
     const facts = factsWith(best.failures)
     // a task that cannot be done any more is for the planner; the others go on
-    // what LaTeX says is missing is a task too, which no plan has to foresee
-    const tasks = [...plan.tasks, ...[...new Set(best.options)].map(o => /** @type {import('./htn.js').Call} */ ({ name: 'use-class-option', args: [o] }))]
-    const doable = new Map(tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
+    const doable = new Map(plan.tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
     const ordering = plan.ordering.flatMap(([a, b]) => (doable.has(a) && doable.has(b) ? [/** @type {[number, number]} */ ([doable.get(a).k, doable.get(b).k])] : []))
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
     const actions = solved.actions ?? []
