@@ -110,7 +110,16 @@ export class Writer {
     const ctx = { ...draft.ctx, context: { ...draft.ctx.context, files: [...known, ...added] }, draftText: path => draft.file(path) && contentOf(draft.file(path)) }
     const tools = searchEverywhere(buildTools(ctx, [...this.toolNames, ...(pdf ? ['pdf_facts'] : [])]))
     const search = tools.grep
-    if (search) tools.grep = { ...search, execute: async (input, options) => [await search.execute(input, options), this.beingWritten()].filter(Boolean).join('\n') }
+    if (search) {
+      tools.grep = {
+        ...search,
+        execute: async (input, options) => {
+          // before the search: who submits during it may not be in what it found
+          const note = this.beingWritten()
+          return [await search.execute(input, options), note].filter(Boolean).join('\n')
+        },
+      }
+    }
     const read = tools.read_file
     tools.read_file = { ...read, execute: async (input, options) => (await this.read(input)) ?? (await read.execute(input, options)) }
     // the compile that all writers share: nobody starts one of their own
@@ -131,7 +140,7 @@ export class Writer {
   beingWritten() {
     const busy = id => this.team.some(w => w !== this && w.owns(id) && this.turns.open.has(w))
     const old = this.draft.files.flatMap(f => linesOf(f).filter(s => busy(s.segment.id)).map(s => `${s.segment.id}, ${f.path} lines ${s.from}-${s.to}`))
-    return old.length ? `(Still being written, so this is the old text: ${old.join('; ')})` : ''
+    return old.length ? `(Still being written, so this may be the old text: ${old.join('; ')})` : ''
   }
 
   /**

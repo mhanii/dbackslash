@@ -590,9 +590,14 @@ describe('planner', function () {
     for (const [id, path] of [['w1', 'main.tex'], ['w2', 'b.tex']]) team.push(new Writer(/** @type {any} */ ({ orders: [{ id, path }], after: [], plan: {}, draft, turns, team, writers: { tools: ['grep'] }, llm: {} })))
     const grep = async pattern => await team[0].tools().grep.execute({ pattern, pathGlob: '*.tex' }, {})
     team.forEach(w => turns.begin(w))
-    expect(await grep('appendix')).to.equal('No matches found\n(Still being written, so this is the old text: w2, b.tex lines 1-1)')
-    draft.segments.find(s => s.id === 'w2').text = '\\appendix'
-    turns.end(team[1])
+    expect(await grep('appendix')).to.equal('No matches found\n(Still being written, so this may be the old text: w2, b.tex lines 1-1)')
+    // the other one submits after the text was searched, before the answer is back
+    draft.ctx.onToolEvent = async ({ status }) => {
+      if (status !== 'completed') return
+      draft.segments.find(s => s.id === 'w2').text = '\\appendix'
+      turns.end(team[1])
+    }
+    expect(await grep('appendix')).to.include('No matches found\n(Still being written')
     expect(await grep('appendix')).to.equal('b.tex:1:\\appendix')
   })
 
