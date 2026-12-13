@@ -29,6 +29,9 @@ describe('planner/checks', function () {
     expect(failures).to.have.lengthOf(1)
     expect(failures[0]).to.include({ fact: 'fits', id: 'w1', box: null })
     expect(failures[0].text).to.include('must fit the page. Found: 204pt too high at main.tex:4').and.include('Split it in two')
+    // only the table inside it was ordered: it is for that writer
+    const inside = await judge(draftOf(DOC.replace('@', '\\begin{figure}\n@\n\\end{figure}'), 'a tall table'), plan(), build(tall(6)))
+    expect(inside.failures.map(f => f.id)).to.deep.equal(['w1'])
     const old = DOC.replace('wide old line', figure)
     expect((await judge(draftOf(old, 'new'), plan(), build(tall(6)))).failures).to.deep.equal([])
   })

@@ -585,7 +585,9 @@ function overflows(compiled, draft, orders) {
       return b.lines.slice(b.from - 1, b.to).some(l => l.trim() && !before.has(l.trim()))
     })
     .map(b => {
-      const id = regionOf(b.file, b.from)
+      // a float that was there before grows with the region written inside it
+      const inside = () => b.lines.slice(b.from, b.to).map((_, i) => regionOf(b.file, b.from + 1 + i)).find(id => id && orders.some(o => o.id === id))
+      const id = regionOf(b.file, b.from) ?? (b.high ? inside() : null) ?? null
       return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
