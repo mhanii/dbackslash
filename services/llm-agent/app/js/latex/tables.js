@@ -96,6 +96,9 @@ export function columnWidths(text) {
   })
 }
 
+// a \\ inside braces (\makecell) ends no row
+const FIRST_ROW = new RegExp(String.raw`^(?:${GROUP}|\\(?!\\|begin\b)[\s\S]|[^{}\\])*\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])`)
+
 /**
  * The table of a float as one that continues on the next page, with its caption
  * and its header on every page: null when the float has more than settings, a
@@ -134,7 +137,7 @@ export function breakTable(float) {
   const [before, after] = around.map(text => text.replace(label, '').replace(/\\centering\b/, '').trim())
   if (/\\begin\b|\\(resize|scale|make|par)box\b|\\caption/.test(maskComments(before + after)) || matchBrace(`{${before}}`, 0) !== before.length + 2) return null
   // the first row, if a rule is under it and rows follow
-  const first = /^(?:(?!\\begin|\\\\)[\s\S])*\\\\(?:\[[^\]]*\])?\s*(?:\\midrule|\\hline)(?![a-zA-Z])/.exec(rows)?.[0] ?? ''
+  const first = FIRST_ROW.exec(rows)?.[0] ?? ''
   const header = rows.slice(first.length).includes('\\\\') ? first : ''
   const repeated = header && !/\\(label|footnote)\b/.test(header) ? `${header.trim()}\n\\endfirsthead\n${header.trim()}\n\\endhead` : header
   const long = env === 'tabularx' ? 'xltabular' : 'longtable'

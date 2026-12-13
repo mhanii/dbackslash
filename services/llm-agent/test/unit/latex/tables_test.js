@@ -38,6 +38,7 @@ describe('latex/tables', function () {
     // only a first row with a rule under it and rows after it is a header
     const repeats = rows => breakTable(float(`\\begin{tabular}{l}\n${rows}\n\\end{tabular}`))?.includes('\\endhead')
     expect(repeats('\\hline\na \\\\\n\\hline\nb \\\\\n\\hline')).to.equal(true)
+    expect(repeats('\\toprule\n\\makecell{a\\\\A} \\\\[2pt]\n\\midrule\nb \\\\')).to.equal(true)
     expect(repeats('\\hline\na \\\\\nb \\\\\nc \\\\\n\\hline')).to.equal(false)
     expect(repeats('\\hline\na \\\\\n\\hline')).to.equal(false)
     const tabular = '\\begin{tabular}{l}a\\end{tabular}'
