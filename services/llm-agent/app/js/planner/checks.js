@@ -2,7 +2,7 @@
 
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { fitFloat, fitImages, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
+import { fitFloat, fitImages, hasEntry, hasLabel, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { breakTable, columnWidths, tableSizes } from '../latex/tables.js'
 import { matching } from '../regexLimit.js'
@@ -639,6 +639,7 @@ function duplicates(draft) {
 /** Undefined \ref and \cite keys, in the text that was written. */
 function undefinedReferences(compiled, draft) {
   const written = draft.segments.filter(s => s.written)
+  const before = draft.files.map(f => maskComments(f.original)).join('\n')
   return (compiled.warnings ?? [])
     .filter(w => UNDEFINED_REF.test(String(w.message)))
     .flatMap(w => {
@@ -648,7 +649,12 @@ function undefinedReferences(compiled, draft) {
       const { file, at } = source(w, draft)
       const line = errorLine(w)
       const key = /[`']([^']*)'/.exec(m)?.[1] ?? ''
-      const asArgument = new RegExp(`[{,]\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[},]`)
+      const literal = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const asArgument = new RegExp(`[{,]\\s*${literal}\\s*[},]`)
+      // \ref, \Cref, \citep..., and those that take more keys, each in its own braces: \crefrange, \parencites
+      const asReference = new RegExp(`\\\\(?:[a-z]*(?:cite[a-z]*|(?<!h)ref)\\*?\\s*|[a-z]*(?:cites|refrange)\\*?\\s*(?:(?:\\[[^\\]]*\\]|\\{[^{}]*\\})\\s*)*)(?:\\[[^\\]]*\\]\\s*)*\\{(?:[^{}]*,)?\\s*${literal}\\s*[},]`, 'i')
+      // the project used it and never had it: not this writer's fault, and nothing it could put there is true
+      if (key && asReference.test(before) && !hasLabel(before, key) && !hasEntry(before, key)) return []
       const byLine = written.find(s => s.id === regionOf(file, line))
       const id = byLine?.id ?? written.find(s => asArgument.test(s.text))?.id
       return id ? [{ fact: 'meets-checks', id, text: `every reference and citation must resolve. Found: ${m.split('\n')[0]}${byLine ? at(line) : ''}` }] : []

@@ -225,6 +225,8 @@ const REGION = /<region\s+id=["'“”]([^"'“”]+)["'“”][^>]*>\n?([\s\S]*
  */
 export function applyReply(reply, draft, may) {
   const given = new Map()
+  // what the project used without loading it comes from its class or its own files; if not, LaTeX says so (load-missing)
+  const provided = missingPackages(draft.files.map(f => f.original).join('\n'), draft.files.find(f => /\\documentclass/.test(f.original))?.original ?? '').map(([name]) => name)
   // the markers the prompt shows the regions with are taken as tags: a model may open a region with them too
   const tagged = reply.replace(/%%>>> BEGIN ([^\s<]+)[ \t]*/g, '\n<region id="$1">\n').replace(/%%<<< END ([^\s<]+)[ \t]*(?=\n|$)/g, '\n</region>\n')
   for (const [, id, block] of tagged.matchAll(REGION)) {
@@ -248,7 +250,7 @@ export function applyReply(reply, draft, may) {
     given.set(id, segment.text)
     if (/\.tex$/i.test(file.path)) {
       for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
-      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
+      for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '').filter(([name]) => !provided.includes(name))]) onRoot(draft, t => addPackage(t, name, options))
       for (const option of missingClassOptions(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addClassOption(t, option))
       for (const line of missingSetup(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addSetup(t, line))
     }
