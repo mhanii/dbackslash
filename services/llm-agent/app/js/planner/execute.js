@@ -140,14 +140,15 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   let best
   // code changes what is there already: the project as it is, to go back to
   if (plan.actions.some(a => ['break-table', 'scale', 'loosen-lines'].includes(a.name))) best = { ...(await inspect()), snapshot: draft.snapshot() }
-  let unsaved = await perform(plan.actions, { failures: plan.failures, worse: [] })
+  const first = byItself(plan.actions)
+  let unsaved = await perform(first, { failures: plan.failures, worse: [] })
   let fixes = 0
   /** how many fixes in a row changed nothing */
   let same = 0
   /** was the last round only code's repairs? did one not help? */
   let repaired = false
   /** did it only loosen lines? a setting of the whole document stays only when it helps */
-  let loosened = onlyLoosens(plan.actions)
+  let loosened = onlyLoosens(first)
   let undone = false
   for (;;) {
     const result = await inspect()
@@ -176,7 +177,7 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const doable = new Map(plan.tasks.flatMap((t, i) => (decompose([t], facts).actions ? [[i, t]] : [])).map(([i, t], k) => [i, { t, k }]))
     const ordering = plan.ordering.flatMap(([a, b]) => (doable.has(a) && doable.has(b) ? [/** @type {[number, number]} */ ([doable.get(a).k, doable.get(b).k])] : []))
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
-    const actions = solved.actions ?? []
+    const actions = byItself(solved.actions ?? [])
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
     loosened = onlyLoosens(actions)
     // what code does alone costs no call
@@ -192,6 +193,12 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   // the last fix may have been undone
   unsaved.push(...(await draft.save()))
   return { failures: [...new Set([...best.failures.map(f => f.text), ...unsaved])], notes: [...notes], checked: best.checked, fixes, writers: team.length, pages: best.evidence.compiled.pageCount }
+}
+
+/** Wider spaces are tried in a round of their own: only so the compile says whether they help. @param {import('./plan.js').Plan['actions']} actions */
+function byItself(actions) {
+  const others = actions.filter(a => a.name !== 'loosen-lines')
+  return others.length ? others : actions
 }
 
 const onlyLoosens = actions => actions.length > 0 && actions.every(a => a.name === 'loosen-lines')

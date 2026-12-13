@@ -621,6 +621,20 @@ describe('planner', function () {
     const part = await run(parts, [{ orders: [{ ...order('w1', 'par:1'), path: 'part.tex' }] }, region('w1', 'Wide text of the part.'), region('w1', 'Short.')], { compile: d => (d['part.tex'].includes('Short.') ? {} : inPart), replyByCode: true })
     expect(part.docs).to.deep.equal({ ...parts, 'part.tex': 'Short.' })
     restoreFetch()
+    // two actions of code: what one gains is no reason to keep the other
+    const image = '\\includegraphics[scale=3]{a}'
+    const both = DOC.replace('Intro text.', image).replace('We use', 'A\\\\We use')
+    const fits = await run({ 'main.tex': both }, [{ tasks: [['fit', 'main.tex', 'sec:1'], ['fit', 'main.tex', 'sec:2']] }, region('main.tex sec:2', '\\section{Methods}\nShort.')], {
+      compile: d => ({ typesetting: [...(d['main.tex'].includes('scale=3') ? [{ message: 'Overfull \\hbox (80pt too wide) in paragraph at lines 4--4', file: './main.tex' }] : []), ...(d['main.tex'].includes('Short.') ? [] : wide(d).typesetting)] }),
+      replyByCode: true,
+    })
+    expect(fits.docs['main.tex']).to.include('width=\\linewidth').and.include('Short.').and.not.include('emergencystretch')
+    restoreFetch()
+    // set in another file of the project
+    const set1 = { 'main.tex': DOC.replace('{article}', '{article}\\input{setup}'), 'setup.tex': '\\setlength{\\emergencystretch}{1em}' }
+    const other = await run(set1, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => (d['main.tex'].includes('Short.') ? {} : wide(d)), replyByCode: true })
+    expect(other.docs['main.tex']).to.equal(set1['main.tex'].replace('We use a filter.', 'Short.'))
+    restoreFetch()
     const own = DOC.replace('{article}', '{article}\\sloppy')
     const set = await write(t => (t.includes('Short.') ? {} : wide(t)), own)
     expect(set.docs['main.tex']).to.equal(own.replace('We use a filter.', 'Short.'))

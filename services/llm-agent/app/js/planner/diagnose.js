@@ -60,7 +60,7 @@ export async function diagnose(asked, draft, compile, signal) {
         const content = contentOf(file)
         const at = regionAt(content, b.from)
         const text = content.slice(at.from, at.to)
-        add(file, at, { fact: 'fits', box: scalable(b, text), table: breakable(b, text), loose: loosens(b, draft.root?.text ?? ''), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${howToFit(b)}` })
+        add(file, at, { fact: 'fits', box: scalable(b, text), table: breakable(b, text), loose: loosens(b, draft), text: `This is ${Math.round(b.pt)}pt too ${b.high ? 'high for the page' : 'wide for the text'}: make it fit, and keep all its content. ${howToFit(b)}` })
       }
     }
   }

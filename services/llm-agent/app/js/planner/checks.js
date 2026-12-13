@@ -522,9 +522,9 @@ function wraps(text) {
  */
 export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
-/** Is it a line of a paragraph, with spaces to make wider, and does the project not do that already? @param {ReturnType<typeof tooBig>[number]} big @param {string} root */
-export const loosens = ({ lines, from, to, high, whole, printed }, root) =>
-  !high && !whole && printedText(printed).includes(' ') && !tableAround(lines, from) && !/\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(from - 1, to).join('\n')) && !/\\(emergencystretch|sloppy|fussy)/.test(maskComments(root))
+/** Is it a line of a paragraph, with spaces to make wider, and does the project not do that already? @param {ReturnType<typeof tooBig>[number]} big @param {import('./draft.js').Draft} draft */
+export const loosens = ({ lines, from, to, high, whole, printed }, draft) =>
+  !high && !whole && printedText(printed).includes(' ') && !tableAround(lines, from) && !/\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(from - 1, to).join('\n')) && !draft.files.some(f => /\\(emergencystretch|sloppy|fussy)/.test(maskComments(contentOf(f))))
 
 /** Boxes too wide for the text, and slides, figures and tables too high for the page, that the log places in the source. */
 export function tooBig(compiled, draft) {
@@ -621,7 +621,7 @@ function overflows(compiled, draft, orders) {
       const inside = () => b.lines.slice(b.from, b.to).map((_, i) => regionOf(b.file, b.from + 1 + i)).find(id => id && orders.some(o => o.id === id))
       const id = regionOf(b.file, b.from) ?? (b.high ? inside() : null) ?? null
       const region = b.file.segments.find(s => id && s.id === id)?.text ?? ''
-      return { fact: 'fits', id, box: scalable(b, region), table: breakable(b, region), loose: loosens(b, draft.root?.text ?? ''), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
+      return { fact: 'fits', id, box: scalable(b, region), table: breakable(b, region), loose: loosens(b, draft), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
 }
