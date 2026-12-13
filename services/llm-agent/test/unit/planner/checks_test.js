@@ -98,6 +98,12 @@ describe('planner/checks', function () {
     expect(v.broken).to.equal(1)
   })
 
+  it('keeps every option of a package that an error needs', async function () {
+    const error = { message: 'Undefined control sequence.', content: 'l.4 \\rowcolor{red} \\textcolor', file: './main.tex', line: 4 }
+    const v = await judge(draftOf(DOC, '\\rowcolor{red} \\textcolor{blue}{a}'), plan(), build({ errors: [error] }))
+    expect(v.failures[0].packages).to.deep.include(['xcolor', 'table'])
+  })
+
   it('gives a writer the error in its text, not what that error did elsewhere', async function () {
     // C98A3830: \footnote in a \caption of figurepanel.tex; TeX then reports an \iffalse left open at
     // its \input, and errors with no line, which went to the writers of other regions

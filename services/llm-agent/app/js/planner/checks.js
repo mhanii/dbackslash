@@ -453,7 +453,7 @@ export function neededBy({ message, content }, line, draft) {
   const environment = /Environment (\S+) undefined/.exec(message)?.[1]
   const unknown = command || (environment ? `\\begin{${environment}}` : '')
   const needed = [...missingPackages(line, root, draft.files.map(contentOf).join('\n')), ...missingPackages(unknown, root, '')]
-  return [...new Map(needed.map(p => [p[0], p])).values()]
+  return [...new Map(needed.map(p => [String(p), p])).values()]
 }
 
 /** @returns {Failure} */
