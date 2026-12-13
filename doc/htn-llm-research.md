@@ -251,7 +251,12 @@ The loop (`execute.js`):
 1. The network is decomposed into actions, on the facts as they are.
 2. Code does its actions. Each writer writes its regions as soon as the text it needs is there. An order's `deps` are the ordering constraints of the network.
 3. One compile, for all writers. Then every effect is tested on the project and the PDF.
-4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, scale an image, a table or a drawing) come before a writer. At most two fixes; the best draft is kept.
+4. Back to 1. A task whose facts hold has a method without subtasks, so the new decomposition is exactly what is missing, and code methods (load a package, repair an error, scale an image, a table or a drawing) come before a writer. At most two fixes by writers; the best draft is kept.
+
+**A compile error is a search** (`latex/repairs.js`, `m-fix-repair`). TeX says where it stopped, not what is wrong, so one error allows several repairs. Code applies one, the compile tells whether it helped (fewer errors, or this one is gone and TeX stops further on), and if not the draft goes back and the next one is tried, at most 12 per plan. A writer gets the error when none is left.
+- Why: in 352 runs, compile errors took 83 rounds of a writer, 18% of all output tokens, 52 s each. The most expensive cause was `\captionof` in a cell of a `longtable`, which fails in every form a writer can give it; one line in the preamble repairs it.
+- Same failing draft, repaired both ways (25 pairs, 2026-12-13, flash judge, two scores each): code 9.70, the writer 9.64 (+0.06 ± 0.07), for 0 against 17k output tokens and 5 against 73 s.
+- On 129 failing documents of other tasks, a prototype with more repairs, frozen before, made 65 compile. The repairs here are those of it that were right in HTN runs.
 5. What no method solves, or belongs to no region (a page count, an error elsewhere), goes to the planner. It may make three plans, and answers the user last, from the result.
 
 **What does not fit is code's work first.** In a recorded run a table was 19pt too wide. Two rewrites by the LLM left it at 15pt: it narrowed the columns until one word no longer fitted its own. The log tells the two cases apart, because a box that is too wide as a whole is reported at its first or last line, and a cell at its row. Up to 100pt, code scales the box to the text width (`adjustbox`); beyond that it would be too small to read. The rest goes to a writer with the cause and what helps (`howToFit`), and the planner gets the same text if the writer fails. A table, a drawing or a cell may stick out 3pt, other text 10pt.
@@ -347,7 +352,7 @@ Where the points go (2026-12-13; judge cost only):
 
 ## 7. What the HTN and the HDDL do, and what is publishable (2026-12-10)
 
-**What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 27 methods, 12 actions and 19 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
+**What they are.** `planner/latex.hddl` is a total-order HDDL domain of 9 tasks, 28 methods, 13 actions and 20 predicates. Its predicates are facts about the project (a package is loaded, a part is loaded, a key is in the bibliography) and about each region of the plan (`changed`, `kept`, `deleted`, `meets-checks`, `current`, `compiles`, `fits`). Code decides them, from the source, the compile log, the PDF and SyncTeX (`checks.js`); no LLM judges a fact.
 
 **Who writes what.** The planner LLM never writes HDDL, which L2HP found valid in 1.3% of cases. It submits a typed plan: orders (a region, an intent, checks), features and tasks. Code turns it into a task network (`fitPlan`): code tasks first, then per order `edit`, `fix-error`, `fit-region`, ordered by the orders' `deps`. `htn.js` decomposes it, SHOP-style, on the facts as they are. One action, `write`, is done by an LLM writer; the other eleven by code.
 
