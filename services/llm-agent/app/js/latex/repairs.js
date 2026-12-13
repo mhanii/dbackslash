@@ -1,5 +1,6 @@
 // @ts-check
 
+const TABLE = String.raw`\\begin\{(tabularx|tabular|longtable|xltabular)\}[\s\S]*?\\end\{\1\}`
 const LENGTH = /\\(linewidth|textwidth|columnwidth|textheight|parindent|parskip|tabcolsep|baselineskip)\b/g
 
 /**
@@ -25,13 +26,14 @@ const REPAIRS = [
     on: /Misplaced \\(noalign|omit|crcr)|Extra alignment tab|no line here to end/,
     fix: text =>
       text
-        .replace(/\\\\(\[[^\]]*\])?(?=[ \t]*(?:%.*)?\n\s*\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1')
-        .replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash'),
+        .replace(/\\\\(\[[^\]]*\])?(?=\s*(?:%.*\n\s*)?\\(?:hline|midrule|toprule|bottomrule|rowcolor|cmidrule|end\{(?:tabular|longtable|xltabular)))/g, '\\tabularnewline$1')
+        .replace(/\\(centering|raggedright|raggedleft)(?=\s*\}\s*[pmbX])/g, '\\$1\\arraybackslash')
+        .replace(/(&\s*\\(?:centering|raggedright|raggedleft))(?![a-zA-Z]|\s*\\arraybackslash)/g, '$1\\arraybackslash'),
   },
   {
-    // nothing is left to end after a paragraph
+    // nothing is left to end after a paragraph; in a table it ends the row
     on: /no line here to end/,
-    fix: text => text.replace(/(\\par\s*\}?|\\end\{(?:center|itemize|enumerate|tabular|minipage)\})\s*\\\\(?:\[([^\]]*)\])?/g, (_, before, space) => before + (space ? `\\vspace{${space}}` : '')),
+    fix: text => text.replace(new RegExp(`${TABLE}|(\\\\par\\s*\\}?|\\\\end\\{(?:center|itemize|enumerate|tabular|minipage)\\})\\s*\\\\\\\\(?:\\[([^\\]]*)\\])?`, 'g'), (all, _, before, space) => (before ? before + (space ? `\\vspace{${space}}` : '') : all)),
   },
   {
     // "the table is \linewidth wide": a length named in a sentence is read as one

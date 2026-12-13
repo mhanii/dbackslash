@@ -184,6 +184,11 @@ describe('latex/ops', function () {
     // the preamble alone, as a region of its own
     expect(addSetup('\\documentclass{article}\n\n', line)).to.equal(`\\documentclass{article}\n${line}\n`)
     expect(missingSetup('\\captionof{figure}{x}\n\\begin{longtable}{l}\na\n\\end{longtable}', root)).to.deep.equal([])
+    // inside a command of the document's own: only where that one is used in the table
+    const defined = '\\documentclass{article}\n\\newcommand{\\panel}[2]{%\n  \\begin{minipage}{3cm}\\captionof{figure}{#1}\\end{minipage}}\n\\newcommand{\\other}{x}\n\\begin{document}\n'
+    const using = command => `\\begin{longtable}{p{3cm}}\n\\${command}{a}{b} \\\\\n\\end{longtable}`
+    expect(missingSetup(using('panel'), defined)).to.deep.equal([line])
+    for (const command of ['other', 'panels']) expect(missingSetup(using(command), defined), command).to.deep.equal([])
   })
 
   describe('missingClassOptions', function () {

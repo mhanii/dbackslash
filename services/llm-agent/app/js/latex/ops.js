@@ -101,13 +101,20 @@ export function missingClassOptions(text, root) {
 
 const KEEP_CAPTIONOF = '\\AtBeginDocument{\\let\\floatcaption\\caption\\let\\floatcaptionof\\captionof\\def\\captionof{\\let\\caption\\floatcaption\\floatcaptionof}}'
 
+/** A command's definition: its name, and what follows up to an empty line or the next one. */
+const DEFINITION = /\\(?:(?:new|renew|provide)command\*?|NewDocumentCommand|def)\s*\{?\s*\\([a-zA-Z]+)((?:(?!\n\s*\n|\\(?:(?:new|renew|provide)command|NewDocumentCommand)(?![a-zA-Z]))[\s\S])*)/g
+
 /**
  * The line `root` needs for \captionof in the cells of a longtable: longtable
  * gives \caption another meaning there, and \captionof uses it.
  * @param {string} text @param {string} root @returns {string[]}
  */
 export function missingSetup(text, root) {
-  const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => m[2].includes('\\captionof'))
+  const all = maskComments(`${root}\n${text}`)
+  // written there, or by a command of the document's own
+  const commands = ['captionof', ...[...all.matchAll(DEFINITION)].filter(m => m[2].includes('\\captionof')).map(m => m[1])]
+  const used = new RegExp(`\\\\(?:${commands.join('|')})(?![a-zA-Z])`)
+  const inTable = [...maskComments(text).matchAll(/\\begin\{(longtable|xltabular)\}([\s\S]*?)\\end\{\1\}/g)].some(m => used.test(m[2]))
   return inTable && !root.includes(KEEP_CAPTIONOF) ? [KEEP_CAPTIONOF] : []
 }
 
