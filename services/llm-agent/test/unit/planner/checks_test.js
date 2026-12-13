@@ -196,9 +196,9 @@ describe('planner/checks', function () {
       return (await judge(draft, plan(), build({ warnings: [{ message: "Citation `todo' on page 1 undefined on input line 1.", file: 'main.tex' }] }))).failures
     }
     expect(await failures('Old \\cite{a, todo}.', 'New \\cite{todo}.')).to.deep.equal([])
-    for (const old of ['\\citep[see][p.~2]{todo}', '\\crefrange{a}{todo}']) expect(await failures(`Old ${old}.`, 'New \\cite{todo}.'), old).to.deep.equal([])
+    for (const old of ['\\citep[see][p.~2]{todo}', '\\crefrange{a}{todo}', '\\parencites[1]{a}[2]{b, todo}', '\\Cref{todo}']) expect(await failures(`Old ${old}.`, 'New \\cite{todo}.'), old).to.deep.equal([])
     expect(await failures('Old.', 'New \\cite{todo}.')).to.have.lengthOf(1)
-    expect(await failures('\\includegraphics{todo} \\href{todo}{x}', 'New \\cite{todo}.')).to.have.lengthOf(1)
+    for (const other of ['\\includegraphics{todo}', '\\href{todo}{x}', '\\crefname{todo}{a}{todo}', '\\cite{a} {todo}']) expect(await failures(other, 'New \\cite{todo}.'), other).to.have.lengthOf(1)
     // it was there, and the writer took it away
     expect(await failures('Old \\cite{todo}. \\bibitem{todo} T.', 'New \\cite{todo}.')).to.have.lengthOf(1)
     expect(await failures('Old \\ref{todo}. \\label{todo}', 'New \\ref{todo}.')).to.have.lengthOf(1)

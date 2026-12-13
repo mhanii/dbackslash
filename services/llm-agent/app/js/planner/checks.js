@@ -651,7 +651,8 @@ function undefinedReferences(compiled, draft) {
       const key = /[`']([^']*)'/.exec(m)?.[1] ?? ''
       const literal = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const asArgument = new RegExp(`[{,]\\s*${literal}\\s*[},]`)
-      const asReference = new RegExp(`\\\\[a-zA-Z]*(?:cite|(?<!h)ref)[a-zA-Z]*\\*?\\s*(?:(?:\\[[^\\]]*\\]|\\{[^{}]*\\})\\s*)*\\{(?:[^{}]*,)?\\s*${literal}\\s*[},]`, 'i')
+      // \ref, \Cref, \citep..., and those that take more keys, each in its own braces: \crefrange, \parencites
+      const asReference = new RegExp(`\\\\(?:[a-z]*(?:cite[a-z]*|(?<!h)ref)\\*?\\s*|[a-z]*(?:cites|refrange)\\*?\\s*(?:(?:\\[[^\\]]*\\]|\\{[^{}]*\\})\\s*)*)(?:\\[[^\\]]*\\]\\s*)*\\{(?:[^{}]*,)?\\s*${literal}\\s*[},]`, 'i')
       // the project used it and never had it: not this writer's fault, and nothing it could put there is true
       if (key && asReference.test(before) && !hasLabel(before, key) && !hasEntry(before, key)) return []
       const byLine = written.find(s => s.id === regionOf(file, line))
