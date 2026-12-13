@@ -98,7 +98,7 @@ export const REQUIREMENTS = [
     pkg: 'array',
     commands: ['newcolumntype', 'arraybackslash'],
     // a column with >{..}, <{..}, m{..} or b{..}, also in *{n}{..}
-    test: /\\begin\{(?:tabular\*\}\s*\{[^{}]*|tabular|longtable|array)\}\s*(?:\[[^\]]*\]\s*)?\{(?:[^{}]|\*\{\d+\}\{|\{(?:[^{}]|\{[^{}]*\})*\})*?[><mb]\{/,
+    test: /\\begin\{(?:tabular\*\}\s*\{[^{}]*|tabular|longtable|array)\}\s*(?:\[[^\]]*\]\s*)?\{(?:[^{}]|\*\{\d+\}\{|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?[><mb]\{/,
   },
   {
     pkg: 'tikz',

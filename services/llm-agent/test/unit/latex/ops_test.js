@@ -55,7 +55,7 @@ describe('latex/ops', function () {
     // todonotes loads xcolor: loaded again with an option, it is an option clash
     expect(addPackage(preamble('\\usepackage{todonotes}'), 'xcolor', 'table')).to.match(/^\\PassOptionsToPackage\{table\}\{xcolor\}\n/)
     expect(missingPackages('\\begin{tabular}{>{\\bfseries}l}', preamble('\\usepackage{longtable}'))).to.deep.equal([['array', '']])
-    for (const spec of ['{lm{3cm}}', '{m{\\linewidth}}', '[t]{l\n  >{\\bfseries}r}', '{*{2}{>{\\itshape}l}}', '{p{\\dimexpr.5\\linewidth}b{1cm}}']) expect(missingPackages(`\\begin{tabular}${spec}`, preamble('')), spec).to.deep.equal([['array', '']])
+    for (const spec of ['{lm{3cm}}', '{m{\\linewidth}}', '[t]{l\n  >{\\bfseries}r}', '{*{2}{>{\\itshape}l}}', '{p{\\dimexpr.5\\linewidth}b{1cm}}', '{@{\\makebox[1cm]{\\textbf{x}}}m{3cm}}']) expect(missingPackages(`\\begin{tabular}${spec}`, preamble('')), spec).to.deep.equal([['array', '']])
     for (const spec of ['{l}', '{p{3cm}}m{x}', '{@{}lr@{}} a >{b}', '{*{3}{c}} 5 >{}']) expect(missingPackages(`\\begin{tabular}${spec}`, preamble('')), spec).to.deep.equal([])
     expect(missingPackages('\\begin{tabular*}{\\linewidth}{lm{1cm}}', preamble(''))).to.deep.equal([['array', '']])
     expect(missingPackages(tikz, preamble('\\PassOptionsToPackage{most}{tcolorbox}\n\\usepackage{tcolorbox}'))).to.deep.equal([])
