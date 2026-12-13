@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addSetup, addTikzLibrary, entryKind, graphicsFolders, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -110,7 +110,24 @@ describe('latex/ops', function () {
   })
 
   it('renameReferences follows a renamed file, keeping the way it was written', function () {
-    expect(renameReferences('\\input{ch/a} \\input{ch/a.tex} \\input{ch/ab} \\bibliography{x,ch/a}', 'ch/a.tex', 'ch/b.tex')).to.equal('\\input{ch/b} \\input{ch/b.tex} \\input{ch/ab} \\bibliography{x,ch/b}')
+    expect(renameReferences('\\input{ch/a} \\input{ch/a.tex} \\input{ch/ab} \\bibliography{x,ch/a}', 'ch/a.tex', 'ch/b.tex')).to.equal('\\input{ch/b} \\input{ch/b.tex} \\input{ch/ab} \\bibliography{x,ch/a}')
+    const all = [
+      ['\\includeonly{ch/a,ch/c}', 'ch/a.tex', 'ch/b.tex', '\\includeonly{ch/b,ch/c}'],
+      ['\\input ch/a\n', 'ch/a.tex', 'ch/b.tex', '\\input ch/b\n'],
+      ['\\import{./ch/}{a}', 'ch/a.tex', 'new/b.tex', '\\import{new/}{b}'],
+      ['\\bibliography{x,ch/a}', 'ch/a.bib', 'b.bib', '\\bibliography{x,b}'],
+      ['\\usepackage[x]{mine}\\input{mine}', 'mine.sty', 'ours.sty', '\\usepackage[x]{ours}\\input{mine}'],
+      ['\\documentclass[a4paper]{mine}', 'mine.cls', 'ours.cls', '\\documentclass[a4paper]{ours}'],
+      // another file with the same name, and text that only shows the name
+      ['\\input{plot}\\includegraphics{plot}', 'plot.pdf', 'fig.pdf', '\\input{plot}\\includegraphics{fig}'],
+      ['\\texttt{a.py} \\myfile{a.py} \\addplot table[x=t] {a.py};', 'a.py', 'b.py', '\\texttt{a.py} \\myfile{b.py} \\addplot table[x=t] {b.py};'],
+      ['\\label{ch/a}\\ref{ch/a}', 'ch/a.tex', 'ch/b.tex', '\\label{ch/a}\\ref{ch/a}'],
+    ]
+    for (const [text, from, to, expected] of all) expect(renameReferences(text, from, to)).to.equal(expected)
+    const folders = graphicsFolders('\\graphicspath{{./img/}{old/}} % \\graphicspath{{no/}}')
+    expect(folders).to.deep.equal(['img/', 'old/'])
+    expect(renameReferences('\\includegraphics{logo}', 'img/logo.png', 'img/mark.png', folders)).to.equal('\\includegraphics{mark}')
+    expect(renameReferences('\\includegraphics{logo.png}', 'img/logo.png', 'figs/logo.png', folders)).to.equal('\\includegraphics{figs/logo.png}')
     expect(renameReferences('\\includegraphics[width=1cm]{old.png}', 'old.png', 'new.png')).to.equal('\\includegraphics[width=1cm]{new.png}')
   })
 

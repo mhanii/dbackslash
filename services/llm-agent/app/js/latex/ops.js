@@ -289,12 +289,55 @@ export function loadedBibFiles(files) {
   return loaded.length || !names.length ? loaded : bibs
 }
 
+/** The commands that name a file without its extension, by that extension. @type {Array<[ext: RegExp, commands: string]>} */
+const SHORT_REFS = [
+  [/\.tex$/i, 'input|include|includeonly|subfile'],
+  [/\.(png|jpe?g|pdf|eps|svg)$/i, 'includegraphics|includesvg'],
+  [/\.bib$/i, 'bibliography'],
+  [/\.sty$/i, 'usepackage|RequirePackage'],
+  [/\.cls$/i, 'documentclass|LoadClass'],
+]
+/** Text that shows a file's name, and does not load it. */
+const SHOWS = /\\(?:text\w+|emph|url|path|nolinkurl|label|\w*ref)\s*$/
+
 /**
  * Point every reference to the file `from` at `to`, with or without extension
- * as it was written.
+ * as it was written. A full name in braces is the file, whatever the command;
+ * a name without its extension is, for the commands that load that kind.
  * @param {string} text
  * @param {string} from
  * @param {string} to
+ * @param {string[]} [folders]  where \includegraphics looks too (graphicsFolders)
  */
-export const renameReferences = (text, from, to) =>
-  text.replace(FILE_REF, (_, command, names) => command + names.split(',').map(n => ({ [from]: to, [stem(from)]: stem(to) })[n.trim().replace(/^\.\//, '')] ?? n).join(','))
+export function renameReferences(text, from, to, folders = []) {
+  const [, commands] = SHORT_REFS.find(([ext]) => ext.test(from)) ?? []
+  const noExt = path => path.replace(/\.\w+$/, '')
+  const short = commands && new RegExp(`\\\\(?:${commands})\\s*(?:\\[[^\\]]*\\])?\\s*$`)
+  const isImage = /\\include(?:graphics|svg)\s*(?:\[[^\]]*\])?\s*$/
+  /** @param {string} name @param {string} before  the text in front of its brace */
+  const renamed = (name, before) => {
+    const n = name.trim().replace(/^\.\//, '')
+    for (const folder of isImage.test(before) ? ['', ...folders] : ['']) {
+      const inside = to.startsWith(folder) ? to.slice(folder.length) : to
+      if (folder + n === from && !SHOWS.test(before)) return inside
+      if (short?.test(before) && folder + n === noExt(from)) return noExt(inside)
+    }
+    return name
+  }
+  return text
+    .replace(/\{([^{}]+)\}/g, (all, names, at) => {
+      const before = text.slice(Math.max(0, at - 300), at)
+      return `{${names.split(',').map(n => renamed(n, before)).join(',')}}`
+    })
+    .replace(/(\\input\s+)([^\s{}\\%]+)/g, (_, command, name) => command + renamed(name, '\\input'))
+    .replace(/(\\(?:sub)?(?:import|inputfrom|includefrom)\*?\s*)\{([^{}]*)\}\s*\{([^{}]*)\}/g, (all, command, folder, name) => {
+      const path = folder.replace(/^\.\//, '') + name
+      if (![from, noExt(from)].includes(path)) return all
+      const slash = to.lastIndexOf('/') + 1
+      return `${command}{${to.slice(0, slash)}}{${path === from ? to.slice(slash) : noExt(to.slice(slash))}}`
+    })
+}
+
+/** The folders of \graphicspath{{a/}{b/}}. @param {string} text */
+export const graphicsFolders = text =>
+  [...maskComments(text).matchAll(/\\graphicspath\s*\{((?:\s*\{[^{}]*\})*)\s*\}/g)].flatMap(m => [...m[1].matchAll(/\{([^{}]*)\}/g)].map(f => f[1].replace(/^\.\//, '')))

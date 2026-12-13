@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, graphicsFolders, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
@@ -72,7 +72,8 @@ export const ACTIONS = {
     if (target && !bibs.some(f => hasEntry(f.text, key))) target.text = addEntry(target.text, key, entry)
   },
   'update-references': ({ draft }, from, to) => {
-    for (const s of draft.segments) s.text = renameReferences(s.text, from, to)
+    const folders = graphicsFolders(textsOf(draft).map(f => f.text).join('\n'))
+    for (const s of draft.segments) s.text = renameReferences(s.text, from, to, folders)
   },
   'move-file': async ({ draft }, from, to) => {
     const result = await moveFile({ oldPath: from, newPath: to }, draft.ctx)
