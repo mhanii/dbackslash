@@ -638,6 +638,13 @@ describe('planner', function () {
     })
     expect(sorry.docs['main.tex']).to.include(loose)
     restoreFetch()
+    // the first draft of an order that had to wait is not one of its fixes
+    const words = ['good', 'fine']
+    const asks = order('w2', 'par:3', { checks: words.map(text => ({ kind: 'source_contains', params: { text } })) })
+    const drafts = ['a', 'good', 'good, fine'].map(t => region('w2', `Now ${t}.`))
+    const late = await run({ 'main.tex': DOC }, [{ tasks: [['fit', 'main.tex', 'sec:2']], orders: [asks] }, ...drafts], { compile: d => (d['main.tex'].includes(loose) ? {} : wide(d)), replyByCode: true })
+    expect(late.docs['main.tex']).to.include(loose).and.include('Now good, fine.')
+    restoreFetch()
     // set in another file of the project
     const set1 = { 'main.tex': DOC.replace('{article}', '{article}\\input{setup}'), 'setup.tex': '\\setlength{\\emergencystretch}{1em}' }
     const other = await run(set1, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => (d['main.tex'].includes('Short.') ? {} : wide(d)), replyByCode: true })

@@ -142,7 +142,8 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   if (plan.actions.some(a => ['break-table', 'scale', 'loosen-lines'].includes(a.name))) best = { ...(await inspect()), snapshot: draft.snapshot() }
   const first = byItself(plan.actions)
   let unsaved = await perform(first, { failures: plan.failures, worse: [] })
-  let fixes = 0
+  // the first text a writer gives is no fix, also when wider spaces went before it
+  let fixes = onlyLoosens(first) ? -1 : 0
   /** how many fixes in a row changed nothing */
   let same = 0
   /** was the last round only code's repairs? did one not help? */
