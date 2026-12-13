@@ -39,6 +39,7 @@
     (compiles ?r - region)
     (fits ?r - region)                         ; the page
     (lacks-package ?r - region)                ; a missing package explains its errors
+    (can-repair ?r - region)                   ; code has a repair for an error in it, and none was undone
     (can-scale ?r - region))                   ; all that is too wide in it is images, tables or drawings that stay readable when scaled
 
   (:task edit             :parameters (?r - region))
@@ -112,10 +113,16 @@
     :precondition (and (not (compiles ?r)) (lacks-package ?r))
     :ordered-subtasks (and (t1 (load-missing ?r))))
 
+  (:method m-fix-repair
+    :parameters (?r - region)
+    :task (fix-error ?r)
+    :precondition (and (not (compiles ?r)) (not (lacks-package ?r)) (can-repair ?r))
+    :ordered-subtasks (and (t1 (repair ?r))))
+
   (:method m-fix-text
     :parameters (?r - region)
     :task (fix-error ?r)
-    :precondition (and (not (compiles ?r)) (not (lacks-package ?r)))
+    :precondition (and (not (compiles ?r)) (not (lacks-package ?r)) (not (can-repair ?r)))
     :ordered-subtasks (and (t1 (write ?r))))
 
   (:method m-fix-done
@@ -220,6 +227,7 @@
   (:action delete-region     :parameters (?r - region) :effect (and (changed ?r) (deleted ?r)))
   (:action load-part         :parameters (?r - region ?f - file ?p - place) :effect (part-loaded ?r))
   (:action load-missing      :parameters (?r - region) :effect (compiles ?r))
+  (:action repair            :parameters (?r - region) :effect (compiles ?r))
   (:action scale             :parameters (?r - region) :effect (fits ?r))
   (:action load-package      :parameters (?p - package ?o - option) :effect (package-loaded ?p ?o))
   (:action set-class-option  :parameters (?o - option) :effect (class-option ?o))

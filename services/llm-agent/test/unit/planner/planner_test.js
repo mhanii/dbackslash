@@ -119,6 +119,31 @@ describe('planner', function () {
     expect(docs['main.tex']).to.include('\\documentclass[twoside]{article}\n\\usepackage[margin=2cm]{geometry}')
   })
 
+  describe('a compile error', function () {
+    const doc = body => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`
+    const error = message => ({ success: false, errors: [{ message, file: 'main.tex', line: 3 }] })
+    const writes = steps => steps.filter(s => s === 'planner.write').length
+
+    it('is repaired by code: a repair that does not help is undone and the next one tried', async function () {
+      // two repairs fit "extra }": \protect, which is wrong here, and the brackets
+      const text = '\\foo[x\\rule[1pt]]'
+      const { docs, steps } = await run({}, [{ orders: [order('w1', 'new')] }, region('w1', doc(text))], { compile: d => (d['main.tex'].includes('[{x') ? {} : error('Argument of \\foo has an extra }.')) })
+      expect(docs['main.tex']).to.include('\\foo[{x\\rule[1pt]}]')
+      expect(writes(steps)).to.equal(1)
+    })
+
+    it('goes to the writer, with the text as it was, when the repair did not help', async function () {
+      const { docs, prompts, steps } = await run(
+        {},
+        [{ orders: [order('w1', 'new')] }, region('w1', doc('\\foo[x\\rule[1pt]]')), region('w1', doc('\\bar'))],
+        { compile: d => (d['main.tex'].includes('\\bar') ? {} : error('Argument of \\foo has an extra }.')) }
+      )
+      expect(docs['main.tex']).to.include('\\bar')
+      expect(writes(steps)).to.equal(2)
+      expect(prompts.at(-1)).to.include('has an extra }').and.not.include('Your last attempt was undone')
+    })
+  })
+
   it('repairs the preamble of the document the reply names', async function () {
     const { docs } = await run(
       { 'a.tex': DOC, 'b.tex': DOC },

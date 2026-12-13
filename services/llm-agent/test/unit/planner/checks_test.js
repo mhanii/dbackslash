@@ -72,7 +72,7 @@ describe('planner/checks', function () {
     // the log reports it twice: it is one failure
     const error = { message: 'Undefined control sequence.', file: './main.tex', line: 4 }
     const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [error, { ...error }] }))
-    expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
+    expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', message: 'Undefined control sequence.', canRepair: false, packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
     expect(v.broken).to.equal(1)
   })
 

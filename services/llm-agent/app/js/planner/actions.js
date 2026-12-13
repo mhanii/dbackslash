@@ -1,6 +1,7 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, entryKind, fitBox, fitImages, renameReferences, stem, takesEntry } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, renameReferences, stem, takesEntry } from '../latex/ops.js'
+import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
 import { moveFile } from '../tools/move_file.js'
@@ -30,6 +31,14 @@ export const ACTIONS = {
   'set-class-option': ({ draft }, option) => onRoot(draft, text => addClassOption(text, option)),
   'load-missing': ({ draft, failures }, id) => {
     for (const [name, options] of failures.flatMap(f => (f.id === id && f.packages) || [])) onRoot(draft, text => addPackage(text, name, options))
+  },
+  // the next compile tells whether it helped (execute.js)
+  repair: ({ draft, failures }, id) => {
+    const segment = draft.segments.find(s => s.id === id)
+    const found = segment && repair(failures.flatMap(f => (f.id === id && f.message) || []), segment.text, draft.root?.text ?? '')
+    if (!found) return
+    segment.text = found.text
+    for (const line of found.setup) onRoot(draft, text => addSetup(text, line))
   },
   scale: ({ draft, failures }, id) => {
     const segment = draft.segments.find(s => s.id === id)
