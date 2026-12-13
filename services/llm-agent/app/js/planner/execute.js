@@ -148,7 +148,11 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
       draft.restore(best.snapshot)
       // a repair that did not help is nobody's attempt
       if (repaired) undone = true
-      else worse = texts
+      else {
+        worse = texts
+        // what code scaled may be why: the next one is the writer's
+        for (const f of best.failures) f.box = null
+      }
     }
     if (undone) for (const f of best.failures) f.canRepair = false
     const facts = factsWith(best.failures)

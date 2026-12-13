@@ -276,6 +276,19 @@ describe('planner', function () {
     expect(reply).to.include('w1: the region must change, and is as it was')
   })
 
+  it('scales a figure that is too high, and gives it to the writer when that breaks the project', async function () {
+    const figure = '\\begin{figure}[t]\n\\begin{tabular}{l}a\\end{tabular}\n\\caption{C}\n\\end{figure}'
+    const tall = d => ({ warnings: [{ message: `Float too large for page by 99.0pt on input line ${d['main.tex'].split('\n').findIndex(l => l === '\\end{figure}') + 1}.`, file: './main.tex' }] })
+    const plan = { orders: [order('w1', 'par:2')] }
+    const good = await run({ 'main.tex': DOC }, [plan, region('w1', figure)], { compile: d => (d['main.tex'].includes('max totalheight') ? {} : tall(d)) })
+    expect(good.docs['main.tex']).to.include('\\begin{figure}[t]\n\\begin{adjustbox}{minipage=\\linewidth,max totalheight=.98\\textheight,center}\n\\begin{tabular}{l}a').and.include('\\caption{C}\n\\end{adjustbox}\n\\end{figure}').and.include('\\usepackage{adjustbox}')
+    expect(good.steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    restoreFetch()
+    const broken = { success: false, pageCount: null, errors: [{ message: 'Missing } inserted.' }] }
+    const bad = await run({ 'main.tex': DOC }, [plan, region('w1', figure), region('w1', 'Split.')], { compile: d => (d['main.tex'].includes('max totalheight') ? broken : d['main.tex'].includes('figure') ? tall(d) : {}) })
+    expect(bad.docs['main.tex']).to.include('\nSplit.\n').and.not.include('adjustbox}{minipage')
+  })
+
   it('does not give up after two fixes while the project does not compile', async function () {
     const compile = d => (d['main.tex'].includes('good') ? {} : { success: false, pageCount: null, errors: [{ message: d['main.tex'].match(/bad\d/)?.[0] ?? 'Bad.' }] })
     const attempt = async texts => {

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitImages, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
+import { addBibliography, addBibResource, addClassOption, addEntry, addPackage, addSetup, entryKind, fitBox, fitFloat, fitImages, hasEntry, loadedBibFiles, renameReferences, stem, takesItem } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { maskComments } from '../latex/structure.js'
 import { deleteFile } from '../tools/delete_file.js'
@@ -43,9 +43,12 @@ export const ACTIONS = {
   scale: ({ draft, failures }, id) => {
     const segment = draft.segments.find(s => s.id === id)
     if (!segment) return
-    for (const box of new Set(failures.flatMap(f => (f.id === id && f.box) || []))) {
+    const boxes = [...new Set(failures.flatMap(f => (f.id === id && f.box) || []))]
+    // what is inside a figure that is scaled is scaled with it
+    for (const box of boxes.filter(b => !boxes.some(o => o !== b && o.includes(b)))) {
       const isImage = box.startsWith('\\includegraphics')
-      segment.text = segment.text.replaceAll(box, () => (isImage ? fitImages(box) : fitBox(box)))
+      const scaled = isImage ? fitImages(box) : /^\\begin\{(figure|table)/.test(box) ? fitFloat(box) : fitBox(box)
+      segment.text = segment.text.replaceAll(box, () => scaled)
       if (!isImage) onRoot(draft, text => addPackage(text, 'adjustbox'))
     }
   },
