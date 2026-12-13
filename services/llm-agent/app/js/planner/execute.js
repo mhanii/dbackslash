@@ -17,13 +17,16 @@ import { Writer } from './writer.js'
  *   3. the project is compiled once, for all of them, and the facts are tested
  *      on the result: did the actions have their effects?
  *   4. back to 1: a task whose facts hold needs no action, so what comes out is
- *      what is still missing. Nothing, or MAX_FIXES times a writer: done.
+ *      what is still missing. Nothing, or MAX_FIXES times a writer: done. A document
+ *      that does not compile gets more, and a second try when a fix changed nothing.
  *      Compile errors are repaired by code first; what that does not help with
  *      is undone, and goes to a writer.
  * The best draft is kept. What is then still not met is for the planner.
  */
 
 const MAX_FIXES = 2
+/** A fix gets six of ten broken documents to compile, the third as often as the first. */
+const MAX_FIXES_BROKEN = 5
 
 /**
  * @param {{
@@ -129,13 +132,15 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
   /** @type {(Awaited<ReturnType<typeof inspect>> & {snapshot: ReturnType<typeof draft.snapshot>})|undefined} */
   let best
   let fixes = 0
+  /** how many fixes in a row changed nothing */
+  let same = 0
   /** was the last round only code's repairs? did one not help? */
   let repaired = false
   let undone = false
   for (;;) {
     const result = await inspect()
     const texts = result.failures.map(f => f.text)
-    const stuck = best && !repaired && String(best.failures.map(f => f.text)) === String(texts)
+    if (!repaired) same = best && String(best.failures.map(f => f.text)) === String(texts) ? same + 1 : 0
     /** @type {string[]} */
     let worse = []
     if (!best || (repaired ? helped(best, result) : result.badness <= best.badness)) best = { ...result, snapshot: draft.snapshot() }
@@ -153,7 +158,8 @@ export async function executePlan({ request, plan, draft, writers, llm, recordSt
     const solved = solve([...doable.values()].map(d => d.t), ordering, facts)
     const actions = solved.actions ?? []
     repaired = actions.length > 0 && actions.every(a => a.name === 'repair')
-    const last = stuck || unsaved.length > 0 || (fixes === MAX_FIXES && !repaired) || !actions.length
+    const ends = same > (best.broken ? 1 : 0) || (!repaired && fixes >= (best.broken ? MAX_FIXES_BROKEN : MAX_FIXES))
+    const last = ends || unsaved.length > 0 || !actions.length
     await record('check', {}, { failures: [...texts, ...unsaved], checked: result.checked, badness: result.badness, next: last ? [] : actions.map(show) })
     if (last) break
     await record('hddl', {}, { problem: solved.problem, steps: solved.steps })

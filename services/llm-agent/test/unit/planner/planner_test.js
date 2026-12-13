@@ -276,6 +276,21 @@ describe('planner', function () {
     expect(reply).to.include('w1: the region must change, and is as it was')
   })
 
+  it('does not give up after two fixes while the project does not compile', async function () {
+    const compile = d => (d['main.tex'].includes('good') ? {} : { success: false, pageCount: null, errors: [{ message: d['main.tex'].match(/bad\d/)?.[0] ?? 'Bad.' }] })
+    const attempt = async texts => {
+      const { docs, steps } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, ...texts.map(t => region('w1', t))], { compile })
+      restoreFetch()
+      return { good: docs['main.tex'].includes('\ngood\n'), writes: steps.filter(s => s === 'planner.write').length }
+    }
+    // the fifth fix still counts, and is the last
+    expect(await attempt(['bad0', 'bad1', 'bad2', 'bad3', 'bad4', 'good'])).to.deep.equal({ good: true, writes: 6 })
+    expect(await attempt(['bad0', 'bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'good'])).to.deep.equal({ good: false, writes: 6 })
+    // a fix that leaves the same errors gets one more try, not two
+    expect(await attempt(['bad1', 'bad1 again', 'good'])).to.deep.equal({ good: true, writes: 3 })
+    expect(await attempt(['bad1', 'bad1 again', 'bad1 still', 'good'])).to.deep.equal({ good: false, writes: 3 })
+  })
+
   it('keeps what others edit elsewhere, and never overwrites their text', async function () {
     const plan = { orders: [order('w1', 'par:2')] }
     const elsewhere = await run({ 'main.tex': DOC }, [plan, region('w1', 'Ours.')], { meanwhile: d => (d['main.tex'] = d['main.tex'].replace('Intro text.', 'Intro text, longer now.')) })
