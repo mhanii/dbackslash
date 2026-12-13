@@ -81,6 +81,14 @@ describe('planner/checks', function () {
     expect(passes('column_widths', { ratios: w }, '\\begin{tabular}{lcc}a\\end{tabular}')).to.equal(false)
   })
 
+  it('counts a command that takes no argument, and not its name where its style is set', function () {
+    const toc = { name: 'tableofcontents', equals: 1 }
+    expect(passes('env_count', toc, '\\tableofcontents\n\\newpage')).to.equal(true)
+    expect(passes('env_count', toc, 'no contents')).to.equal(false)
+    expect(passes('env_count', toc, '\\tableofcontentsname')).to.equal(false)
+    expect(passes('env_count', { name: 'section', equals: 2 }, '\\titleformat{\\section}{\\bfseries}{}{0pt}{}\n\\section{a}\n\\section*[b]{b}\n\\subsection{c}')).to.equal(true)
+  })
+
   it('checks the PDF', function () {
     expect(passes('pdf_page_count', { min: 2 })).to.equal(true)
     expect(passes('pdf_text_on_page', { text: 'my title', page: 1 })).to.equal(true)
