@@ -323,7 +323,7 @@ TeXpert Hard, n=40, judge `deepseek-v4-flash`, t=0. "Paired" is the mean differe
 | `bench-pdf`: `bench-refine` plus `pdf_facts` (8 tasks only) | 1 | 8.50 (bench-refine on the same 8: 9.875) | 1,200k | 30k | 161 |
 
 Reading, with the number of runs in mind:
-- **Solo against `bench-htn`** on new documents: paired +0.14 ± 0.20, so no difference is shown. Solo costs about 1/6 of the input tokens and half the time. Where `bench-htn` loses a task, the planner often reinterpreted the request ("a section" became exactly one) and the writer worked from that.
+- **Solo against `bench-htn`** on new documents: paired +0.175 ± 0.18 (3 solo runs against 1 `bench-htn` run), so no difference is shown. Solo costs about 1/6 of the input tokens and half the time. Where `bench-htn` loses a task, the planner often reinterpreted the request ("a section" became exactly one) and the writer worked from that.
 - **Solo against `bench-refine`**: paired -0.225 ± 0.10 (solo pooled over its 3 runs). `bench-refine` has one run, and its 9.675 includes its own luck. Solo uses about 1/60 of its input tokens.
 - **The decomposer does no search**: see the objections in section 7.
 - **What earns the score** is the deterministic layer: code actions chosen by facts (packages, class options, bibliography, scaling), compile and fit checks, and repair messages that are true. Bugs found and fixed meanwhile: TeX's reason for a fatal stop was dropped; a writer cut off at its token limit was told its region was unchanged and redrafted from scratch (now it is told, and goes on from its reasoning); `twoside` was missing for even-page headers (now added by code like a package); a run's record outgrew Mongo's 16 MB (prompts now kept apart, see [types-and-schemas.md](./types-and-schemas.md)).
@@ -343,6 +343,7 @@ Where the points go (2026-12-13; judge cost only):
 - The faults named are mostly the request's own words not done ("calculates the average" typed in, "every cell" without header cells, captions "within a minipage" with a subfigure, "timestamp" with only a date). A few are the judge asking for what the request does not say.
 - 37 of 40 tasks have a 10 in one of 3 runs, so the writer can do it and does not always. Picking the best of 3 by the judge would give 9.925, but that uses the judge and is no method.
 - Surface features of a document (distinct commands, request words, length, references, comments, output tokens) do not pick the better of two saved documents: 719 pairs from 13 runs, 0.49 to 0.63, where 0.5 is a coin.
+- An LLM can pick (2026-12-13, 1 run, 40 tasks, about $0.24). `deepseek-v4-flash` was shown the request and the 3 saved one-writer documents that compiled, without scores, reference or the judge's prompt. The documents it picked average 9.875, against 9.54 for a random one of those that compiled (all documents of the 3 runs: 9.45). Where the scores differ (26 tasks) it took a top one 24 times, against 16 by chance. The picks were made without the scores, so the mean is not biased by them. The picker and the judge are the same model and may share its taste, and this is one run. Writing every document three times is no product: this is a diagnosis, not a design.
 
 ## 7. What the HTN and the HDDL do, and what is publishable (2026-12-10)
 

@@ -245,7 +245,7 @@ The actual MongoDB document stored in the `agent_runs` collection:
       "name": "llm-call",
       "startedAt": ISODate,
       "finishedAt": ISODate,
-      "input": { "messages": [...], "tools": [...] },
+      "input": { "messagesId": ObjectId },   // the prompt is in agent_step_inputs
       "output": { "text": "...", "toolCalls": [...], "toolResults": [...] },
       "metadata": { "model": "gpt-4o", "inputTokens": 142, "outputTokens": 287, "latencyMs": 1843 }
     }
@@ -256,3 +256,5 @@ The actual MongoDB document stored in the `agent_runs` collection:
   "error": null
 }
 ```
+
+The tool definitions are not recorded in the step (`runAgentLoop` stores only `{messages}`, and `appendStep` replaces it by `{messagesId}`). Runs from before `agent_step_inputs` hold `input.messages` in the step itself.
