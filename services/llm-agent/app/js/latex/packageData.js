@@ -17,7 +17,7 @@ export const REQUIREMENTS = [
   {
     pkg: 'xcolor',
     options: 'table',
-    commands: ['rowcolor', 'cellcolor', 'rowcolors'],
+    commands: ['rowcolor', 'cellcolor', 'rowcolors', 'columncolor'],
   },
   {
     pkg: 'xcolor',
@@ -31,7 +31,7 @@ export const REQUIREMENTS = [
   },
   {
     pkg: 'hyperref',
-    commands: ['href', 'hypersetup', 'nolinkurl', 'hyperlink', 'hypertarget'],
+    commands: ['href', 'hyperref', 'hypersetup', 'nolinkurl', 'hyperlink', 'hypertarget'],
   },
   { pkg: 'url', commands: ['url'], providers: ['hyperref'] },
   { pkg: 'biblatex', commands: ['addbibresource', 'printbibliography', 'parencite', 'textcite'] },
@@ -65,7 +65,7 @@ export const REQUIREMENTS = [
   },
   {
     pkg: 'amssymb',
-    commands: ['mathbb', 'mathfrak', 'checkmark', 'varnothing', 'leqslant', 'geqslant'],
+    commands: ['mathbb', 'mathfrak', 'checkmark', 'varnothing', 'leqslant', 'geqslant', 'square'],
   },
   { pkg: 'mathrsfs', commands: ['mathscr'] },
   { pkg: 'bm', commands: ['bm'] },
