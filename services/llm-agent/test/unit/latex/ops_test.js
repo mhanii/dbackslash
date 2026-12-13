@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addPageDefaults, addSetup, addTikzLibrary, entryKind, graphicsFolders, hasEntry, hasPackage, lacksLabel, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addPageDefaults, addSetup, addTikzLibrary, entryKind, graphicsFolders, hasEntry, hasPackage, lacksLabel, letBreak, loadedBibFiles, missingClassOptions, missingPackages, missingSetup, missingTikzLibraries, renameReferences, takePackages, takesItem, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -106,6 +106,13 @@ describe('latex/ops', function () {
     // \citet is natbib's, unless biblatex is loaded, which clashes with natbib
     expect(missingPackages('\\citet{k}', ROOT)).to.deep.equal([['natbib', '']])
     expect(missingPackages('\\citet{k}', addPackage(ROOT, 'biblatex'))).to.deep.equal([])
+  })
+
+  it('lets LaTeX break a word of the text, not of a name', function () {
+    const free = word => `\\hspace{0pt}${word}`
+    expect(letBreak('a & \\textbf{Experiment ID} & Experiments', 'Experiment')).to.equal(`a & \\textbf{${free('Experiment')} ID} & Experiments`)
+    expect(letBreak('\\cellcolor{critical}\\label{tab:critical} critical % critical', 'critical')).to.equal(`\\cellcolor{critical}\\label{tab:critical} ${free('critical')} % critical`)
+    for (const none of [free('critical'), '\\href{https://critical.org}{x}', '\\includegraphics[width=1cm]{critical}', '\\nolinkurl{critical}', '\\path{critical}', '\\verb|critical|', '\\critical', 'uncritical', 'non-critical']) expect(letBreak(none, 'critical'), none).to.equal(null)
   })
 
   it('leaves the code of a listing alone', function () {

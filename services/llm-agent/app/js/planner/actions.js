@@ -62,8 +62,14 @@ export const ACTIONS = {
       if (!isImage) onRoot(draft, text => addPackage(text, 'adjustbox'))
     }
   },
-  // only a paragraph with a line that would be too wide looks different; its text stays
-  'loosen-lines': ({ draft }) => onRoot(draft, text => (text.includes(LOOSE) ? text : addSetup(text, LOOSE))),
+  // only what would be too wide looks different; its text stays
+  'loosen-lines': ({ draft, failures }, id) => {
+    const segment = draft.segments.find(s => s.id === id)
+    for (const { loose } of failures.filter(f => f.id === id && f.loose)) {
+      if (loose === true) onRoot(draft, text => (text.includes(LOOSE) ? text : addSetup(text, LOOSE)))
+      else if (loose && segment) segment.text = segment.text.split('\n').map(l => (l === loose.from ? loose.to : l)).join('\n')
+    }
+  },
   'delete-region': ({ draft }, id) => {
     const segment = draft.segments.find(s => s.id === id)
     if (segment) Object.assign(segment, { text: '', written: true })

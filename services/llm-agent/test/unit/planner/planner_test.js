@@ -655,6 +655,27 @@ describe('planner', function () {
     expect(set.docs['main.tex']).to.equal(own.replace('We use a filter.', 'Short.'))
   })
 
+  it('lets the words of many cells break, a few at a time, without a writer', async function () {
+    const names = ['Calibration', 'Centrifugation', 'Acceptance', 'Homogenisation', 'Determination']
+    const table = ['\\begin{tabular}{p{1cm}}', ...names.map(n => `${n} \\\\`), '\\end{tabular}'].join('\n')
+    const compile = (d, stuck = '') => ({
+      typesetting: d['main.tex'].split('\n').flatMap((l, i) => {
+        const word = names.find(n => l.startsWith(n) || (n === stuck && l.includes(n)))
+        return word ? [{ message: `Overfull \\hbox (9pt too wide) in paragraph at lines ${i + 1}--${i + 1}`, file: './main.tex', content: `[]|\\OT1/cmr/m/n/10 ${word}` }] : []
+      }),
+    })
+    const plan = { orders: [order('w1', 'par:2')] }
+    const { docs, steps } = await run({ 'main.tex': DOC }, [plan, region('w1', table)], { compile: d => compile(d), replyByCode: true })
+    expect(docs['main.tex']).to.equal(DOC.replace('We use a filter.', names.reduce((t, n) => t.replace(n, `\\hspace{0pt}${n}`), table)))
+    expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    restoreFetch()
+    // one that cannot break anywhere: taken back, and for the writer
+    const one = table.split('\n').filter((_, i) => i < 2 || i > names.length).join('\n')
+    const stuck = await run({ 'main.tex': DOC }, [plan, region('w1', one), region('w1', 'Short.')], { compile: d => compile(d, 'Calibration'), replyByCode: true })
+    expect(stuck.docs['main.tex']).to.equal(DOC.replace('We use a filter.', 'Short.'))
+    expect(stuck.prompts.at(-1)).to.include('could not break "Calibration"').and.not.include('hspace{0pt}')
+  })
+
   it('lets a writer search the text it is shown, and says what is still being written', async function () {
     // the fix was undone: the project still has its text, the draft does not
     const search = { calls: [['grep', { pattern: 'alpha|beta' }], ['get_outline', { path: 'main.tex' }]] }

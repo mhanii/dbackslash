@@ -2,7 +2,7 @@
 
 import { setTimeout } from 'node:timers/promises'
 import { listAnchors, maskComments } from '../latex/structure.js'
-import { fitFloat, fitImages, hasEntry, hasLabel, hasPackage, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
+import { fitFloat, fitImages, hasEntry, hasLabel, hasPackage, letBreak, loadsFile, missingPackages, wideBox } from '../latex/ops.js'
 import { repair } from '../latex/repairs.js'
 import { breakTable, columnWidths, tableSizes } from '../latex/tables.js'
 import { matching } from '../regexLimit.js'
@@ -32,8 +32,8 @@ import { contentOf } from './draft.js'
  * @typedef {{path: string, from: number, to: number}} Place  a file and its lines, 1-based and inclusive
  * @typedef {{says: (p: any) => string, run: (p: any, e: Evidence) => [pass: boolean, evidence: string]}} CheckKind
  *   says: the line the writer reads; run: the verdict
- * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null, table?: string|null, loose?: boolean}} Failure
- *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too big, if code can scale it; table: of one that is too high, if code can let it go on on the next page; loose: is it a line of text that LaTeX may set with wider spaces
+ * @typedef {{fact: string, id: string|null, text: string, packages?: Array<[string, string]>, message?: string, canRepair?: boolean, box?: string|null, table?: string|null, loose?: boolean|{from: string, to: string}|null}} Failure
+ *   id: the order whose region it is in, if it is in one; packages: the missing ones that explain it; message: what TeX says; canRepair: code has a repair for it (latex/repairs.js); box: the source of what is too big, if code can scale it; table: of one that is too high, if code can let it go on on the next page; loose: is it a line of text that LaTeX may set with wider spaces, or the line of a cell with a word that it may break
  * @typedef {{compile: typeof compileAndCheck, pdf: typeof fetchPdfText}} Build
  */
 
@@ -522,9 +522,24 @@ function wraps(text) {
  */
 export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
-/** Is it a line of a paragraph, with spaces to make wider, and does the project not do that already? @param {ReturnType<typeof tooBig>[number]} big @param {import('./draft.js').Draft} draft */
-export const loosens = ({ lines, from, to, high, whole, printed }, draft) =>
-  !high && !whole && printedText(printed).includes(' ') && !tableAround(lines, from) && !/\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(from - 1, to).join('\n')) && !draft.files.some(f => /\\(emergencystretch|sloppy|fussy)/.test(maskComments(contentOf(f))))
+/**
+ * What lets LaTeX break it: wider spaces in a line of a paragraph, when the
+ * project does not set them already (true), or the line of a table to write for
+ * a word that is too wide for its cell.
+ * @param {ReturnType<typeof tooBig>[number]} big @param {import('./draft.js').Draft} draft
+ */
+export function loosens({ lines, from, to, high, whole, printed }, draft) {
+  if (high || whole) return false
+  const text = printedText(printed)
+  if (tableAround(lines, from)) {
+    // "cen-tri" is broken already
+    const word = /^\p{L}{5,}(?![\p{L}-])/u.exec(text)?.[0]
+    const line = word && lines.slice(from - 1, to).find(l => letBreak(l, word))
+    return line ? { from: line, to: String(letBreak(line, word)) } : false
+  }
+  const isBox = /\\(begin|end)\{(tabular|longtable|tikzpicture|circuitikz)/.test(lines.slice(from - 1, to).join('\n'))
+  return text.includes(' ') && !isBox && !draft.files.some(f => /\\(emergencystretch|sloppy|fussy)/.test(maskComments(contentOf(f))))
+}
 
 /** Boxes too wide for the text, and slides, figures and tables too high for the page, that the log places in the source. */
 export function tooBig(compiled, draft) {
