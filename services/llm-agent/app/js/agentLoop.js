@@ -1,6 +1,6 @@
 // @ts-check
 
-import { generateText } from 'ai'
+import { APICallError, generateText } from 'ai'
 
 /**
  * @callback RecordStep  stores one LLM call as a step of the run
@@ -46,13 +46,15 @@ export async function runAgentLoop({
     const startedAt = new Date()
     const messages = await cm.render()
 
-    const result = await generate({
-      model,
-      tools,
-      messages,
-      abortSignal: signal,
-      ...(temperature != null ? { temperature } : {}),
-    })
+    const call = () => generate({ model, tools, messages, abortSignal: signal, ...(temperature != null ? { temperature } : {}) })
+    let result
+    try {
+      result = await call()
+    } catch (err) {
+      // the SDK retries by status code: an answer that came with 200 but could not be read is asked again here, once
+      if (signal.aborted || !(APICallError.isInstance(err) && err.statusCode != null && err.statusCode < 300)) throw err
+      result = await call()
+    }
 
     const finishedAt = new Date()
     // Persist reasoning per step so subsequent turns can replay it. Some

@@ -22,7 +22,7 @@ const toWire = p => ({
   bibEntries: Object.entries(p.bibEntries ?? {}).map(([key, entry]) => ({ key, entry })),
 })
 
-async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]) } = {}) {
+async function run(files, replies, { compile = (/** @type {Record<string, string>} */ _) => ({}), meanwhile = (/** @type {Record<string, string>} */ _) => {}, input = {}, readAll = true, after = /** @type {any[]} */ ([]), replyByCode = false, soloWhenEmpty = false } = {}) {
   const docs = { ...files }
   stubFetch(async (url, opts) => {
     const body = opts?.body ? JSON.parse(opts.body) : {}
@@ -87,6 +87,8 @@ async function run(files, replies, { compile = (/** @type {Record<string, string
       },
     },
     record: async name => void steps.push(name),
+    replyByCode,
+    soloWhenEmpty,
     build: { compile: async () => /** @type {any} */ ({ success: true, errors: [], warnings: [], typesetting: [], pageCount: 1, ...compile(docs) }), pdf: async () => null },
   })
   return { docs, reply, prompts, steps, ctx, results }
@@ -103,7 +105,7 @@ describe('planner', function () {
       region('w1', '\\section{Methods}\nNew text. \\toprule'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('{article}\n', '{article}\n\\usepackage[table]{xcolor}\n\\usepackage{booktabs}\n').replace('We use a filter.', 'New text. \\toprule'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'check', 'summary', 'planner.plan'])
     expect(reply).to.include('every fact was tested')
     // the writer sees the package that code loaded, its region, and how to build the feature
     expect(prompts[1]).to.include('\\usepackage[table]{xcolor}').and.include('%%>>> BEGIN w1\n\\section{Methods}').and.include('\\rowcolors{').and.include('at least 1 text paragraph')
@@ -137,6 +139,13 @@ describe('planner', function () {
     expect(reply).to.equal(null)
     expect(steps).to.have.lengthOf(15)
     expect(docs['main.tex']).to.equal(DOC)
+  })
+
+  it('sends back a plan whose bibliography entry is cut off, before code inserts it', async function () {
+    const cut = { orders: [order('w1', 'par:1')], bibEntries: { g: '@book{g, author = {George Gr{\\"' } }
+    const whole = { orders: [order('w1', 'par:1')], bibEntries: { g: '@book{g, author = {George Gr{\\"a}tzer}}' } }
+    const { prompts } = await run({ 'main.tex': DOC }, [cut, whole, region('w1', 'Hi.')])
+    expect(prompts[1]).to.include('the entry of g is cut off, its braces do not close')
   })
 
   it('tells the planner the size of a table it reads', async function () {
@@ -325,7 +334,7 @@ describe('planner', function () {
     const first = region('w1', '\\section{Intro}\nShort.') + region('w2', '\\section{End}\nA\nB\n\\bad')
     const { docs } = await run(
       { 'main.tex': DOC },
-      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3', { solo: true })] }, first, first, region('w2', '\\section{End}\nFixed.')],
+      [{ orders: [order('w1', 'sec:1'), order('w2', 'sec:3', { pages: 20 })] }, first, first, region('w2', '\\section{End}\nFixed.')],
       { compile: d => (d['main.tex'].includes('\\bad') ? { errors: [{ message: 'Undefined control sequence.' }] } : {}) }
     )
     expect(docs['main.tex']).to.include('Fixed.').and.not.include('\\bad')
@@ -337,7 +346,7 @@ describe('planner', function () {
   })
 
   it('does not refresh what builds on an order that got a failure of the whole project', async function () {
-    const solo = (id, anchor, deps = []) => order(id, anchor, { solo: true, deps })
+    const solo = (id, anchor, deps = []) => order(id, anchor, { pages: 20, deps })
     const first = region('w1', '\\section{Intro}\nA\nB\nC') + region('w3', '\\section{End}\nSums it up.')
     const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [solo('w1', 'sec:1'), solo('w3', 'sec:3', [{ read: 'w1', why: 'it sums it up' }])], checks: [{ kind: 'source_contains', params: { text: 'never there' } }] }, first, first, first])
     expect(prompts.join('\n')).to.include('project: must contain the exact text "never there"').and.not.include('whose new text it builds on')
@@ -394,7 +403,7 @@ describe('planner', function () {
   it('calls no writer when code does it all', async function () {
     const { docs, steps } = await run({ 'main.tex': DOC }, [{ tasks: [['use-package', 'booktabs']] }])
     expect(docs['main.tex']).to.include('\\usepackage{booktabs}')
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'check', 'summary', 'planner.plan'])
   })
 
   it('fixes errors: a missing package by code, the rest by a writer, and reads nothing for it', async function () {
@@ -407,7 +416,7 @@ describe('planner', function () {
     const { docs, prompts, steps, reply } = await run({ 'main.tex': broken }, [{ tasks: [['fix-errors']] }, region('main.tex sec:3', '\\section{End}\nBye.')], { compile, readAll: false })
     expect(docs['main.tex']).to.equal(broken.replace('{article}\n', '{article}\n\\usepackage{booktabs}\n').replace('\\foo', 'Bye.'))
     expect(prompts[1]).to.include('at the line: \\foo').and.not.include('at the line: \\toprule')
-    expect(steps).to.deep.equal(['planner.plan', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'hddl', 'planner.write', 'check', 'summary', 'planner.plan'])
     expect(reply).to.include('every fact was tested')
     restoreFetch()
     const clean = await run({ 'main.tex': DOC }, [{ tasks: [['fix-errors']] }, 'It compiles.'])
@@ -484,7 +493,7 @@ describe('planner', function () {
   })
 
   it('writes what needs nothing at the same time, and the rest after what it needs', async function () {
-    const solo = (id, anchor, deps = []) => order(id, anchor, { solo: true, deps })
+    const solo = (id, anchor, deps = []) => order(id, anchor, { pages: 20, deps })
     const { docs, prompts, steps } = await run({ 'main.tex': DOC }, [
       { orders: [solo('w3', 'sec:3', [{ read: 'w1', why: 'it sums it up' }]), solo('w1', 'sec:1'), solo('w2', 'sec:2')] },
       region('w1', '\\section{Intro}\nFirst.') + region('w2', 'not its region'),
@@ -492,7 +501,7 @@ describe('planner', function () {
       region('w3', '\\section{End}\nThird.'),
     ])
     expect(docs['main.tex']).to.equal(DOC.replace('Intro text.', 'First.').replace('We use a filter.', 'Second.').replace('Bye.', 'Third.'))
-    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
+    expect(steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'planner.write', 'planner.write', 'check', 'summary', 'planner.plan'])
     // w2 started before w1 was there, w3 after it
     expect(prompts[2]).to.include('Intro text.').and.include('%% (w1 rewrites the following text)').and.include('- w1 (main.tex sec:1): write w1')
     expect(prompts[3]).to.include('<needed for="w3" from="w1" why="it sums it up">\n\\section{Intro}\nFirst.')
@@ -522,10 +531,10 @@ describe('planner', function () {
   })
 
   it('writes the preamble with the body, or before the rest', async function () {
-    const both = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body', { solo: true }), order('w2', 'preamble')] }, region('w1', 'Hi.') + region('w2', '\\documentclass{article}\n\\setlength{\\parindent}{0pt}')])
+    const both = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'body'), order('w2', 'preamble')] }, region('w1', 'Hi.') + region('w2', '\\documentclass{article}\n\\setlength{\\parindent}{0pt}')])
     expect(both.steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
     restoreFetch()
-    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { solo: true }), order('w2', 'preamble')] }, region('w2', '\\documentclass{article}\n\\newcommand{\\x}{X}'), region('w1', '\\x')])
+    const { prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'sec:1', { pages: 20 }), order('w2', 'preamble')] }, region('w2', '\\documentclass{article}\n\\newcommand{\\x}{X}'), region('w1', '\\x')])
     expect(prompts[2]).to.include('BEGIN w1').and.include('\\newcommand{\\x}{X}')
   })
 
@@ -535,6 +544,20 @@ describe('planner', function () {
       expect(docs['main.tex'].includes('New.')).to.equal(taken)
       restoreFetch()
     }
+  })
+
+  it('reads a region opened with the marker of the prompt, as writers copy it', async function () {
+    // EB5256AD: w1 closed with its marker, then w2 opened with its own, after a line of the document
+    const reply = '<region id="w1">\nOne.\n%%<<< END w1\n\\begin{document}%%>>> BEGIN w2\nTwo.\n%%<<< END w2\n</region>'
+    const { docs, prompts } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1'), order('w2', 'par:2')] }, reply])
+    expect(prompts).to.have.lengthOf(2)
+    expect(docs['main.tex']).to.include('One.').and.include('Two.')
+    expect(docs['main.tex'].match(/\\begin\{document\}/g)).to.have.lengthOf(1)
+  })
+
+  it('reads a region whose tag wraps the marker of the prompt, without the tag in the text', async function () {
+    const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:1')] }, '<region id="w1">\n%%>>> BEGIN w1\nOne.\n%%<<< END w1\n</region>'])
+    expect(docs['main.tex']).to.include('One.').and.not.include('<region').and.not.include('%%')
   })
 
   it('reports a paragraph that was written twice', async function () {
@@ -556,6 +579,16 @@ describe('planner', function () {
     expect(results[0]).to.include('Bad.').and.include('Project map, as it is now')
   })
 
+  it('with replyByCode, writes the reply itself when nothing is open, and asks the planner only for what is', async function () {
+    const plan = { orders: [order('w1', 'par:1')] }
+    const done = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { replyByCode: true })
+    expect(done.steps).to.deep.equal(['planner.plan', 'planner.plan', 'hddl', 'planner.write', 'check', 'summary'])
+    expect(done.reply).to.include('Changed:').and.include('write w1')
+    const compile = () => ({ errors: [{ message: 'Bad.' }] })
+    const open = await run({ 'main.tex': DOC }, [plan, region('w1', 'Hola.')], { compile, after: ['He cambiado la introducción.'], replyByCode: true })
+    expect(open.reply).to.equal('He cambiado la introducción.')
+  })
+
   it('plans again for what the first plan did not achieve, at most three times', async function () {
     const plan = { calls: [['read_file', { path: 'main.tex' }], ['submit_plan', { items: [{ item: 'x', by: ['w1'] }], orders: [order('w1', 'par:1')] }]] }
     let n = 0
@@ -569,7 +602,7 @@ describe('planner', function () {
   })
 
   it('sends text that had to stay back to its writer, in the same conversation', async function () {
-    const keep = { orders: [order('w1', 'par:1', { keep: ['par:1'], solo: true }), order('w2', 'par:2', { keep: ['par:2'], solo: true })] }
+    const keep = { orders: [order('w1', 'par:1', { keep: ['par:1'], pages: 20 }), order('w2', 'par:2', { keep: ['par:2'], pages: 20 })] }
     const { docs, prompts } = await run({ 'main.tex': DOC }, [keep, region('w1', 'We use a filter. More.'), region('w2', 'We use a filter. More.'), region('w1', 'Intro text. More.')])
     expect(prompts).to.have.lengthOf(4)
     expect(prompts[3]).to.include('Keep this text in the region, word for word:\n- Intro text.').and.include('w1: this text must be in the region as it was, word for word: "Intro text."')
@@ -599,18 +632,18 @@ describe('planner', function () {
     expect(reply).to.include('must contain the exact text "better"')
   })
 
-  it('does again what the writers undid, by code', async function () {
+  it('does again what the writers undid, by code, before it compiles', async function () {
     const { docs, steps } = await run({ 'main.tex': DOC }, [
       { orders: [order('w1', 'preamble')], tasks: [['use-package', 'lipsum']] },
       region('w1', '\\documentclass[a4paper]{article}\n'),
     ])
     expect(docs['main.tex']).to.include('[a4paper]').and.include('\\usepackage{lipsum}')
     expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
-    expect(steps.filter(s => s === 'check')).to.have.lengthOf(2)
+    expect(steps.filter(s => s === 'check')).to.have.lengthOf(1)
   })
 
   it('lets a writer look things up, and read what another one is writing once it is there', async function () {
-    const solo = (id, anchor) => order(id, anchor, { solo: true })
+    const solo = (id, anchor) => order(id, anchor, { pages: 20 })
     const { prompts, docs } = await run({ 'main.tex': DOC }, [
       { orders: [solo('w1', 'par:1'), solo('w2', 'par:2')] },
       { calls: [['read_file', { path: 'main.tex', fromLine: 6, toLine: 8 }]] },
@@ -628,9 +661,29 @@ describe('planner', function () {
     expect(text).to.include('User: ask 0\n').and.include('Assistant: reply 9').and.not.include('reply 5')
   })
 
-  it('gives every new file a writer of its own', async function () {
-    const files = ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new'), path }))
-    const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files, tasks: [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']] }, region('w1', 'A.'), region('w2', 'B.')])
+  it('writes a new document with one writer, and plans its parts when one answer cannot hold it', async function () {
+    const EMPTY = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
+    const whole = region('w1', '\\documentclass{article}\n\\begin{document}\nAll of it.\n\\end{document}')
+    const one = await run({ 'main.tex': EMPTY }, [whole, 'Your document is written.'], { readAll: false, soloWhenEmpty: true })
+    expect(one.docs['main.tex']).to.include('All of it.')
+    // the planner only answers the user
+    expect(one.prompts).to.have.lengthOf(2)
+    expect(one.prompts[1]).to.include('One writer wrote the document for it, without a plan')
+    expect(one.reply).to.equal('Your document is written.')
+    restoreFetch()
+    const cut = '<region id="w1">\n\\documentclass{article}\n\\begin{document}\nChapter 1 of 70'
+    const parts = await run({ 'main.tex': EMPTY }, [cut, cut, { orders: [order('w1', 'body', { pages: 4 })] }, region('w1', 'A part.')], { readAll: false, soloWhenEmpty: true })
+    expect(parts.prompts[2]).to.include('Project map:')
+    expect(parts.docs['main.tex']).to.include('A part.').and.not.include('Chapter 1')
+  })
+
+  it('writes short new files with one writer, and long ones each with its own', async function () {
+    const files = pages => ['a.tex', 'b.tex'].map((path, i) => ({ ...order(`w${i + 1}`, 'new', { pages }), path }))
+    const tasks = [['add-part', 'w1', 'main.tex', 'after:sec:1'], ['add-part', 'w2', 'main.tex', 'after:sec:1']]
+    const short = await run({ 'main.tex': DOC }, [{ orders: files(2), tasks }, region('w1', 'A.') + region('w2', 'B.')])
+    expect(short.steps.filter(s => s === 'planner.write')).to.have.lengthOf(1)
+    restoreFetch()
+    const { steps, docs } = await run({ 'main.tex': DOC }, [{ orders: files(8), tasks }, region('w1', 'A.'), region('w2', 'B.')])
     expect(steps.filter(s => s === 'planner.write')).to.have.lengthOf(2)
     expect(docs['main.tex']).to.include('\\input{a}\n\n\\input{b}\n\n\\section{Methods}')
   })

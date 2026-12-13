@@ -98,11 +98,31 @@ export async function getStepsForRunInProject(projectId, runId) {
  * @param {import('./types.js').RunStep} step
  */
 export async function appendStep(runId, step) {
+  // Each LLM step's prompt is the whole conversation so far: kept in the run, they grow with the
+  // square of its steps (a 39-step agent run reached 16.7 MB, past Mongo's limit, and crashed).
+  // The prompt goes in its own document, and the step keeps its id (stepMessages reads it).
+  const messages = /** @type {any} */ (step.input)?.messages
+  if (Array.isArray(messages)) {
+    const { insertedId } = await db.agentStepInputs.insertOne({ runId, messages, createdAt: new Date() })
+    step = { ...step, input: { messagesId: insertedId } }
+  }
   const update = /** @type {any} */ ({ $push: { steps: step } })
   await db.agentRuns.updateOne(
     { _id: new ObjectId(runId) },
     update
   )
+}
+
+/**
+ * The prompt an LLM step was sent: in the step (runs before agent_step_inputs), or in its own document.
+ * @param {import('./types.js').RunStep} step
+ * @returns {Promise<any[]|null>}
+ */
+export async function stepMessages(step) {
+  const input = /** @type {any} */ (step.input)
+  if (Array.isArray(input?.messages)) return input.messages
+  if (!input?.messagesId) return null
+  return (await db.agentStepInputs.findOne({ _id: input.messagesId }))?.messages ?? null
 }
 
 /**

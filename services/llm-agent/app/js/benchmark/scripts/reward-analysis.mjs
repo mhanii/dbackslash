@@ -26,6 +26,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { calcCostUsd } from '../../cost/priceTable.js'
 
+/** A weekday hour in DeepSeek's peak window. */
+const PEAK = new Date('2026-12-14T02:00:00Z')
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const BUCKETS = [
@@ -85,8 +88,9 @@ function summariseArm(rows) {
     )
   }
   const errors = rows.map(r => r.compile.errorCount)
+  // saved rows keep no call times: price every one at the peak rate, so a report is the same at any hour
   const cost = rows.map(r =>
-    calcCostUsd(r.config.model, r.tokens.input, r.tokens.output)
+    calcCostUsd(r.config.model, r.tokens.input, r.tokens.output, 0, PEAK)
   )
   // a failed judge (score null) is not a score
   const judged = rows.filter(r => typeof r.judge?.score === 'number' && r.judge.score >= 0)

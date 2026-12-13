@@ -231,8 +231,30 @@ export default class LatexParser {
       file: this.currentFilePath,
       level: 'typesetting',
       message: this.currentLine,
+      // what TeX shows of the box: unlike the editor's parser, the agent keeps
+      // it, because it says what is too wide (planner/checks.js in llm-agent)
+      content: /\\hbox/.test(this.currentLine) ? this.boxContent() : '',
       raw: this.currentLine,
     })
+  }
+
+  /**
+   * The lines TeX prints after an \hbox warning, up to a blank line: "[]|[]|"
+   * when the line holds only boxes (an image, a rule), "[]\OT1/cmr/m/n/10
+   * word" when it holds text. A line that is not part of it is left to parse.
+   */
+  boxContent() {
+    const lines = []
+    while (lines.length < 8) {
+      const next = this.log.nextLine()
+      if (next === false || !next.trim()) break
+      if (/^[(!]|^(Over|Under)full |^(LaTeX|Package|Class) /.test(next)) {
+        this.log.rewindLine()
+        break
+      }
+      lines.push(next)
+    }
+    return lines.join('\n')
   }
 
   parseParensForFilenames() {

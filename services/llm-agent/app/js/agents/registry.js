@@ -85,6 +85,9 @@ const BENCH_COMPILE_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'compile_and_check']
 
 // OP2b: retrieval over the LaTeX2e manual, layered on the no-compiler
 // baseline and on the best OP2a arm so its effect can be isolated in both.
+// bench-refine with the PDF facts the htn arm's checks read
+const BENCH_PDF_TOOLS = [...BENCH_COMPILE_TOOLS, 'pdf_facts']
+
 const BENCH_RAG_TOOLS = [...BENCH_SINGLE_FILE_TOOLS, 'search_docs']
 
 const BENCH_RAG_COMPILE_TOOLS = [...BENCH_COMPILE_TOOLS, 'search_docs']
@@ -240,13 +243,23 @@ export const AGENT_REGISTRY = {
   htn: {
     name: 'htn',
     description:
-      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, writers do the text at the same time, and the plan is tested on the compiled result and decomposed again until it holds.',
+      'Planned assistant: a planner reads the project and plans the change, code does what needs no LLM, writers do the text at the same time, and the plan is tested on the compiled result and decomposed again until it holds. A new document is written by one writer, unless one answer cannot hold it.',
     systemPrompt: withAllowedTools(loadPrompt('default'), DEFAULT_ALLOWED_TOOLS),
     allowedTools: DEFAULT_ALLOWED_TOOLS,
     maxSteps: 25,
     features: 50,
     plannerTools: PLANNER_TOOLS,
     writerTools: WRITER_TOOLS,
+    soloWhenEmpty: true,
+  },
+
+  'bench-pdf': {
+    name: 'bench-pdf',
+    description: 'Benchmark bench-refine with pdf_facts: the same prompt, and the PDF facts bench-htn checks on.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_PDF_TOOLS),
+    allowedTools: BENCH_PDF_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
   },
 
   'bench-htn': {
@@ -261,6 +274,36 @@ export const AGENT_REGISTRY = {
     writerTools: BENCH_WRITER_TOOLS,
     // its projects have no image files
     image: 'example-image',
+    replyByCode: true,
+  },
+  'bench-htn-auto': {
+    name: 'bench-htn-auto',
+    description: 'Benchmark htn: one writer for a new document (the planner when one answer cannot hold it), the planner for an existing one.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    features: 50,
+    plannerTools: BENCH_PLANNER_TOOLS,
+    writerTools: BENCH_WRITER_TOOLS,
+    // its projects have no image files
+    image: 'example-image',
+    replyByCode: true,
+    soloWhenEmpty: true,
+  },
+  'bench-htn-solo': {
+    name: 'bench-htn-solo',
+    description: 'Benchmark htn without its planner: one writer for the whole file, with all of the htn code.',
+    systemPrompt: withAllowedTools(loadPrompt('bench-refine'), BENCH_COMPILE_TOOLS),
+    allowedTools: BENCH_COMPILE_TOOLS,
+    temperature: 0,
+    maxSteps: 40,
+    features: 50,
+    writerTools: BENCH_WRITER_TOOLS,
+    // its projects have no image files
+    image: 'example-image',
+    replyByCode: true,
+    noPlanner: true,
   },
 }
 

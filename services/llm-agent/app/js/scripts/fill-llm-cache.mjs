@@ -32,6 +32,7 @@ import { generateText } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { createHash } from 'node:crypto'
 import { mongoClient, db } from '../mongodb.js'
+import { stepMessages } from '../AgentStore.js'
 import { cacheHash, completionInput } from '../providers/cache.js'
 
 const argv = minimist(process.argv.slice(2), { string: ['runs', 'judges'], default: { runs: 'app/js/benchmark/runs' } })
@@ -114,10 +115,12 @@ for await (const run of db.agentRuns.find({}, { projection: { createdAt: 1, step
   stats.runs++
   runDates.set(String(run._id), run.createdAt)
   for (const step of run.steps ?? []) {
-    if (!Array.isArray(step.input?.messages) || !Array.isArray(step.output?.toolCalls)) continue
+    if (!Array.isArray(step.output?.toolCalls)) continue
+    const messages = await stepMessages(step)
+    if (!messages) continue
     try {
       if (!step.metadata?.model) throw new Error('no model')
-      await put({ kind: 'model', model: step.metadata.model, prompt: await promptOf(step.input.messages) }, answerOf(step), run.createdAt)
+      await put({ kind: 'model', model: step.metadata.model, prompt: await promptOf(messages) }, answerOf(step), run.createdAt)
       stats.steps++
     } catch {
       stats.skipped++

@@ -12,7 +12,7 @@ import { contentOf } from './draft.js'
  * must solve it. Whether code or a writer does is decided by the methods of
  * latex.hddl, on the facts that follow from the failures (checks.js).
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[], deps: any[], keep: string[], delete: string[], solo: boolean}} RawOrder
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: any[], deps: any[], keep: string[], delete: string[], pages: number}} RawOrder
  * @typedef {{orders: RawOrder[], failures: import('./checks.js').Failure[]}} Diagnosis
  */
 
@@ -34,7 +34,7 @@ export async function diagnose(asked, draft, compile, signal) {
     const intent = failure.text
     const id = `${file.path} ${at.id}` // the reply to the user names it
     const same = found.orders.find(o => o.id === id)
-    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [], deps: [], keep: [], delete: [], solo: false })
+    if (!same) found.orders.push({ id, path: file.path, anchor: at.id, intent, features: [], checks: [], deps: [], keep: [], delete: [], pages: 0 })
     else if (!same.intent.includes(intent)) same.intent += `\n${intent}`
     found.failures.push({ ...failure, id })
   }

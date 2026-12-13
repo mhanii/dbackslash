@@ -1,5 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
+import { APICallError } from 'ai'
 import { runAgentLoop } from '../../app/js/agentLoop.js'
 import { ContextManager } from '../../app/js/context/ContextManager.js'
 
@@ -46,6 +47,24 @@ describe('runAgentLoop', function () {
     ])
     expect(steps.map(s => s.usage)).to.deep.equal([{ inputTokens: 10, outputTokens: 2, cachedInputTokens: 0 }, { inputTokens: 20, outputTokens: 3, cachedInputTokens: 0 }])
     expect(steps[0].output.toolCalls).to.have.lengthOf(1)
+  })
+
+  it('asks once more when an answer came with 200 but could not be read, and not for other errors', async function () {
+    const unread = new APICallError({ message: 'Failed to process successful response', url: 'u', requestBodyValues: {}, statusCode: 200 })
+    let calls = 0
+    const generate = async () => {
+      if (++calls === 1) throw unread
+      return { text: 'done' }
+    }
+    expect((await loop([], { generate })).text).to.equal('done')
+    expect(calls).to.equal(2)
+    const refused = new APICallError({ message: 'Bad request', url: 'u', requestBodyValues: {}, statusCode: 400 })
+    const fail = async () => {
+      throw refused
+    }
+    let thrown
+    await loop([], { generate: fail }).catch(e => (thrown = e))
+    expect(thrown).to.equal(refused)
   })
 
   it('sends back what the model wrote next to its calls before them, in one message', async function () {

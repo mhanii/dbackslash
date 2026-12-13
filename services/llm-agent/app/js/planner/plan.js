@@ -11,8 +11,7 @@ import { contentOf } from './draft.js'
 import { isKnown, regionFacts } from './checks.js'
 import { diagnose } from './diagnose.js'
 import { FEATURES, describeFeatures, expandFeatures } from './features.js'
-import { latexDomain, writeProblem } from './hddl.js'
-import { decompose } from './htn.js'
+import { solve } from './htn.js'
 import { groupWrites, sortWrites } from './schedule.js'
 import { View } from './view.js'
 
@@ -22,11 +21,12 @@ import { View } from './view.js'
  * decomposes the tasks into actions. A plan that does not fit goes back with
  * the reason.
  *
- * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], keep: string[], delete: string[], change: boolean, goes: boolean, how: string[], deps: Dep[], solo: boolean, items: string[]}} Order
+ * @typedef {{id: string, path: string, anchor: string, intent: string, features: any[], checks: import('./checks.js').Check[], keep: string[], delete: string[], change: boolean, goes: boolean, how: string[], deps: Dep[], pages: number, items: string[]}} Order
  *   keep, delete: text of the region; change: it may not stay as it was; goes: all of it is deleted, by code; items: what it covers of the request
  * @typedef {{read: string, why: string, order?: string, text?: string}} Dep  the order whose new text it needs, or text that does not change
- * @typedef {{orders: Order[], groups: import('./schedule.js').Group[], tasks: import('./htn.js').Call[], actions: import('./htn.js').Call[], failures: import('./checks.js').Failure[], problem: string, checks: import('./checks.js').Check[], bibEntries: Record<string, string>}} Plan
- *   groups: the orders as they are written, one writer each; tasks: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet; problem: the network in HDDL
+ * @typedef {{orders: Order[], groups: import('./schedule.js').Group[], tasks: import('./htn.js').Call[], ordering: Array<[number, number]>, actions: import('./htn.js').Call[], failures: import('./checks.js').Failure[], problem: string, steps: string[], checks: import('./checks.js').Check[], bibEntries: Record<string, string>}} Plan
+ *   groups: the orders as they are written, one writer each; tasks, ordering: the network; actions: what it needs on the project as it is; failures: the facts that do not hold yet;
+ *   problem: the network and those facts in HDDL, which the actions were solved from; steps: the actions as the problem names them
  */
 
 const Checks = z.array(z.object({ kind: z.string(), params: z.record(z.string(), z.any()).default({}) })).default([])
@@ -45,7 +45,7 @@ const PlanSchema = z.object({
       keep: z.array(z.string()).default([]),
       delete: z.array(z.string()).default([]),
       deps: z.array(z.object({ read: z.string(), why: z.string().default('') })).default([]),
-      solo: z.boolean().default(false),
+      pages: z.number().default(0),
     })
   ).default([]),
   tasks: z.array(z.array(z.string()).min(1)).default([]),
@@ -78,6 +78,7 @@ const REGION_CHECKS = {
   column_widths: { ratios: list({ type: 'number' }) },
   env_count: { name: string, ...count },
   paragraph_count: count,
+  pdf_spans: count,
 }
 const PROJECT_CHECKS = {
   package_loaded: { name: string },
@@ -85,7 +86,7 @@ const PROJECT_CHECKS = {
   pdf_text_on_page: { text: string, page: orNull(integer), parity: orNull(oneOf('odd', 'even')) },
   pdf_font: { family: string },
   pdf_text_position: { text: string, position: oneOf('top', 'middle', 'bottom'), page: orNull(integer) },
-  pdf_no_issue: { issue: oneOf('image_overflow', 'stranded_heading', 'lines_before_heading', 'float_after_reference', 'missing_file', 'empty_page'), page: orNull(integer) },
+  pdf_no_issue: { issue: oneOf('image_overflow', 'stranded_heading', 'lines_before_heading', 'missing_file', 'empty_page'), page: orNull(integer) },
 }
 const checks = kinds => list({ anyOf: Object.entries(kinds).map(([kind, params]) => object({ kind: oneOf(kind), params: object(params) })) })
 
@@ -106,7 +107,7 @@ export const planWire = features => {
         keep: list(string),
         delete: list(string),
         deps: list(object({ read: string, why: string })),
-        solo: boolean,
+        pages: { type: 'number' },
       })
     ),
     tasks: list(list(string)),
@@ -142,13 +143,13 @@ Items ("items"), everything the request asks for: [{"item": "footnotes in both t
 Orders ("orders"), one per region whose text must be written:
 - "id": "w1", "w2", ...; "path": the file's current path; "anchor": an id from the map or from read_file ("file", "preamble", "body", "sec:k", "env:<name>:k", "par:k"), or "new" for a file that does not exist yet. "after:<id>" ("after:sec:2", "after:par:4", "after:body" for the end of the document) is the empty place right after that region: use it to add something new between what is there; the writer then writes only the new text.
 - Use the smallest anchor that contains the change; never an anchor inside another order's region. Packages are loaded by code: order the preamble only for other settings. What holds for the whole document (the style of headings, captions or page headers) is set once, there, so that the text uses the normal commands.
-- "intent": your decisions for that region, short and concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The writer writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which items go where. Add nothing the request does not ask for (an extra row, column or header) and narrow no item: "captions in bold" is the whole caption, not its label. Do not decide in one order what another one will write: that is a dep.
-- "features": when the request asks for something a feature below describes, name the feature ("kind") with the slots the request fixes, as {"name": "rows", "value": 5}, and leave out the others (never guess one). Code loads its packages, which changes the whole document: in a document that already has text of its own, name no feature for an effect the user did not ask for. When you write a new or empty one, name every feature its text will have.
-- "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols} (only where the request sets or changes the size of a table: a table's size is next to it in the regions read_file lists), column_widths {ratios} (relative widths the request asks for, e.g. [1, 1.5, 1]), env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}. Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
+- "intent": your decisions for that region, concrete: what to add, remove or change, where, and any content the request fixes (numbers, wording, keys, names). Say what the reader must see, not how it is built: no commands, environments or packages the request does not name, and no draft of the LaTeX or the prose. The writer writes it, and code tells it how to build each feature. For open requests ("improve", "add details") state what concretely to do. For a new document, state its structure and which items go where. Do not decide in one order what another one will write: that is a dep.
+- "features": when the request asks for something a feature below describes, name the feature ("kind") with the slots the request fixes, as {"name": "rows", "value": 5}, and leave out the others (never guess one). A feature does two things, nothing else: code loads the packages and class options of the feature and of each slot named, and the writer of the order is told the LaTeX way to build each slot. It writes nothing and checks nothing: what the text must say (colours, numbers, wording) goes in the intent, what must be verified in "checks". The use-package task only loads a package too: when the request asks to use a package for something, the intent of the order that writes that something says to build it with that package. Loading packages changes the whole document: in a document that already has text of its own, name no feature for an effect the user did not ask for. When you write a new or empty one, name every feature its text will have.
+- "checks": facts the request fixes about this region's new text: source_contains {text, absent?}, source_regex {pattern, flags?, absent?}, table_dims {rows, cols} (only where the request sets or changes the size of a table: a table's size is next to it in the regions read_file lists), column_widths {ratios} (relative widths the request asks for, e.g. [1, 1.5, 1]), env_count {name, min?, max?, equals?}, paragraph_count {min?, max?, equals?}, pdf_spans {min?, max?, equals?} (the pages the region is printed on: a table that must run over several pages is {min: 2}). Check what must be true however it is built, never which LaTeX command builds it, and never wording the user did not give. Something that must NOT appear sets "absent": true.
 - "keep": ids (inside this region, or the region itself) whose text must stay word for word; code tests it. Name them whenever the region has text that the request does not change.
 - "delete": ids (the same) whose text must be gone; code tests that too. When a whole region goes and nothing replaces it, delete its own anchor and leave the intent empty (""): code then removes it, without a writer.
 - "deps": what the writer must have read to write this region and does not see: [{"read": "main.tex sec:2", "why": "the results it summarises"}], a region (file and anchor), or the id of another order whose NEW text it needs; then it is written after that one. Ask this for every order: does its text discuss, summarise, compare, count or name something that another order writes? Then that order is a dep (a discussion of a table needs the order with the table; an abstract or conclusion needs the sections it sums up). An order that needs nothing has no deps and is written at once. What \\ref in the region points to is added by code. A label needs no dep: put its key in the intent of both the order that creates it and the one that refers to it. Orders cannot need each other.
-- "solo": true for a long piece of text, such as a chapter or several pages, which then gets a writer of its own. A new .tex file always does.
+- "pages": about how many pages the region's text will have when it is written, for its new text and what it keeps. Code gives one writer as many orders as one answer holds, about 10 pages, starting with those that need each other.
 
 Features:
 ${describeFeatures(features)}
@@ -164,7 +165,7 @@ Tasks ("tasks"), done by code:
 
 "bibEntries" [{"key": "...", "entry": "..."}]: entries code adds to the project's bibliography: BibTeX for a .bib file, \\bibitem for a thebibliography. When a document has none, code sets one up at its end: \\bibitem entries, or BibTeX if the request asks for that or a .bib file. Only when the request asks for a bibliography package or a citation or bibliography style, or the document is new, the bibliography is part of your orders instead: an order with anchor "new" for a .bib file, and its commands in the other orders.
 
-Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, float_after_reference, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
+Project-level "checks" (the whole project and the PDF), also only for facts the request fixes: package_loaded {name}, pdf_page_count {min?, max?, equals?}, pdf_text_on_page {text, page?, parity?: "odd"|"even"}, pdf_font {family}, pdf_text_position {text, position: top|middle|bottom, page?}, pdf_no_issue {issue} with issue one of image_overflow, stranded_heading, lines_before_heading, missing_file, empty_page. PDF text only as it is written literally in the source (a title, wording the user gave), never what LaTeX generates (numbering such as "Appendix A", page numbers). That the project compiles, fits the page width and has no undefined references is always checked.${image ? `\n\nThe project has no image files: every image the request asks for is the image file ${image}, which writers use for each of them.` : ''}`
 
 /** LLM calls to reach a plan or an answer. */
 const MAX_STEPS = 15
@@ -253,6 +254,30 @@ export class Planner {
 }
 
 /**
+ * The plan of an agent without a planner (`planner: false`): one order for the
+ * whole root file, whose only item is the request. The rest is the same: the
+ * decomposition, the writer, code's actions and the checks.
+ * @param {string} request
+ * @param {import('./draft.js').Draft} draft
+ */
+export function wholeFilePlan(request, draft) {
+  const view = new View(draft)
+  const path = draft.files.find(f => /^[^%\n]*\\documentclass/m.test(contentOf(f)))?.path
+  if (!path || view.show(path) == null) return { error: 'the project has no root file to write' }
+  return fitPlan(PlanSchema.parse({ items: [{ item: request, by: ['w1'] }], orders: [{ id: 'w1', path, anchor: 'file', intent: 'Write the document the request asks for.' }] }), draft, view)
+}
+
+/**
+ * A project of one source file whose document has no text yet: a new document.
+ * @param {import('./draft.js').Draft} draft
+ */
+export function isEmptyDocument(draft) {
+  const tex = draft.files.filter(f => /\.tex$/i.test(f.path))
+  const body = tex.length === 1 && /\\begin\{document\}([\s\S]*)\\end\{document\}/.exec(maskComments(contentOf(tex[0])))
+  return !!body && !body[1].trim()
+}
+
+/**
  * Check a plan against the project, cut its regions into the draft, and
  * decompose its tasks.
  *
@@ -267,6 +292,9 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   if (raw.orders.length && !raw.items.length) return { error: '"items" is empty: list everything the request asks for, and the order or task that covers it' }
   const open = raw.items.filter(i => !i.by.some(b => covers.has(b)))
   if (open.length) return { error: `nothing covers these items: ${open.map(i => `"${i.item}"`).join(', ')}. Add them to an order ("by" has ids of orders, or names of tasks)` }
+  // code inserts entries as they are: one cut short (a quote that ended its JSON string) breaks the bibliography
+  const cut = Object.entries(raw.bibEntries).find(([, entry]) => !closes(entry))
+  if (cut) return { error: `the entry of ${cut[0]} is cut off, its braces do not close: "${cut[1].slice(-40)}". Write a letter with an accent as itself (ä), or with the quote escaped for JSON` }
   const placed = [...raw.orders, ...found.orders].map(o => {
     const file = draft.file(o.path)
     const at = file ? resolvePlace(contentOf(file), o.anchor === 'new' ? 'file' : o.anchor) : null
@@ -282,7 +310,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
     const goes = !!text.trim() && o.delete.includes(o.anchor) && !o.intent.trim() && !o.features.length
     // where nothing is replaced, there is nothing to keep
     const unknown = [...o.delete, ...(text.trim() ? o.keep : [])].filter(id => textOf(id) == null)
-    return { unknown, order: { ...o, keep: o.keep.flatMap(id => textOf(id) ?? []), delete: o.delete.flatMap(id => textOf(id) ?? []), change: !isFound, goes, how: [], items, solo: o.solo || (isNew && /\.tex$/i.test(o.path)) }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
+    return { unknown, order: { ...o, keep: o.keep.flatMap(id => textOf(id) ?? []), delete: o.delete.flatMap(id => textOf(id) ?? []), change: !isFound, goes, how: [], items }, file, isNew, at, from: at?.from ?? -1, to: at?.to ?? -1 }
   })
   const lost = placed.filter(p => p.from === -1 && !p.isNew)
   if (lost.length) return { error: `these anchors do not exist: ${lost.map(p => `${p.order.path} ${p.order.anchor}`).join(', ')} (use only ids from the map or read_file, or "new" for a new file)` }
@@ -329,7 +357,7 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
       outer.order.features.push(...p.order.features)
       outer.order.checks.push(...p.order.checks)
       outer.order.deps.push(...p.order.deps)
-      outer.order.solo ||= p.order.solo
+      outer.order.pages += p.order.pages
       outer.order.items = [...new Set([...outer.order.items, ...p.order.items])]
       homes.set(p.order.id, outer.order.id)
     } else regions.push(p)
@@ -367,8 +395,14 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
     ...orders.filter(o => o.change).map(o => ({ fact: 'changed', id: o.id, text: `${o.id}: ${o.intent}` })),
     ...orders.filter(o => o.delete.length).map(o => ({ fact: 'deleted', id: o.id, text: `${o.id}: ${o.intent}` })),
   ]
+  const region = t => orders.find(o => o.id === t.args[0])
+  /** @type {Array<[number, number]>} */
+  const ordering = tasks.flatMap((t, j) => tasks.slice(0, j).flatMap((s, i) => {
+    const first = i < code.length ? j >= code.length || i === j - 1 : region(s) === region(t) || after(/** @type {Order} */ (region(t))).includes(s.args[0])
+    return first ? [/** @type {[number, number]} */ ([i, j])] : []
+  }))
   const facts = { ...projectFacts(draft, orders), ...regionFacts(failures, orders) }
-  const result = decompose(tasks, facts)
+  const result = solve(tasks, ordering, facts)
   if (!result.actions) return { error: result.error }
   if (!result.actions.length) return { error: 'it changes nothing: what it asks for is already there. If that is right, tell the user' }
 
@@ -386,15 +420,8 @@ export function fitPlan(raw, draft, view, found = { orders: [], failures: [] }) 
   const toWrite = orders.filter(o => written.has(o.id))
   /** @param {Order} o */
   const size = o => (draft.segments.find(s => s.id === o.id)?.text.length ?? 0) + o.deps.reduce((n, d) => n + (d.text?.length ?? 0), 0)
-  const groups = groupWrites(toWrite.map(o => ({ id: o.id, after: after(o), solo: o.solo, size: size(o) })))
-  const region = t => orders.find(o => o.id === t.args[0])
-  /** @type {Array<[number, number]>} */
-  const ordering = tasks.flatMap((t, j) => tasks.slice(0, j).flatMap((s, i) => {
-    const first = i < code.length ? j >= code.length || i === j - 1 : region(s) === region(t) || after(/** @type {Order} */ (region(t))).includes(s.args[0])
-    return first ? [/** @type {[number, number]} */ ([i, j])] : []
-  }))
-  const problem = writeProblem(latexDomain(), tasks, ordering, facts)
-  return { plan: { orders, groups, tasks, actions: result.actions, failures, problem, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries } }
+  const groups = groupWrites(toWrite.map(o => ({ id: o.id, after: after(o), pages: o.pages, size: size(o) })))
+  return { plan: { orders, groups, tasks, ordering, actions: result.actions, failures, problem: result.problem, steps: result.steps, checks: raw.checks.filter(isKnown), bibEntries: raw.bibEntries } }
 }
 
 /**
@@ -428,10 +455,6 @@ function linkDeps(regions, homes, draft) {
   }
   // the text uses what the preamble defines: both are written together, or the preamble first
   const preambles = regions.filter(r => r.order.anchor === 'preamble')
-  for (const p of preambles) {
-    p.order.solo = false
-    for (const r of regions) if (r.order.anchor === 'body' && r.order.path === p.order.path) r.order.solo = false
-  }
   const after = o => [...new Set([...o.deps.flatMap(d => d.order ?? []), ...preambles.filter(p => p.order !== o && !p.order.deps.some(d => d.order)).map(p => p.order.id)])]
   const { sorted, circle } = sortWrites(regions.map(r => ({ id: r.order.id, after: after(r.order), order: r.order })))
   if (!sorted) return { error: `these orders need each other: ${circle.join(' needs ')}. Leave out one of the deps, and put what they share in both intents` }
@@ -470,3 +493,13 @@ export const projectFacts = (draft, orders) => ({
   'refers-to': path => draft.segments.some(s => loadsFile(s.text, path)),
   'part-loaded': id => draft.segments.some(s => loadsFile(s.text, orders.find(o => o.id === id)?.path ?? '')),
 })
+
+/** Do the braces of a bibliography entry close? Escaped braces (\{) do not count. @param {string} entry */
+function closes(entry) {
+  let depth = 0
+  for (const m of entry.matchAll(/\\.|[{}]/g)) {
+    if (m[0] === '{') depth++
+    else if (m[0] === '}' && --depth < 0) return false
+  }
+  return depth === 0
+}

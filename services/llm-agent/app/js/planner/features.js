@@ -29,7 +29,7 @@
 // pick one as each page starts
 const EVEN_HEAD = String.raw`\makeatletter \ifdefined\LTevenhead\else \newsavebox\LTevenhead \def\endevenhead{\LT@end@hd@ft\LTevenhead} \patchcmd{\LT@output}{\copy\LT@head}{\copy\ifodd\value{page}\LT@head\else\ifvoid\LTevenhead\LT@head\else\LTevenhead\fi\fi}{}{} \fi \makeatother`
 
-const caption = { is: 'true', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
+const caption = { is: 'true when the float or table as a whole has a caption', how: String.raw`a real \caption inside the float (or the longtable), not text styled to look like one` }
 
 /** @type {Feature[]} */
 export const FEATURES = [
@@ -47,6 +47,7 @@ export const FEATURES = [
       },
       headerRow: { is: 'the first row is a styled header', how: String.raw`a header row has bold labels, its own colour if rows are coloured, and a rule under it` },
       rowColors: { is: 'alternating row colours', use: ['xcolor[table]'], how: String.raw`alternating row colours with \rowcolors{<first row>}{<colour 1>}{<colour 2>}` },
+      rowFonts: { is: 'rows have their own font style (bold, italic), the whole row', how: String.raw`a font style for a row: \bfseries or \itshape in a cell ends with that cell, so the style goes in every cell of the row (\textbf{..} or \textit{..} around each cell's text)` },
       columnColors: { is: 'columns have background colours', use: ['xcolor[table]'], how: String.raw`column colours in the column spec: >{\columncolor{name}}c` },
       rowAndColumnColors: {
         is: 'both at once, instead of rowColors and columnColors',
@@ -72,8 +73,8 @@ export const FEATURES = [
       },
       figuresInCells: {
         is: 'cells hold images',
-        use: ['graphicx', 'array'],
-        how: String.raw`an image in a cell: \includegraphics[width=\linewidth]{..} in a p{..} or m{..} column. Its caption cannot be a \caption or a figure float there: write \refstepcounter{figure}\label{..}\textbf{Figure~\thefigure:} text under it`,
+        use: ['graphicx', 'array', 'caption'],
+        how: String.raw`an image in a cell: \includegraphics[width=\linewidth]{..} in a p{..} or m{..} column, never a figure float. Its caption is a real numbered one: in a tabular or tabularx, \captionof{figure}{text}\label{..} under it; a longtable takes \caption over, so \captionof breaks there, and its cells need \refstepcounter{figure}\addcontentsline{lof}{figure}{\protect\numberline{\thefigure}text}\label{..}\textbf{Figure~\thefigure:} text`,
       },
       listsInCells: { is: 'cells hold lists', use: ['enumitem', 'array'], how: String.raw`a list in a cell needs a paragraph column (p{..}, m{..} or X, never l, c, r) and the nosep option` },
       caption,
@@ -91,7 +92,7 @@ export const FEATURES = [
       subCaptions: {
         is: 'each image has its own caption, title or description',
         use: ['subcaption'],
-        how: String.raw`images with their own captions are subfigure environments (subcaption) inside one figure, each with \includegraphics[width=\linewidth] and a \caption holding all the text the request gives for that image`,
+        how: String.raw`images with their own captions are subfigure environments (subcaption) inside one figure, each with \includegraphics[width=\linewidth] and a \caption holding all the text the request gives for that image. A caption the request gives parts or styles (a title in a large font, a rule, a description in a smaller one) is still one real \caption holding those parts, never text styled to look like a caption`,
       },
       caption,
       label: 'the one the request gives',

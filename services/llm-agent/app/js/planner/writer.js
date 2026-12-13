@@ -1,6 +1,6 @@
 // @ts-check
 
-import { addPackage, addTikzLibrary, missingPackages, missingTikzLibraries, takePackages } from '../latex/ops.js'
+import { addClassOption, addPackage, addTikzLibrary, missingClassOptions, missingPackages, missingTikzLibraries, takePackages } from '../latex/ops.js'
 import { analyzePdf, factsForPage } from '../pdf/facts.js'
 import { buildTools } from '../tools/index.js'
 import { apart, onRoot } from './actions.js'
@@ -14,7 +14,10 @@ const MAX_STEPS = 10
 
 /** @typedef {{tools: string[], image?: string}} Writing  tools: what writers read with (agents/registry.js); image: the only image file they use */
 
-const SYSTEM = `You are a writer in a LaTeX editing system. A planner has decided what changes; you write it, and others write other parts at the same time. Code puts your text in the document, compiles it and checks it, and comes back to you if something is not right. For each work order, rewrite its region so it does exactly what the intent says, gives the user everything asked for there, and meets its checks. The user's words come first: where the intent asks for less than, or other than, what the user asked for there, do what the user asked. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. Use any package your text needs: code loads every one it uses once you answer, so you may not see it loaded yet. Write \\usepackage only in a preamble you were given, keep the ones it has, and never leave a note about a package. A new file is loaded by code, at the place the plan chose, once it is written: do not load it yourself unless your order says so. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. A column that wraps is wide enough for its longest word, the header's too, and is left-aligned (>{\\raggedright\\arraybackslash}p{..}): justified text in a narrow column has ugly gaps. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
+/** One writer call, reasoning and answer: answers took 4k tokens at the median and 23k at p90 (TeXpert Hard, 170 calls). */
+const WRITER_MAX_TOKENS = 32_000
+
+const SYSTEM = `You are a writer in a LaTeX editing system. A planner has decided what changes; you write it, and others write other parts at the same time. Code puts your text in the document, compiles it and checks it, and comes back to you if something is not right, with each error and the line it is on. So do not check in your thoughts whether a command exists, a package is loaded or the text compiles, and do not draft the text there to check it: decide what to write, then write it once, in your answer. For each work order, write its region as the user's request asks for that part of the document, with the decisions of its intent, and meet its checks. Where the intent suggests another construct than "How to build them" and the request does not ask for it, follow "How to build them". Keep everything in the region that the intent does not ask to change exactly as it is. Build what the request names the way LaTeX builds it, never with text that only looks like it: a caption is a \\caption (or \\captionof) with a \\label, something numbered is numbered by a LaTeX counter, a reference to a row, an item or a step points at its own \\label, an appendix starts with \\appendix, and a table of contents or a list of figures or tables has entries to list. A table or figure of a document has a caption and a label unless the request says otherwise. An empty region is a place for new text: write only that, not what is around it. Write valid LaTeX for the document's engine. Use any package your text needs: code loads every one it uses once you answer, so you may not see it loaded yet. Write \\usepackage only in a preamble you were given, keep the ones it has, and never leave a note about a package. A new file is loaded by code, at the place the plan chose, once it is written: do not load it yourself unless your order says so. Everything must fit the text width: a table's column widths plus 2\\tabcolsep per column add up to at most \\linewidth, and a column with more than a few words per cell is one that wraps (p or X), never l, c or r. A column that wraps is wide enough for its longest word, the header's too, and is left-aligned (>{\\raggedright\\arraybackslash}p{..}): justified text in a narrow column has ugly gaps. \\linewidth is the width of the innermost minipage, subfigure or p{..} cell, and inside a minipage or subfigure so is \\textwidth: content that fills the box is \\linewidth wide, not a fraction of the page again.
 
 Text an order keeps must stay in its region word for word, and text it deletes must be gone.
 
@@ -66,7 +69,8 @@ export class Writer {
     this.place = Math.min(...orders.map(o => draft.segments.findIndex(s => s.id === o.id)))
     this.toolNames = writers.tools
     const image = writers.image ? `\n\nThe project has no image files: every image is \\includegraphics{${writers.image}}, never another file.` : ''
-    this.agent = new Agent({ name: 'write', system: SYSTEM + image, ctx: draft.ctx, llm, recordStep })
+    // a writer's answer is a few thousand tokens: a call past this is thinking in circles, and its region is written again
+    this.agent = new Agent({ name: 'write', system: SYSTEM + image, ctx: draft.ctx, llm, recordStep, maxOutputTokens: WRITER_MAX_TOKENS })
     this.started = false
     /** @type {Map<string|null, string>} */
     this.submitted = new Map()
@@ -84,11 +88,15 @@ export class Writer {
    * @returns {Promise<string[]>} its notes for the planner
    */
   async write({ failures, worse, preambles, evidence }) {
-    const message = this.started ? fixPrompt(this, failures, worse, preambles) : writePrompt(this, failures.map(f => f.text), preambles)
+    const cut = this.agent.cutOff ? { at: this.agent.maxOutputTokens, taken: this.taken } : null
+    const message = this.started ? fixPrompt(this, failures, worse, preambles, cut) : writePrompt(this, failures.map(f => f.text), preambles)
     this.started = true
     const answer = await this.agent.say(message, { tools: this.tools(evidence), maxSteps: MAX_STEPS })
     // the next turn shows a region again only if code changed it since
-    for (const [id, text] of applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))) this.submitted.set(id, text)
+    const applied = applyReply(answer, this.draft, id => this.owns(id) || preambles.includes(id))
+    for (const [id, text] of applied) this.submitted.set(id, text)
+    /** how many regions of its last answer were taken */
+    this.taken = applied.size
     return [...answer.replace(REGION, '').matchAll(/^NOTE: *(.+)/gm)].map(m => m[1])
   }
 
@@ -166,10 +174,11 @@ export function writePrompt({ request, draft, plan, orders }, failures, preamble
 }
 
 /** @param {Writer} writer @param {import('./checks.js').Failure[]} failures @param {string[]} worse @param {string[]} preambles */
-function fixPrompt({ draft, submitted }, failures, worse, preambles) {
+function fixPrompt({ draft, submitted }, failures, worse, preambles, cut) {
   const regions = draft.segments.filter(s => (failures.some(f => f.id === s.id) || preambles.includes(s.id ?? '')) && submitted.get(s.id) !== s.text)
   return [
-    `The document was compiled and checked with your text in it. This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
+    cut && `Your last answer was cut off after ${cut.at} tokens: ${cut.taken ? 'only the regions you had finished were taken' : 'you had written no region, so none of it was taken'}. Code compiles your text and reports each error with its line: decide what to write, and write it.`,
+    `${cut && !cut.taken ? 'The document was compiled and checked as it is.' : 'The document was compiled and checked with your text in it.'} This is not right yet:\n${failures.map(f => `- ${f.text}`).join('\n')}`,
     worse.length && `Your last attempt was undone, because it led to this:\n${worse.map(f => `- ${f}`).join('\n')}`,
     regions.length && `These regions, as they are now:\n${regions.map(showRegion).join('')}`,
     'Fix only what is not right, keep the rest as it is, and submit the complete text of each region you change.',
@@ -193,11 +202,14 @@ const REGION = /<region\s+id=["'“”]([^"'“”]+)["'“”][^>]*>\n?([\s\S]*
  */
 export function applyReply(reply, draft, may) {
   const given = new Map()
-  for (const [, id, block] of reply.matchAll(REGION)) {
+  // the markers the prompt shows the regions with are taken as tags: a model may open a region with them too
+  const tagged = reply.replace(/%%>>> BEGIN ([^\s<]+)[ \t]*/g, '\n<region id="$1">\n').replace(/%%<<< END ([^\s<]+)[ \t]*(?=\n|$)/g, '\n</region>\n')
+  for (const [, id, block] of tagged.matchAll(REGION)) {
     const file = draft.files.find(f => f.segments.some(s => s.id === id))
     const segment = file?.segments.find(s => s.id === id)
     if (!file || !segment || !may(id)) continue
-    let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '')
+    // a reply may wrap the prompt's markers in a tag too: neither is text
+    let text = block.replace(/^%%(>>> BEGIN|<<< END) .*\n?/gm, '').replace(/^<\/?region\b[^>]*>\n?/gm, '')
     // lines a document has once, written again although they are around the region
     const around = file.segments.filter(s => s !== segment).map(s => s.text).join('')
     for (const once of ['\\documentclass', '\\begin{document}', '\\end{document}']) {
@@ -214,6 +226,7 @@ export function applyReply(reply, draft, may) {
     if (/\.tex$/i.test(file.path)) {
       for (const library of missingTikzLibraries(segment.text, draft.files.map(contentOf).join('\n'))) onRoot(draft, t => addTikzLibrary(t, library))
       for (const [name, options] of [...packages, ...missingPackages(segment.text, draft.root?.text ?? '')]) onRoot(draft, t => addPackage(t, name, options))
+      for (const option of missingClassOptions(segment.text, draft.root?.text ?? '')) onRoot(draft, t => addClassOption(t, option))
     }
   }
   return given

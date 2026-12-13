@@ -28,10 +28,12 @@ import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
 import { JudgeEvaluator } from './evaluator/JudgeEvaluator.js'
 import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
 import { summarise } from './runner/ResultWriter.js'
+import { isPeak, nextOffPeak } from '../cost/offPeak.js'
+import { isDeepSeek } from '../providers/vercelPortkey.js'
 
 const argv = minimist(process.argv.slice(2), {
   string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
-  boolean: ['no-judge'],
+  boolean: ['no-judge', 'allow-peak'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
 })
@@ -51,7 +53,6 @@ async function main() {
 async function cmdRun() {
   const model = argv.model || Settings.llm?.defaultModel
   if (!model) throw new Error('--model is required (or set LLM_MODEL)')
-
   const output = argv.output || defaultOutputPath()
 
   const provider = providerFromEnv()
@@ -81,6 +82,10 @@ async function cmdRun() {
   // minimist turns `--no-judge` into `{ judge: false }`, not `{ 'no-judge': true }`,
   // so checking only the latter silently kept the judge (and its cost) enabled.
   const noJudge = argv['no-judge'] === true || argv.judge === false
+  // DeepSeek charges twice as much in its peak hours; an LLM cache does not make a run free, since a miss calls the API
+  if (isPeak() && [model, noJudge ? null : judgeModel].some(isDeepSeek) && !argv['allow-peak']) {
+    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
+  }
   const judge = noJudge
     ? null
     : new JudgeEvaluator({ provider, model: judgeModel, maxTokens: judgeMaxTokens })
@@ -153,7 +158,7 @@ function printUsage() {
   cli.mjs run --pipeline <name> --dataset <name> --model <id> [--output <path.jsonl>]
               [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
-              [--temperature N] [--maxTokens N] [--timeout sec]
+              [--temperature N] [--maxTokens N] [--timeout sec] [--allow-peak]
               [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
               [--features N]   (bench-htn: how many features the planner knows, default 50)
               [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)

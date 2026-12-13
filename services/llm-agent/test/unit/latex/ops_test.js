@@ -1,6 +1,6 @@
 // @ts-check
 import { expect } from 'chai'
-import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
+import { addClassOption, addEntry, addPackage, addTikzLibrary, entryKind, hasEntry, hasPackage, missingClassOptions, missingPackages, missingTikzLibraries, renameReferences, takePackages, takesEntry, wideBox } from '../../../app/js/latex/ops.js'
 
 const ROOT = '\\documentclass{article}\n'
 
@@ -48,6 +48,8 @@ describe('latex/ops', function () {
 
   it('missingPackages names what the text uses and the root does not load', function () {
     expect(missingPackages('\\toprule \\rowcolor{red} % \\includegraphics{x}', ROOT)).to.deep.equal([['booktabs', ''], ['xcolor', 'table']])
+    expect(missingPackages('\\begin{figure}[H]', ROOT)).to.deep.equal([['float', '']])
+    expect(missingPackages('\\begin{table}[htbp]', ROOT)).to.deep.equal([])
     expect(missingPackages('\\toprule', addPackage(ROOT, 'booktabs'))).to.deep.equal([])
     expect(missingPackages('\\url{x}', addPackage(ROOT, 'hyperref'))).to.deep.equal([])
     // \citet is natbib's, unless biblatex is loaded, which clashes with natbib
@@ -96,5 +98,16 @@ describe('latex/ops', function () {
     expect(missingTikzLibraries(picture, '\\usetikzlibrary{arrows.meta, positioning,shapes.geometric}')).to.deep.equal([])
     expect(missingTikzLibraries('The Latex tool, right=1 of a. \\begin{tikzpicture}\\draw[->] (0,0) -- (1,1);\\end{tikzpicture}', '')).to.deep.equal([])
     expect(addTikzLibrary('\\documentclass{article}\n\\begin{document}', 'calc')).to.equal('\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{calc}\n\\begin{document}')
+  })
+
+  describe('missingClassOptions', function () {
+    it('wants twoside for even-page header selectors, unless the document chose oneside', function () {
+      const text = '\\fancyhead[LE,RO]{\\thepage}'
+      expect(missingClassOptions(text, '\\documentclass{article}')).to.deep.equal(['twoside'])
+      expect(missingClassOptions(text, '\\documentclass[twoside]{article}')).to.deep.equal([])
+      expect(missingClassOptions(text, '\\documentclass[oneside]{book}')).to.deep.equal([])
+      expect(missingClassOptions(text, '\\PassOptionsToClass{oneside}{article}\n\\documentclass{article}')).to.deep.equal([])
+      expect(missingClassOptions('\\fancyhead[L]{x}', '\\documentclass{article}')).to.deep.equal([])
+    })
   })
 })

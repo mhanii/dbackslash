@@ -9,7 +9,8 @@ import { webUrl, basicAuth } from './utils.js'
  *   message: string,
  *   ruleId?: string,
  *   command?: string,
- * }} LogEntry
+ *   content?: string,
+ * }} LogEntry  content: for a box that is too wide, what TeX shows of it
  *
  * @typedef {{
  *   success: boolean,
@@ -85,6 +86,11 @@ export async function compileAndCheck({ path } = {}, ctx) {
     }
   }
   const result = /** @type {CompileResult} */ (await res.json())
+  // TeX explains a fatal stop on a line of its own after it ("*** (job aborted, no legal \end found)")
+  for (const e of result.errors ?? []) {
+    const why = /^\*\*\* \((.+)\)\s*$/m.exec(e.content ?? '')?.[1]
+    if (why && !e.message.includes(why)) e.message = `${e.message.trim()} (${why})`
+  }
   if (!result.success && result.status === 'failure' && !result.errors?.length) {
     // the log has no error: LaTeX ran but wrote no PDF ("No pages of output")
     return { ...result, hint: 'No errors, but no PDF either: the document produced no pages (usually an empty body). This is expected until text is written between \\begin{document} and \\end{document}.' }

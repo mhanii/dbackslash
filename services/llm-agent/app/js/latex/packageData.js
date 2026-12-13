@@ -86,6 +86,8 @@ export const REQUIREMENTS = [
     commands: ['fancyhead', 'fancyfoot', 'fancyhf', 'lhead', 'chead', 'rhead', 'lfoot', 'cfoot', 'rfoot'],
   },
   { pkg: 'lastpage', test: /\\pageref\*?\{LastPage\}/ },
+  // a float placed exactly here: [H] is an option only the float package defines
+  { pkg: 'float', test: /\\begin\{(?:figure|table)\*?\}\s*\[[^\]]*H/ },
   { pkg: 'cleveref', commands: ['cref', 'Cref', 'crefrange'] },
   { pkg: 'lipsum', commands: ['lipsum'] },
   { pkg: 'xspace', commands: ['xspace'] },
@@ -157,3 +159,13 @@ export const PACKAGE_LOADS = {
 
 /** Packages that must come after hyperref; everything else goes before it. */
 export const AFTER_HYPERREF = new Set(['cleveref', 'hypcap', 'bookmark'])
+
+/**
+ * Class options a construct does nothing without, and the options that say
+ * the document chose otherwise: then none is added.
+ * @type {Array<{option: string, test: RegExp, unless: string[]}>}
+ */
+export const OPTION_REQUIREMENTS = [
+  // fancyhdr: "\fancyhead's `E' option without twoside option is useless"
+  { option: 'twoside', test: /\\fancy(?:head|foot|hf)\s*\[[^\]]*E/, unless: ['oneside'] },
+]

@@ -1,7 +1,7 @@
 // @ts-check
 import fs from 'node:fs'
 import { expect } from 'chai'
-import { CHECKS, judge } from '../../../app/js/planner/checks.js'
+import { CHECKS, howToFit, judge, printedText } from '../../../app/js/planner/checks.js'
 import { Draft } from '../../../app/js/planner/draft.js'
 import { makeCtx } from '../tools/helpers.js'
 
@@ -72,6 +72,33 @@ describe('planner/checks', function () {
     const v = await judge(draftOf(DOC, '\\oops'), plan({ kind: 'pdf_page_count', params: { min: 9 } }), build({ errors: [error, { ...error }] }))
     expect(v.failures).to.deep.equal([{ fact: 'compiles', id: 'w1', packages: [], text: 'compile error: Undefined control sequence. at main.tex:4: \\oops' }])
     expect(v.broken).to.equal(1)
+  })
+
+  it('gives a writer the error in its text, not what that error did elsewhere', async function () {
+    // C98A3830: \footnote in a \caption of figurepanel.tex; TeX then reports an \iffalse left open at
+    // its \input, and errors with no line, which went to the writers of other regions
+    const draft = new Draft(/** @type {any} */ (makeCtx()), [
+      { path: 'main.tex', docId: 'm', content: '\\documentclass{article}\n\\begin{document}\nold\n\\input{panel}\n\\end{document}' },
+      { path: 'panel.tex', docId: 'p', content: 'old' },
+    ])
+    draft.cut(draft.files[0], [{ id: 'w1', from: 33, to: 52 }])
+    draft.cut(draft.files[1], [{ id: 'w2', from: 0, to: 3 }])
+    const errors = [
+      { message: 'Argument of \\@caption has an extra }.', file: './panel.tex', line: 1 },
+      { message: 'Incomplete \\iffalse; all text was ignored after line 1.', file: './main.tex', line: 4 },
+      { message: 'File ended while scanning definition of \\reserved@a.', file: './main.tex', line: null },
+    ]
+    const failures = (await judge(draft, /** @type {any} */ ({ orders: [{ id: 'w1', checks: [], keep: [], delete: [] }, { id: 'w2', checks: [], keep: [], delete: [] }], checks: [] }), build({ errors }))).failures
+    expect(failures).to.have.lengthOf(1)
+    expect(failures[0]).to.include({ fact: 'compiles', id: 'w2' })
+    expect(failures[0].text).to.include('Argument of \\@caption has an extra }')
+    // a file that loads itself: its error is on that \input, and it is still reported
+    const self = { message: 'TeX capacity exceeded, sorry [text input levels=15].', file: './panel.tex', line: 1 }
+    const loop = new Draft(/** @type {any} */ (makeCtx()), [{ path: 'main.tex', docId: 'm', content: '\\documentclass{article}\n\\begin{document}\n\\input{panel}\n\\end{document}' }, { path: 'panel.tex', docId: 'p', content: '\\input{panel}' }])
+    expect((await judge(loop, /** @type {any} */ ({ orders: [], checks: [] }), build({ errors: [self] }))).failures.filter(f => f.fact === 'compiles')).to.have.lengthOf(1)
+    // alone, an error with no line is still reported
+    const alone = (await judge(draft, /** @type {any} */ ({ orders: [], checks: [] }), build({ errors: [errors[2]] }))).failures
+    expect(alone).to.have.lengthOf(1)
   })
 
   it('reports content that is too wide only where the text is new', async function () {
@@ -156,6 +183,56 @@ describe('planner/checks', function () {
 
   // the student's thesis, turn 18: two paragraphs that had to stay were swapped,
   // and a third was written over with another one
+  it('counts every way to build a table towards at least, and only the environment named towards at most', function () {
+    const long = '\\begin{longtable}{ll}\na & b \\\\\n\\end{longtable}'
+    const float = '\\begin{table}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{table}'
+    const count = (params, text) => CHECKS.env_count.run({ name: 'table', ...params }, /** @type {any} */ ({ text }))[0]
+    expect(count({ min: 1 }, long)).to.equal(true)
+    expect(count({ max: 0 }, long)).to.equal(true)
+    expect(count({ max: 0 }, float)).to.equal(false)
+    expect(count({ equals: 1 }, float)).to.equal(true)
+    expect(count({ equals: 1 }, long)).to.equal(true)
+    expect(count({ equals: 1 }, `${long}\n${long}`)).to.equal(false)
+    expect(count({ min: 1 }, 'no table')).to.equal(false)
+  })
+
+  it('measures on how many pages a region is printed, from SyncTeX', async function () {
+    // fixtures/page-breaks.json: the paragraph of line 12 runs over pages 2 and 3 (its glue is on
+    // line 12; its rows on blank line 13, where TeX broke it into lines, which the region takes too)
+    const { tex, pdf } = JSON.parse(fs.readFileSync(new URL('../pdf/fixtures/page-breaks.json', import.meta.url), 'utf8'))
+    const lines = tex.split('\n')
+    const paragraph = lines[11]
+    const doc = [...lines.slice(0, 11), '@', ...lines.slice(12)].join('\n')
+    const failures = async check => (await judge(draftOf(doc, paragraph), plan(check), { ...build({}), pdf: async () => pdf })).failures.filter(f => f.fact === 'meets-checks')
+    expect(await failures({ kind: 'pdf_spans', params: { min: 2 } })).to.deep.equal([])
+    const [one] = await failures({ kind: 'pdf_spans', params: { max: 1 } })
+    expect(one.text).to.include('it is printed on page(s) 2, 3')
+    expect(CHECKS.pdf_spans.run({ min: 2 }, /** @type {any} */ ({ pdf, region: null }))[0]).to.equal(true)
+  })
+
+  it('says what in a row is too wide, as TeX shows it', function () {
+    // the lines a real pdflatex log has after "Overfull \hbox ... in paragraph"
+    const image = '[]|[]| \n []'
+    const word = '[]|\\OT1/cmr/m/n/10 Averyveryverylongunbreakablewordthatsticksout| \n []'
+    expect(printedText(image)).to.equal('')
+    expect(printedText(word)).to.equal('Averyveryverylongunbreakablewordthatsticksout')
+    const lines = ['\\begin{longtable}{p{2cm}p{2.2cm}}', 'A & \\includegraphics[width=3cm]{example-image} \\\\', '\\end{longtable}']
+    const fit = printed => howToFit({ lines, from: 2, to: 2, high: false, whole: false, printed })
+    expect(fit(image)).to.include('a box (an image, a rule or a parbox) is wider than its column')
+    expect(fit(word)).to.include('could not break "Averyveryverylongunbreakablewordthatsticksout"')
+    expect(fit('')).to.include('such as a word that cannot be broken')
+  })
+
+  it('says a whole table of wrapping columns is too wide by how much, and blames l, c, r only when it has them', function () {
+    const whole = spec => howToFit({ lines: [`\\begin{longtable}{${spec}}`, 'a & b \\\\', '\\end{longtable}'], from: 1, to: 1, high: false, whole: true, printed: '', pt: 6.4 })
+    expect(whole('|A|B|C|D|')).to.include('6pt wider than the text').and.not.include('l, c and r')
+    expect(whole('>{\\raggedright\\arraybackslash}p{3cm}*{2}{p{2cm}}')).to.include('6pt wider')
+    expect(whole('lcc')).to.include('l, c and r columns never wrap')
+    expect(whole('p{2cm}l')).to.include('l, c and r columns never wrap')
+    expect(whole('*{3}{l}')).to.include('l, c and r columns never wrap')
+    expect(whole('*{3}{>{\\centering}p{2cm}}')).to.include('6pt wider')
+  })
+
   describe('the old text', function () {
     const [A, B, C] = ['The first study compares', 'A second survey lists', 'The battery lasts'].map(t => `${t} ${'something that fills a long paragraph of the thesis '.repeat(5)}end.`)
     const order = (id, more = {}) => ({ id, checks: [], keep: [], delete: [], change: true, ...more })
