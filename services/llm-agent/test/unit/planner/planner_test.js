@@ -357,7 +357,7 @@ describe('planner', function () {
       return docs['main.tex']
     }
     const empty = '\\documentclass{article}\n\\begin{document}\n\\end{document}'
-    expect(await write(empty, '')).to.include('\\usepackage[margin=1in]{geometry}')
+    for (const bare of [empty, empty.replace('{article}', '[\n12pt\n]{article}')]) expect(await write(bare, '')).to.include('\\usepackage[margin=1in]{geometry}')
     expect(await write(empty, '\\usepackage[margin=2cm]{geometry}\n')).to.not.include('1in')
     // nor where the plan does
     const { docs } = await run({ 'main.tex': empty }, [{ orders: [order('w1', 'body')], tasks: [['use-package', 'geometry', 'margin=3cm']] }, region('w1', '\\begin{document}\nHi.\n\\end{document}')])

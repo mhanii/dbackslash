@@ -31,7 +31,7 @@ const MAX_FIXES = 2
 /** A fix gets six of ten broken documents to compile, the third as often as the first. */
 const MAX_FIXES_BROKEN = 5
 /** A document with a class and nothing else. */
-const BARE = /^\\documentclass[^\n]*\s*\\begin\{document\}\s*\\end\{document\}$/
+const BARE = /^\\documentclass\s*(?:\[[^\]]*\])?\s*\{[^}]*\}\s*\\begin\{document\}\s*\\end\{document\}$/
 
 /**
  * @param {{
