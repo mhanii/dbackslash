@@ -601,6 +601,31 @@ describe('planner', function () {
     expect(none.prompts[1]).to.include('reports nothing there')
   })
 
+  it('loosens the lines of a paragraph that is too wide, and takes the setting back when it does not help', async function () {
+    const loose = '\\setlength{\\emergencystretch}{3em}'
+    const wide = d => ({ typesetting: [{ message: 'Overfull \\hbox (20pt too wide) in paragraph at lines 7--8', file: './main.tex', content: '[]\\OT1/cmr/m/n/10 We use a fil-ter.' }], at: d })
+    const plan = { orders: [order('w1', 'par:2')] }
+    const write = (compile, project = DOC) => run({ 'main.tex': project }, [plan, region('w1', 'We use a filter now.'), region('w1', 'Short.')], { compile: d => compile(d['main.tex']), replyByCode: true })
+    const writes = r => r.steps.filter(s => s === 'planner.write').length
+    const helps = await write(t => (t.includes(loose) ? {} : wide(t)))
+    expect(helps.docs['main.tex']).to.include(`${loose}\n\\begin{document}`).and.include('We use a filter now.')
+    expect(writes(helps)).to.equal(1)
+    restoreFetch()
+    const not = await write(t => (t.includes('Short.') ? {} : wide(t)))
+    expect(not.docs['main.tex']).to.include('Short.').and.not.include('emergencystretch')
+    expect(writes(not)).to.equal(2)
+    restoreFetch()
+    // in a part, whose lines do not move, the same message comes back: the writer still gets its turn
+    const parts = { 'main.tex': DOC.replace('Intro text.', '\\input{part}'), 'part.tex': 'Old text of the part.' }
+    const inPart = { typesetting: [{ message: 'Overfull \\hbox (20pt too wide) in paragraph at lines 1--1', file: './part.tex', content: '[]\\OT1/cmr/m/n/10 Wide text of the part.' }] }
+    const part = await run(parts, [{ orders: [{ ...order('w1', 'par:1'), path: 'part.tex' }] }, region('w1', 'Wide text of the part.'), region('w1', 'Short.')], { compile: d => (d['part.tex'].includes('Short.') ? {} : inPart), replyByCode: true })
+    expect(part.docs).to.deep.equal({ ...parts, 'part.tex': 'Short.' })
+    restoreFetch()
+    const own = DOC.replace('{article}', '{article}\\sloppy')
+    const set = await write(t => (t.includes('Short.') ? {} : wide(t)), own)
+    expect(set.docs['main.tex']).to.equal(own.replace('We use a filter.', 'Short.'))
+  })
+
   it('lets a writer search the text it is shown, and says what is still being written', async function () {
     // the fix was undone: the project still has its text, the draft does not
     const search = { calls: [['grep', { pattern: 'alpha|beta' }], ['get_outline', { path: 'main.tex' }]] }

@@ -60,6 +60,8 @@ export const ACTIONS = {
       if (!isImage) onRoot(draft, text => addPackage(text, 'adjustbox'))
     }
   },
+  // only a paragraph with a line that would be too wide looks different; its text stays
+  'loosen-lines': ({ draft }) => onRoot(draft, text => addSetup(text, '\\setlength{\\emergencystretch}{3em}')),
   'delete-region': ({ draft }, id) => {
     const segment = draft.segments.find(s => s.id === id)
     if (segment) Object.assign(segment, { text: '', written: true })
