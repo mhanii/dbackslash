@@ -276,6 +276,16 @@ describe('planner', function () {
     expect(reply).to.include('w1: the region must change, and is as it was')
   })
 
+  it('does not give up after two fixes while the project does not compile', async function () {
+    const compile = d => (d['main.tex'].includes('good') ? {} : { success: false, pageCount: null, errors: [{ message: d['main.tex'].match(/bad\d/)?.[0] ?? 'Bad.' }] })
+    const { docs } = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, ...['bad1', 'bad2', 'bad3', 'bad4', 'good'].map(t => region('w1', t))], { compile })
+    expect(docs['main.tex']).to.include('\ngood\n')
+    restoreFetch()
+    // a fix that leaves the same errors gets one more try
+    const again = await run({ 'main.tex': DOC }, [{ orders: [order('w1', 'par:2')] }, ...['bad1', 'bad1 again', 'good'].map(t => region('w1', t))], { compile })
+    expect(again.docs['main.tex']).to.include('\ngood\n')
+  })
+
   it('keeps what others edit elsewhere, and never overwrites their text', async function () {
     const plan = { orders: [order('w1', 'par:2')] }
     const elsewhere = await run({ 'main.tex': DOC }, [plan, region('w1', 'Ours.')], { meanwhile: d => (d['main.tex'] = d['main.tex'].replace('Intro text.', 'Intro text, longer now.')) })
