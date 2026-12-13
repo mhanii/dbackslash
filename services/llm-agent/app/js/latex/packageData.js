@@ -12,7 +12,7 @@
 export const REQUIREMENTS = [
   {
     pkg: 'booktabs',
-    commands: ['toprule', 'midrule', 'bottomrule', 'cmidrule', 'addlinespace'],
+    commands: ['toprule', 'midrule', 'bottomrule', 'cmidrule', 'specialrule', 'addlinespace'],
   },
   {
     pkg: 'xcolor',
@@ -90,6 +90,7 @@ export const REQUIREMENTS = [
   { pkg: 'float', test: /\\begin\{(?:figure|table)\*?\}\s*\[[^\]]*H/ },
   { pkg: 'cleveref', commands: ['cref', 'Cref', 'crefrange'] },
   { pkg: 'lipsum', commands: ['lipsum'] },
+  { pkg: 'datetime', commands: ['currenttime'] },
   { pkg: 'xspace', commands: ['xspace'] },
   { pkg: 'pifont', commands: ['ding'] },
   { pkg: 'csquotes', commands: ['enquote'] },

@@ -10,6 +10,13 @@ describe('latex/repairs', function () {
     expect(repair(['Argument of \\@caption has an extra }.'], '\\caption{plain}', '')).to.equal(null)
   })
 
+  it('puts a pie chart in a picture, where it is defined', function () {
+    const document = '\\usepackage{pgf-pie}'
+    const inside = '\\begin{tikzpicture}\n\\pie{1/a}\n\\end{tikzpicture}'
+    expect(fixed('Undefined control sequence.', `${inside} \\pie[radius=3]{40/Yes, 60/No}`, document)).to.equal(`${inside} \\begin{tikzpicture}\\pie[radius=3]{40/Yes, 60/No}\\end{tikzpicture}`)
+    expect(repair(['Undefined control sequence.'], '\\pie{1,2}', '')).to.equal(null)
+  })
+
   it('gives \\ back to the row after a \\centering in a column or a cell', function () {
     const message = "LaTeX Error: There's no line here to end."
     expect(fixed(message, '>{\\centering}p{2cm}')).to.equal('>{\\centering\\arraybackslash}p{2cm}')

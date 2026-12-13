@@ -70,6 +70,11 @@ const REPAIRS = [
     fix: text => inArguments(text, /\\captionsetup(?:\[[^\]]*\])?\{/g, a => a.replace(/(font\s*=\s*\{?|,\s*)(\w+)(?!\w|\s*=)/g, (_, before, font) => before + (CAPTION_FONTS.get(font) ?? font))),
   },
   {
+    // pgf-pie defines \pie in a picture only
+    on: /Undefined control sequence/,
+    fix: (text, document) => (/\{pgf-pie\}/.test(document) ? text.replace(/(\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\})|\\pie\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}/g, (all, picture) => picture ?? `\\begin{tikzpicture}${all}\\end{tikzpicture}`) : text),
+  },
+  {
     // a command defined inside another one
     on: /Illegal parameter number in definition of \\(\w+)/,
     fix: (text, _, [, command]) => inArguments(text, new RegExp(`\\\\(?:new|renew|provide)command\\*?\\{?\\\\${command}\\}?(?:\\[\\d\\])?\\{`, 'g'), a => a.replace(/(?<!#)#(\d)/g, '##$1')),
