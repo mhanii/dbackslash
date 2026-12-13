@@ -12,6 +12,9 @@
 //   node app/js/benchmark/cli.mjs run --output runs/smoke.jsonl \
 //     --pipeline direct-llm --dataset texpert --model gpt-4o
 //
+//   node app/js/benchmark/cli.mjs judge --input runs/smoke.jsonl --output runs/smoke-again.jsonl
+//     (judges the saved documents again: no agent runs, nothing is compiled)
+//
 //   node app/js/benchmark/cli.mjs summarise --input runs/smoke.jsonl
 
 import fs from 'node:fs'
@@ -20,28 +23,32 @@ import minimist from 'minimist'
 import Settings from '@overleaf/settings'
 
 import { providerFromEnv } from '../providers/index.js'
-import { cacheStats, isCacheOn } from '../providers/cache.js'
+import { cacheRun, cacheStats, isCacheOn } from '../providers/cache.js'
 import { datasetFromName, listDatasets } from './datasets/index.js'
 import { pipelineFromName, listPipelines } from './pipelines/index.js'
 import { benchmarkOwner } from './pipelines/AgentPipeline.js'
 import { CompileEvaluator } from './evaluator/CompileEvaluator.js'
 import { JudgeEvaluator } from './evaluator/JudgeEvaluator.js'
 import { BenchmarkRunner } from './runner/BenchmarkRunner.js'
-import { summarise } from './runner/ResultWriter.js'
+import { ResultWriter, summarise } from './runner/ResultWriter.js'
 import { isPeak, nextOffPeak } from '../cost/offPeak.js'
 import { isDeepSeek } from '../providers/vercelPortkey.js'
 
 const argv = minimist(process.argv.slice(2), {
-  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id'],
+  string: ['pipeline', 'dataset', 'model', 'judge-model', 'difficulty', 'output', 'input', 'ids', 'agent', 'user-id', 'commit'],
   boolean: ['no-judge', 'allow-peak'],
   default: { pipeline: 'direct-llm', dataset: 'texpert' },
   alias: { 'batch-size': 'batchSize' },
 })
 
+/** Every arm is judged by the same model, so that their scores compare. */
+const JUDGE_MODEL = '@deepseek/deepseek-v4-flash'
+
 const subcommand = argv._[0]
 
 async function main() {
   if (subcommand === 'run') return await cmdRun()
+  if (subcommand === 'judge') return await cmdJudge()
   if (subcommand === 'summarise' || subcommand === 'summarize') {
     return await cmdSummarise()
   }
@@ -72,34 +79,17 @@ async function cmdRun() {
     timeoutSec: argv.timeout != null ? Number(argv.timeout) : 60,
   })
 
-  const judgeModel =
-    argv['judge-model'] || process.env.LLM_JUDGE_MODEL || model
-  const judgeMaxTokens =
-    argv['judge-max-tokens'] != null ? Number(argv['judge-max-tokens']) : undefined
-  if (judgeMaxTokens != null && (!Number.isFinite(judgeMaxTokens) || judgeMaxTokens < 1)) {
-    throw new Error('--judge-max-tokens must be a positive integer')
-  }
   // minimist turns `--no-judge` into `{ judge: false }`, not `{ 'no-judge': true }`,
   // so checking only the latter silently kept the judge (and its cost) enabled.
   const noJudge = argv['no-judge'] === true || argv.judge === false
-  // DeepSeek charges twice as much in its peak hours; an LLM cache does not make a run free, since a miss calls the API
-  if (isPeak() && [model, noJudge ? null : judgeModel].some(isDeepSeek) && !argv['allow-peak']) {
-    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
-  }
-  const judge = noJudge
-    ? null
-    : new JudgeEvaluator({ provider, model: judgeModel, maxTokens: judgeMaxTokens })
+  const judge = noJudge ? null : judgeFromArgs(provider)
+  refusePeak([model, judge?.model])
 
   const filter = {}
   if (argv.difficulty) filter.difficulty = argv.difficulty
   if (argv.limit != null) filter.limit = Number(argv.limit)
-  if (argv.ids) filter.ids = String(argv.ids).split(',').map(s => s.trim()).filter(Boolean)
-
-  const batchSize =
-    argv['batch-size'] != null ? Number(argv['batch-size']) : 1
-  if (!Number.isFinite(batchSize) || batchSize < 1) {
-    throw new Error('--batch-size must be a positive integer')
-  }
+  const ids = idsFromArgs()
+  if (ids) filter.ids = ids
 
   const runner = new BenchmarkRunner({
     dataset,
@@ -108,12 +98,13 @@ async function cmdRun() {
     judge,
     config: {
       model,
-      judgeModel: judge ? judgeModel : null,
+      judgeModel: judge?.model ?? null,
       ...(argv.agent ? { agentName: argv.agent } : {}),
       ...(argv.features != null ? { features: Number(argv.features) } : {}),
+      args: process.argv.slice(3),
     },
     log: msg => process.stderr.write(msg + '\n'),
-    batchSize,
+    batchSize: batchSizeFromArgs(),
   })
 
   const startedAt = Date.now()
@@ -130,16 +121,69 @@ async function cmdRun() {
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 
+/** Only the judge: the documents of a saved run, with what the compile said then. */
+async function cmdJudge() {
+  const ids = idsFromArgs()
+  const rows = (await readRows()).filter(r => !ids || ids.includes(r.taskId))
+  const output = argv.output || defaultOutputPath()
+  if (path.resolve(output) === path.resolve(argv.input)) throw new Error('--output must be another file than --input')
+  const judge = judgeFromArgs(providerFromEnv())
+  refusePeak([judge.model])
+
+  const batchSize = batchSizeFromArgs()
+  const writer = new ResultWriter({ outputPath: output })
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const judged = await Promise.all(rows.slice(i, i + batchSize).map(r => cacheRun(() => judge.evaluate({ task: r, output: r.output, compileResult: r.compile }))))
+    judged.forEach((verdict, k) => {
+      const row = rows[i + k]
+      process.stderr.write(`${row.taskId} ${row.judge?.score ?? '-'} -> ${verdict.judgeFailed ? 'failed' : verdict.score}\n`)
+      writer.write({ ...row, config: { ...row.config, judgeModel: judge.model }, judge: verdict })
+    })
+  }
+  const { summary } = await writer.finalize({ judgedFrom: path.resolve(argv.input), judgeModel: judge.model, args: process.argv.slice(3) })
+  process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
+}
+
 async function cmdSummarise() {
-  if (!argv.input) throw new Error('--input is required')
-  const text = await fs.promises.readFile(argv.input, 'utf8')
-  const rows = text
-    .split('\n')
-    .filter(Boolean)
-    .map(line => JSON.parse(line))
+  const rows = await readRows()
   const summary = summarise(rows, { source: path.resolve(argv.input) })
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
+
+async function readRows() {
+  if (!argv.input) throw new Error('--input is required')
+  const text = await fs.promises.readFile(argv.input, 'utf8')
+  return text
+    .split('\n')
+    .filter(Boolean)
+    .map(line => JSON.parse(line))
+}
+
+/** @param {import('../providers/LlmProvider.js').LlmProvider} provider */
+function judgeFromArgs(provider) {
+  const maxTokens = argv['judge-max-tokens'] != null ? Number(argv['judge-max-tokens']) : undefined
+  if (maxTokens != null && (!Number.isFinite(maxTokens) || maxTokens < 1)) {
+    throw new Error('--judge-max-tokens must be a positive integer')
+  }
+  return new JudgeEvaluator({ provider, model: argv['judge-model'] || JUDGE_MODEL, maxTokens })
+}
+
+/** DeepSeek charges twice as much in its peak hours; an LLM cache does not make a run free, since a miss calls the API. */
+function refusePeak(models) {
+  if (isPeak() && models.some(m => m && isDeepSeek(m)) && !argv['allow-peak']) {
+    throw new Error(`DeepSeek's peak hours: this run would cost twice as much. Off-peak starts at ${nextOffPeak().toISOString()}; pass --allow-peak to run now anyway.`)
+  }
+}
+
+function batchSizeFromArgs() {
+  const batchSize = argv['batch-size'] != null ? Number(argv['batch-size']) : 1
+  if (!Number.isFinite(batchSize) || batchSize < 1) {
+    throw new Error('--batch-size must be a positive integer')
+  }
+  return Math.floor(batchSize)
+}
+
+const idsFromArgs = () => (argv.ids ? String(argv.ids).split(',').map(s => s.trim()).filter(Boolean) : undefined)
 
 function cmdList() {
   process.stdout.write('Datasets:  ' + listDatasets().join(', ') + '\n')
@@ -156,12 +200,16 @@ function defaultOutputPath() {
 function printUsage() {
   process.stderr.write(`Usage:
   cli.mjs run --pipeline <name> --dataset <name> --model <id> [--output <path.jsonl>]
-              [--judge-model <id>] [--judge-max-tokens N] [--no-judge] [--batch-size N]
+              [--judge-model <id>, default deepseek-v4-flash] [--judge-max-tokens N] [--no-judge] [--batch-size N]
               [--difficulty <Simple|Average|Hard>] [--limit N] [--ids id1,id2]
               [--temperature N] [--maxTokens N] [--timeout sec] [--allow-peak]
               [--agent <bench-base|bench-cot|bench-react|bench-refine|bench-selfcritique|bench-multi|bench-rag|bench-rag-refine|bench-htn>]
               [--features N]   (bench-htn: how many features the planner knows, default 50)
               [--user-id <mongo user id>]   (agent pipeline only; needs full dev stack up)
+              [--commit <sha>]   (only recorded: the summary keeps all the arguments)
+
+  cli.mjs judge --input <path.jsonl> [--output <path.jsonl>] [--judge-model <id>] [--ids id1,id2] [--batch-size N]
+              (only the judge, on the documents of a saved run)
 
   cli.mjs summarise --input <path.jsonl>
 
@@ -173,7 +221,6 @@ Env:
   PORTKEY_VIRTUAL_KEY  optional virtual-key route
   PORTKEY_CONFIG       optional Portkey config id
   LLM_MODEL            default model if --model is omitted
-  LLM_JUDGE_MODEL      default judge model if --judge-model is omitted (falls back to LLM_MODEL)
   CLSI_HOST/CLSI_PORT  CLSI host (default clsi:3013)
 `)
 }

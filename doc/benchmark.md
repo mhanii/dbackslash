@@ -29,7 +29,6 @@ Put your Portkey key in `develop/.env` (gitignored — copy from `develop/.env.e
 ```
 PORTKEY_API_KEY=Sbf**********************5bG
 LLM_MODEL=@deepseek/deepseek-v4-flash
-LLM_JUDGE_MODEL=@deepseek/deepseek-v4-pro   # optional; falls back to LLM_MODEL
 ```
 
 ### 2. Download the Dataset (one-time)
@@ -59,6 +58,12 @@ docker compose ... exec llm-agent \
 ```
 
 Use `--no-judge` to skip LLM-as-judge (faster, but no quality score on passing rows).
+
+The runner and the judge are separate: `run --no-judge` only generates and compiles, and `judge` only scores what a run saved (no agent, no compile), for another judge or to measure the judge's noise:
+
+```shell
+node app/js/benchmark/cli.mjs judge --input app/js/benchmark/runs/a.jsonl --output app/js/benchmark/runs/a-again.jsonl --batch-size 5
+```
 
 ## The `agent` Pipeline (OP2a Reasoning Techniques)
 
@@ -131,7 +136,7 @@ Each row in the JSONL:
 }
 ```
 
-A sibling `<output>.summary.json` aggregates compile pass-rate, mean errors, mean tokens, mean latency, and (when judge is enabled) `judgeMeanScore` (over all rows including `-1` for compile fails) and `judgeMeanScoreOnPass` (mean over compile-passes only) per difficulty bucket.
+A saved run is never written over: an `--output` that exists is an error. A sibling `<output>.summary.json` keeps the arguments of the run (add `--commit <sha>` to record the code) and aggregates compile pass-rate, mean errors, mean tokens, mean latency, and (when judge is enabled) `judgeMeanScore` (over all rows including `-1` for compile fails) and `judgeMeanScoreOnPass` (mean over compile-passes only) per difficulty bucket.
 
 ## Cost-Normalised Analysis
 
@@ -170,7 +175,6 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. The li
 | `PORTKEY_CONFIG` | one of | Alternative: full Portkey config id |
 | `PORTKEY_BASE_URL` | no | Self-hosted Portkey gateway URL |
 | `LLM_MODEL` | no | Default generation model if `--model` is omitted |
-| `LLM_JUDGE_MODEL` | no | Default judge model if `--judge-model` is omitted (falls back to `LLM_MODEL`) |
 | `CLSI_HOST` | no | Default `clsi` (Docker internal) or `127.0.0.1` (host) |
 | `CLSI_PORT` | no | Default `3013` |
 | `LLM_CACHE` | no | `1`: every LLM call (planner, writers, agents, judge) is answered from the `llm_cache` Mongo collection when the same prompt was sent before; see below |

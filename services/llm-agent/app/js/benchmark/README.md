@@ -24,7 +24,6 @@ Put your Portkey key in `develop/.env` (gitignored — copy from `develop/.env.e
 ```
 PORTKEY_API_KEY=Sbf**********************5bG
 LLM_MODEL=@deepseek/deepseek-v4-flash
-LLM_JUDGE_MODEL=@deepseek/deepseek-v4-pro   # optional; falls back to LLM_MODEL
 ```
 
 `develop/docker-compose.yml` forwards these vars into the `llm-agent` container automatically. With Portkey you typically don't need a virtual key — just pass the `@provider/model` id and Portkey routes it.
@@ -110,7 +109,6 @@ The provider abstraction lives at `services/llm-agent/app/js/providers/`. Add a 
 | `PORTKEY_CONFIG` | one of | Alternative: full Portkey config id |
 | `PORTKEY_BASE_URL` | no | Self-hosted Portkey gateway URL |
 | `LLM_MODEL` | no | Default generation model if `--model` is omitted |
-| `LLM_JUDGE_MODEL` | no | Default judge model if `--judge-model` is omitted (falls back to `LLM_MODEL`) |
 | `CLSI_HOST` | no | Default `clsi` (Docker internal) or `127.0.0.1` (host) |
 | `CLSI_PORT` | no | Default `3013` |
 
