@@ -22,6 +22,17 @@ const build = compiled => ({ compile: async () => /** @type {any} */ ({ success:
 const plan = (...checks) => /** @type {any} */ ({ orders: [{ id: 'w1', checks, keep: [], delete: [], change: true }], checks: [] })
 
 describe('planner/checks', function () {
+  it('a figure taller than the page does not fit, unless it was there before', async function () {
+    const tall = line => ({ warnings: [{ message: `Float too large for page by 204.1479pt on input line ${line}.`, file: './main.tex', line }] })
+    const figure = '\\begin{figure}\n\\begin{tabular}{l}a\\end{tabular}\n\\caption{Panels}\n\\end{figure}'
+    const { failures } = await judge(draftOf(DOC, figure), plan(), build(tall(7)))
+    expect(failures).to.have.lengthOf(1)
+    expect(failures[0]).to.include({ fact: 'fits', id: 'w1', box: null })
+    expect(failures[0].text).to.include('must fit the page. Found: 204pt too high at main.tex:4').and.include('Split it in two')
+    const old = DOC.replace('wide old line', figure)
+    expect((await judge(draftOf(old, 'new'), plan(), build(tall(6)))).failures).to.deep.equal([])
+  })
+
   it('checks the source', function () {
     expect(passes('source_contains', { text: 'a_b' }, 'x a_b')).to.equal(true)
     expect(passes('source_contains', { text: 'a_b', absent: true }, 'x a_b')).to.equal(false)

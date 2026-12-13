@@ -462,7 +462,7 @@ export function howToFit({ lines, from, to, high, whole, printed, pt }) {
   const isTable = /\\(begin|end)\{(tabular|longtable)/.test(here)
   const table = tableAround(lines, from)
   const text = printedText(printed)
-  if (high) return isTable ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
+  if (high) return isTable && !/\\begin\{figure/.test(here) ? 'Let the table continue on the next page (longtable), with its header repeated.' : 'Split it in two, or tighten it.'
   // TeX shows what is in the line that is too wide: only boxes, or text it could not break
   if (table && !whole && printed && !text) return `The table itself is not the problem: in this row a box (an image, a rule or a parbox) is wider than its column. Make it at most \\linewidth wide. The columns are: ${table}`
   if (table && !whole && text) return `The table itself is not the problem: TeX could not break "${text}" to fit its column. Make that column wider (never narrower), taking the space from a column with short words, or let that text break. The columns are: ${table}`
@@ -494,9 +494,16 @@ function wraps(text) {
  */
 export const printedText = printed => (printed ?? '').replace(/\\[A-Z0-9]+\/\S*\s?/g, '').replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
-/** Boxes too wide for the text, and slides too high, that the log places in the source. */
+/** Boxes too wide for the text, and slides, figures and tables too high for the page, that the log places in the source. */
 export function tooBig(compiled, draft) {
-  return (compiled.typesetting ?? []).flatMap(t => {
+  const floats = (compiled.warnings ?? []).flatMap(w => {
+    const [, pt, line] = /Float too large for page by ([\d.]+)pt on input line (\d+)/.exec(w.message) ?? []
+    const { file, lines, at } = source(w, draft)
+    // it is reported at its end; what is below the page is not printed
+    const float = file && listAnchors(contentOf(file)).find(a => /^env:(figure|table)\*?:/.test(a.id) && a.toLine === Number(line))
+    return float && Number(pt) >= MAX_OVERFLOW_PT ? [{ file, lines, at, pt: Number(pt), high: true, whole: true, printed: '', from: float.fromLine, to: float.toLine }] : []
+  })
+  const boxes = (compiled.typesetting ?? []).flatMap(t => {
     const range = reportLines(t.message)
     const pt = overfull(t.message)
     const { file, lines, at } = source(t, draft)
@@ -512,6 +519,7 @@ export function tooBig(compiled, draft) {
     if (high && !frame) return []
     return [{ file, lines, at, pt, high, whole: /in alignment/.test(t.message), printed: t.content ?? '', from: frame?.fromLine ?? range[0], to: frame?.toLine ?? range[1] }]
   })
+  return [...floats, ...boxes]
 }
 
 const DRAWING = /\\begin\s*\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\s*\{\1\}/g
@@ -578,7 +586,7 @@ function overflows(compiled, draft, orders) {
     })
     .map(b => {
       const id = regionOf(b.file, b.from)
-      return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'slide' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
+      return { fact: 'fits', id, box: scalable(b, b.file.segments.find(s => id && s.id === id)?.text ?? ''), text: `everything must fit the ${b.high ? 'page' : 'text width'}. Found: ${Math.round(b.pt)}pt too ${b.high ? 'high' : 'wide'}${b.at(b.from)}. ${howToFit(b)}` }
     })
     .slice(0, 3)
 }
