@@ -157,7 +157,7 @@ const OWN = /\\(?:(?:new|provide)command\*?|NewDocumentCommand|DeclareRobustComm
  * Packages `text` needs that `root` does not load (packageData.js).
  * @param {string} text
  * @param {string} root
- * @param {string} [project]  where it may define commands itself; '' when LaTeX says that one is undefined
+ * @param {string} [project]  where it may define commands itself; '' when LaTeX says it is undefined
  * @returns {Array<[name: string, options: string]>}
  */
 export function missingPackages(text, root, project = `${root}\n${text}`) {

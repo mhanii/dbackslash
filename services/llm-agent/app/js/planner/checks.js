@@ -440,8 +440,21 @@ function causes(errors, draft) {
   return own.length ? own : located
 }
 
-/** The missing packages that explain an error. @param {string} message  what TeX says @param {string} line @param {import('./draft.js').Draft} draft */
-export const neededBy = (message, line, draft) => missingPackages(line, draft.root?.text ?? '', /undefined/i.test(message) ? '' : draft.files.map(contentOf).join('\n'))
+/**
+ * The missing packages that explain an error: those of its line, and the one of
+ * what TeX names as undefined, also when the project defines it somewhere.
+ * @param {{message: string, content?: string}} error @param {string} line @param {import('./draft.js').Draft} draft
+ * @returns {Array<[string, string]>}
+ */
+export function neededBy({ message, content }, line, draft) {
+  const root = draft.root?.text ?? ''
+  // TeX shows the line up to the command it does not know
+  const command = /Undefined control sequence/.test(message) && /\\[a-zA-Z]+(?=\s*$)/.exec(String(content ?? '').split('\n')[0])?.[0]
+  const environment = /Environment (\S+) undefined/.exec(message)?.[1]
+  const unknown = command || (environment ? `\\begin{${environment}}` : '')
+  const needed = [...missingPackages(line, root, draft.files.map(contentOf).join('\n')), ...missingPackages(unknown, root, '')]
+  return [...new Map(needed.map(p => [p[0], p])).values()]
+}
 
 /** @returns {Failure} */
 function compileError(e, draft) {
@@ -450,7 +463,7 @@ function compileError(e, draft) {
   const id = regionOf(file, line)
   const text = draft.segments.find(s => id && s.id === id)?.text
   const message = String(e.message)
-  return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: neededBy(message, lines[line - 1] ?? '', draft), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
+  return { fact: 'compiles', id, message, canRepair: !!text && !!repair([message], text, draft.root?.text ?? ''), packages: neededBy(e, lines[line - 1] ?? '', draft), text: `compile error: ${String(e.message).split('\n')[0]}${at(Number(e.line))}` }
 }
 
 /** @param {ReturnType<typeof tooBig>[number]} big */

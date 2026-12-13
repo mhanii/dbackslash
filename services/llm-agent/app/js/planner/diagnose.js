@@ -46,7 +46,7 @@ export async function diagnose(asked, draft, compile, signal) {
       const placed = errors.map(e => ({ e, line: errorLine(e), ...source(e, draft) })).filter(p => p.file && p.lines[p.line - 1]?.trim())
       if (!placed.length) return { error: `fix-errors: the log does not say where the errors are, so order the region yourself: ${errors.slice(0, 3).map(e => String(e.message).split('\n')[0]).join('; ')}` }
       for (const { e, line, file, lines } of placed.slice(0, MAX_FOUND)) {
-        const packages = neededBy(String(e.message), lines[line - 1], draft)
+        const packages = neededBy(e, lines[line - 1], draft)
         add(file, regionAt(contentOf(file), line), { fact: 'compiles', packages, text: `Fix this compile error, and change nothing else: ${String(e.message).split('\n')[0]}, at the line: ${lines[line - 1].trim().slice(0, 200)}. (If an error before it causes it, there is nothing to fix here.)` })
       }
     } else {
